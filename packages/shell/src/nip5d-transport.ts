@@ -7,6 +7,12 @@
  * that port, dispatches NAP only from it, and revokes the binding on any
  * evidence that the verified document was replaced.
  *
+ * Bootstrap faults (nostr-protocol/nips#2303 at 15b70445009c0eda10e71afea9426d4d21c77577,
+ * from dskvr/nips#25): a hello without exactly one port, or any other window-level
+ * message before the handoff, closes every port the message transferred, binds no
+ * identity and revokes at once so the host removes the frame. It is never dropped
+ * while the shell keeps waiting for a later hello.
+ *
  * @module
  */
 
@@ -171,12 +177,33 @@ function tripsNestedContext(windowId: string, win: Window | null): boolean {
 function helloFailure(event: MessageEvent, alreadyBound: boolean): NappletRevocationReason | null {
   if (alreadyBound) return isHello(event.data) ? 'second-hello' : 'window-message';
   if (!isHello(event.data)) return 'window-message';
-  const ports = event.ports ?? [];
-  if (ports.length !== 1) {
-    for (const port of ports) port.close();
-    return 'invalid-hello';
+  return (event.ports ?? []).length === 1 ? null : 'invalid-hello';
+}
+
+/**
+ * Close every port a rejected window-level message transferred. NIP-5D (nostr-protocol/nips#2303 at
+ * 15b7044, Identity): on a bootstrap fault "the shell MUST close every port the message transferred".
+ * Kehto applies the same rule after the handoff, so a rejected message never leaves a live port behind.
+ */
+function closeTransferredPorts(event: MessageEvent): void {
+  for (const port of event.ports ?? []) {
+    try {
+      port.close();
+    } catch {
+      // Closing is best effort per port; one failure must not keep the others open.
+    }
   }
-  return null;
+}
+
+let revocationHookWarned = false;
+
+/** Warn once when the host cannot remove a revoked frame because it has no revocation hook. */
+function warnWithoutRevocationHook(hooks: ShellAdapter): void {
+  if (revocationHookWarned || hooks.onNappletRevoked) return;
+  revocationHookWarned = true;
+  console.warn(
+    '[kehto] A napplet binding was revoked, but the host has no ShellAdapter.onNappletRevoked hook. NIP-5D requires the host to remove the iframe on every teardown; implement onNappletRevoked to remove or replace the frame.',
+  );
 }
 
 /** Watch one frame: a second load revokes, and under the nested-context lock so does a child frame at load. */
@@ -254,6 +281,7 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     shellReadyState.environments.delete(windowId);
     shellReadyState.sessionRegistration.delete(windowId);
     setNestedContextLocked(windowId, false);
+    warnWithoutRevocationHook(hooks);
     try {
       hooks.onNappletRevoked?.({ windowId, reason, detail: REVOCATION_DETAIL[reason] });
     } catch {
@@ -367,8 +395,11 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
 
     const bound = Boolean(currentBinding(windowId) || originRegistry.getPort(windowId));
     const failure = helloFailure(event, bound);
-    if (failure) revokeNapplet(windowId, failure);
-    else bindPort(windowId, sourceWindow, event.origin, event.ports[0]);
+    // A fault revokes at once; dropping it and waiting would let a later hello from napplet code bind.
+    if (failure) {
+      closeTransferredPorts(event);
+      revokeNapplet(windowId, failure);
+    } else bindPort(windowId, sourceWindow, event.origin, event.ports[0]);
   }
 
   function observeFrame(
