@@ -4,7 +4,7 @@
  * `ShellAdapter.onNappletRevoked`. A host without that hook gets one actionable warning.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { ShellAdapter } from './types.js';
 
 function makeHooks(withRevocationHook: boolean): ShellAdapter {
@@ -47,7 +47,7 @@ function invalidHello(bridge: { handleMessage(event: MessageEvent): void }, win:
 }
 
 describe('revocation without a host removal hook', () => {
-  let warn: ReturnType<typeof vi.spyOn>;
+  let warn: MockInstance<typeof console.warn>;
   beforeEach(() => { warn = vi.spyOn(console, 'warn').mockImplementation(() => {}); });
   afterEach(() => warn.mockRestore());
 

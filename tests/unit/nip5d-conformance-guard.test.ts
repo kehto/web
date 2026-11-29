@@ -294,7 +294,8 @@ describe('NIP-5D conformance static guards', () => {
     }
     expect(bridge).toContain("return (event.ports ?? []).length === 1 ? null : 'invalid-hello';");
     // Every rejected window-level message closes the ports it transferred before revoking (nips#2303 @ 15b7044).
-    expect(bridge).toMatch(/if \(failure\) \{\s*closeTransferredPorts\(event\);\s*revokeNapplet\(windowId, failure\);/);
+    expect(bridge).toMatch(/const failure = helloFailure\(event, alreadyBound\);\s*if \(failure\) closeTransferredPorts\(event\);/);
+    expect(bridge).toContain('const failure = rejectWindowMessage(event, bound);');
     expect(registry).toContain("throw new Error('NIP-5D: cannot re-bind a napplet identity to an existing iframe; create a fresh iframe');");
 
     // No shell, Paja or services source may send NAP through an iframe Window.
@@ -345,7 +346,9 @@ describe('NIP-5D conformance static guards', () => {
       if (!allow.srcdoc) expect(srcdocAssign.test(source), `${file} assigns srcdoc`).toBe(false);
     }
     const session = removeComments(readRepoFile(`${root}/kehto/session.ts`));
-    expect(session).toContain('if (!spec.rawWire) return srcdoc;');
+    // Uninstrumented loads stay untouched; only raw-wire and bootstrap-fault probes get host-owned scripts.
+    expect(session).toContain('if (!spec.rawWire && !fault) return srcdoc;');
+    expect(session).toContain('loadFaultedProbe: (spec, fault) => loadProbe(state, spec, fault),');
     expect(session).toContain('admitBrowserDocument({');
     expect(session.match(/\.srcdoc\s*=/g)?.length).toBe(2);
     expect(policy).toContain('### Conformance harness exceptions');

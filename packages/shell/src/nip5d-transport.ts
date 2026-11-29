@@ -195,6 +195,16 @@ function closeTransferredPorts(event: MessageEvent): void {
   }
 }
 
+/**
+ * Classify a window-level message and, when it must be rejected, close every port it transferred.
+ * A rejected message revokes at once: dropping it and waiting would let a later hello from napplet code bind.
+ */
+function rejectWindowMessage(event: MessageEvent, alreadyBound: boolean): NappletRevocationReason | null {
+  const failure = helloFailure(event, alreadyBound);
+  if (failure) closeTransferredPorts(event);
+  return failure;
+}
+
 let revocationHookWarned = false;
 
 /** Warn once when the host cannot remove a revoked frame because it has no revocation hook. */
@@ -394,12 +404,9 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     }
 
     const bound = Boolean(currentBinding(windowId) || originRegistry.getPort(windowId));
-    const failure = helloFailure(event, bound);
-    // A fault revokes at once; dropping it and waiting would let a later hello from napplet code bind.
-    if (failure) {
-      closeTransferredPorts(event);
-      revokeNapplet(windowId, failure);
-    } else bindPort(windowId, sourceWindow, event.origin, event.ports[0]);
+    const failure = rejectWindowMessage(event, bound);
+    if (failure) revokeNapplet(windowId, failure);
+    else bindPort(windowId, sourceWindow, event.origin, event.ports[0]);
   }
 
   function observeFrame(
