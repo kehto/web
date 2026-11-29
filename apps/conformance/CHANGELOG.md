@@ -1,5 +1,12 @@
 # @kehto/conformance-app
 
+## 0.0.2
+
+### Patch Changes
+
+- Updated dependencies [03fb0dc]
+  - @kehto/conformance@0.2.0
+
 ## 0.0.1
 
 ### Patch Changes

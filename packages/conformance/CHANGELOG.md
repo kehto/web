@@ -1,5 +1,16 @@
 # @kehto/conformance
 
+## 0.2.0
+
+### Minor Changes
+
+- 03fb0dc: Add the `nip5d/hello-fault` check and its `wait-after-hello-fault` mutation. The check needs the new optional `TargetSession.loadFaultedProbe(spec, fault)` and the exported `BootstrapFault` type; targets without the method skip it. The NIP-5D authority (`NIP5D_REF`) moves to nostr-protocol/nips#2303 head `15b7044`.
+
+### Patch Changes
+
+- Updated dependencies [03fb0dc]
+  - @kehto/shell@0.36.1
+
 ## 0.1.1
 
 ### Patch Changes
