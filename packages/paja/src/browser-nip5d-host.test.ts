@@ -62,20 +62,31 @@ describe('Paja NIP-5D host integration', () => {
     expect(handleMessage).toHaveBeenCalledExactlyOnceWith(hello);
   });
 
-  it('handles the verified launcher host messages only while its port is bound, never via the bridge', () => {
+  it('sends a launcher host message from before the handoff to the bridge as a bootstrap fault', () => {
+    // NIP-5D (nostr-protocol/nips#2303 @ 15b7044): a pre-handoff window message is a bootstrap
+    // fault. Dropping it and waiting would let a later hello from napplet code bind.
     const { state, context, launcher, launcherWindow, handleMessage } = setup();
     originRegistry.register(launcherWindow, 'launcher', { dTag: 'paja-intent-launcher', aggregateHash: 'h' });
     const ready = { source: launcherWindow, data: { type: 'paja.intent.launcher.ready' } } as unknown as MessageEvent;
-    const result = { source: launcherWindow, data: { type: 'paja.intent.launcher.result', correlation: 'c1', result: { ok: true } } } as unknown as MessageEvent;
-
     handlePajaWindowMessage(state, context, ready);
     expect(launcher.ready).not.toHaveBeenCalled();
+    expect(handleMessage).toHaveBeenCalledExactlyOnceWith(ready);
+  });
+
+  it('handles the verified launcher host messages while its port is bound, never via the bridge', () => {
+    const { state, context, launcher, launcherWindow, handleMessage } = setup();
+    originRegistry.register(launcherWindow, 'launcher', { dTag: 'paja-intent-launcher', aggregateHash: 'h' });
+    const ready = { source: launcherWindow, data: { type: 'paja.intent.launcher.ready' } } as unknown as MessageEvent;
+    const stray = new MessageChannel().port2;
+    const closeStray = vi.spyOn(stray, 'close');
+    const result = { source: launcherWindow, data: { type: 'paja.intent.launcher.result', correlation: 'c1', result: { ok: true } }, ports: [stray] } as unknown as MessageEvent;
 
     bindPort('launcher');
     handlePajaWindowMessage(state, context, ready);
     handlePajaWindowMessage(state, context, result);
     expect(launcher.ready).toHaveBeenCalledOnce();
     expect(launcher.result).toHaveBeenCalledExactlyOnceWith('c1', { ok: true });
+    expect(closeStray).toHaveBeenCalledOnce();
     expect(handleMessage).not.toHaveBeenCalled();
 
     // Any other window-level message from the launcher still reaches the bridge (and revokes).

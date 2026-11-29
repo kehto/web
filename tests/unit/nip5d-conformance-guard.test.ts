@@ -292,7 +292,9 @@ describe('NIP-5D conformance static guards', () => {
     for (const reason of ['window-message', 'second-hello', 'invalid-hello', 'second-load', 'port-closed']) {
       expect(bridge, `revocation reason ${reason}`).toContain(`'${reason}'`);
     }
-    expect(bridge).toContain('if (ports.length !== 1) {');
+    expect(bridge).toContain("return (event.ports ?? []).length === 1 ? null : 'invalid-hello';");
+    // Every rejected window-level message closes the ports it transferred before revoking (nips#2303 @ 15b7044).
+    expect(bridge).toMatch(/if \(failure\) \{\s*closeTransferredPorts\(event\);\s*revokeNapplet\(windowId, failure\);/);
     expect(registry).toContain("throw new Error('NIP-5D: cannot re-bind a napplet identity to an existing iframe; create a fresh iframe');");
 
     // No shell, Paja or services source may send NAP through an iframe Window.
@@ -309,7 +311,10 @@ describe('NIP-5D conformance static guards', () => {
     // The single window-level exception is the signed Paja launcher's host messages.
     expect(readRepoFile('packages/paja/src/intent-launcher.ts')).toContain("frame.contentWindow.postMessage(message, '*');");
     expect(pajaNip5d).toContain("new Set(['paja.intent.launcher.ready', 'paja.intent.launcher.result'])");
-    expect(pajaNip5d).toContain('!originRegistry.getPort(launcher.windowId)');
+    // Launcher host messages are honoured only once its port is bound; before that they reach the bridge as a
+    // NIP-5D bootstrap fault (nostr-protocol/nips#2303 @ 15b7044) instead of being dropped while the host waits.
+    expect(pajaNip5d).toContain('originRegistry.getPort(launcher.windowId) !== undefined');
+    expect(pajaNip5d).toContain('if (launcherBound && type && LAUNCHER_MESSAGE_TYPES.has(type))');
     expect(policy).toContain('### Window-level host message allowlist');
     expect(policy).toContain('`paja.intent.launcher.ready`, `paja.intent.launcher.result` (launcher → host); `paja.intent.launch` (host → launcher)');
     expect(policy).toContain('51ef0cd33a5694784306f3260d90b1872545fdee');

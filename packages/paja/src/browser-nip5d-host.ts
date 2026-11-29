@@ -14,8 +14,8 @@
  *
  * Paja's verified intent launcher is shell-authored, signed artifact code
  * that reports `paja.intent.launcher.ready` / `.result` at window level. Those
- * two host messages are handled here and never reach the bridge; they are
- * accepted only from a launcher whose port is bound (see
+ * two host messages are handled here and never reach the bridge once its port
+ * is bound. Before the handoff they reach the bridge as a bootstrap fault (see
  * docs/policies/NIP-5D-CONFORMANCE.md, "Paja intent launcher").
  */
 
@@ -67,9 +67,15 @@ export function handlePajaWindowMessage(
   if (!sourceTab && !isSingleFrameMessage && !launcher) return;
 
   const type = messageType(event.data);
-  if (launcher && type && LAUNCHER_MESSAGE_TYPES.has(type)) {
-    // Launcher host messages count only while its verified document holds the port.
-    if (originRegistry.getWindowId(source) !== launcher.windowId || !originRegistry.getPort(launcher.windowId)) return;
+  // Launcher host messages count only while its verified document holds the port. Before the
+  // handoff they are a NIP-5D bootstrap fault (nostr-protocol/nips#2303 at 15b7044), so they
+  // fall through to the bridge, which closes their ports and revokes instead of waiting.
+  const launcherBound = launcher !== undefined
+    && originRegistry.getWindowId(source) === launcher.windowId
+    && originRegistry.getPort(launcher.windowId) !== undefined;
+  if (launcherBound && type && LAUNCHER_MESSAGE_TYPES.has(type)) {
+    // The launcher protocol transfers no ports; never leave a stray one open.
+    for (const port of event.ports ?? []) port.close();
     appendPajaMessageLog(state, 'napplet->shell', event.data, launcher.windowId);
     if (type === 'paja.intent.launcher.ready') {
       launcher.ready();
