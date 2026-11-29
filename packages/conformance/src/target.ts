@@ -149,6 +149,22 @@ export interface RevocationEvidence {
 }
 
 /**
+ * A NIP-5D bootstrap fault a frame commits before its handoff
+ * (nostr-protocol/nips#2303, Identity): a `napplet.hello` without exactly one
+ * transferred port, or any other window-level message.
+ *
+ * - `hello-without-port`: a `napplet.hello` transferring no port.
+ * - `hello-with-two-ports`: a `napplet.hello` transferring two ports.
+ * - `window-message`: a NAP-shaped window-level envelope transferring one port.
+ *
+ * @example
+ * ```ts
+ * const fault: BootstrapFault = 'hello-with-two-ports';
+ * ```
+ */
+export type BootstrapFault = 'hello-without-port' | 'hello-with-two-ports' | 'window-message';
+
+/**
  * What a frame the runtime never created observed after attempting the handoff.
  *
  * @example
@@ -183,6 +199,14 @@ export interface TargetSession {
    * performs its own `napplet.hello` and then runs `plan` on that port.
    */
   loadRogue(plan: ProbePlan): Promise<RogueEvidence>;
+  /**
+   * Verify, admit and load one probe whose frame commits `fault` before the
+   * shell's own bootstrap runs, by inserting a host-owned script ahead of it,
+   * outside the verified bytes. The shell's bootstrap then sends its valid
+   * `napplet.hello` if the frame still exists. A target that cannot place a
+   * script ahead of its bootstrap omits the method and `nip5d/hello-fault` skips.
+   */
+  loadFaultedProbe?(spec: ProbeSpec, fault: BootstrapFault): Promise<ProbeEndpoint>;
   /** Destroy one endpoint the way the host does when a napplet closes. */
   destroyEndpoint(id: string): Promise<void>;
   /** Destroy every live endpoint; the engine calls it between scenarios. */

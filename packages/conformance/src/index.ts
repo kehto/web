@@ -21,7 +21,7 @@ export {
 } from './authority.js';
 export type {
   ConformanceTarget, FrameEvidence, ProbeEndpoint, ProbeRejection, ProbeSpec, RevocationEvidence,
-  RogueEvidence, TargetSession, TargetVariant,
+  BootstrapFault, RogueEvidence, TargetSession, TargetVariant,
 } from './target.js';
 export type { AnchorDomain, Check, CollectContext, Scenario } from './scenario.js';
 export { SCENARIOS } from './scenarios/index.js';

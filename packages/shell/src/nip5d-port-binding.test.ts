@@ -145,6 +145,70 @@ describe('NIP-5D port-bound identity', () => {
     bridge.destroy();
   });
 
+  describe('bootstrap faults (nostr-protocol/nips#2303 @ 15b7044, dskvr/nips#25)', () => {
+    /** Transferred ports whose `close()` is observed. */
+    function transferred(count: number): { ports: MessagePort[]; closes: ReturnType<typeof vi.fn>[] } {
+      const ports: MessagePort[] = [];
+      const closes: ReturnType<typeof vi.fn>[] = [];
+      for (let index = 0; index < count; index += 1) {
+        const port = new MessageChannel().port2;
+        closes.push(vi.spyOn(port, 'close') as unknown as ReturnType<typeof vi.fn>);
+        ports.push(port);
+      }
+      return { ports, closes };
+    }
+
+    it.each([
+      ['a napplet.hello carrying no port', { type: NAPPLET_HELLO }, 0, 'invalid-hello'],
+      ['a napplet.hello carrying two ports', { type: NAPPLET_HELLO }, 2, 'invalid-hello'],
+      ['a napplet.hello carrying three ports', { type: NAPPLET_HELLO }, 3, 'invalid-hello'],
+      ['a NAP envelope carrying a port', { type: 'shell.ready' }, 1, 'window-message'],
+      ['a non-object message carrying two ports', 'hello', 2, 'window-message'],
+    ] as const)('closes every transferred port, binds nothing and revokes before the handoff on %s', (_label, data, count, reason) => {
+      const { bridge, win, windowId, hello, revocations } = setup();
+      const { ports, closes } = transferred(count);
+      hello(ports, data);
+
+      for (const close of closes) expect(close).toHaveBeenCalledTimes(1);
+      expect(revocations).toEqual([expect.objectContaining({ windowId, reason })]);
+      expect(originRegistry.getPort(windowId)).toBeUndefined();
+      expect(originRegistry.getWindowId(win)).toBeUndefined();
+      expect(bridge.runtime.sessionRegistry.getEntryByWindowId(windowId)).toBeUndefined();
+      bridge.destroy();
+    });
+
+    it.each([
+      ['a NAP envelope carrying a port', { type: 'shell.ready' }, 'window-message'],
+      ['a second napplet.hello carrying a port', { type: NAPPLET_HELLO }, 'second-hello'],
+    ] as const)('closes the ports carried by %s after the handoff', (_label, data, reason) => {
+      const { bridge, windowId, hello, revocations } = setup();
+      hello();
+      const { ports, closes } = transferred(1);
+      hello(ports, data);
+      expect(closes[0]).toHaveBeenCalledTimes(1);
+      expect(revocations).toEqual([expect.objectContaining({ windowId, reason })]);
+      bridge.destroy();
+    });
+
+    it.each([
+      ['an invalid hello', [] as MessagePort[], { type: NAPPLET_HELLO }],
+      ['a window-level envelope', [] as MessagePort[], { type: 'relay.subscribe', subId: 's', filters: [] }],
+    ])('never binds a later valid hello from the same frame after %s', async (_label, faultPorts, faultData) => {
+      const { bridge, win, windowId, napplet, hello, revocations } = setup();
+      hello(faultPorts, faultData);
+      // NIP-5D: a later valid hello "could then come from napplet code, carrying a port that code controls".
+      hello();
+      expect(originRegistry.getPort(windowId)).toBeUndefined();
+      expect(originRegistry.getWindowId(win)).toBeUndefined();
+      napplet.postMessage({ type: 'shell.ready' });
+      await flush();
+      expect(bridge.runtime.sessionRegistry.getEntryByWindowId(windowId)).toBeUndefined();
+      expect(revocations).toHaveLength(1);
+      bridge.destroy();
+      napplet.close();
+    });
+  });
+
   it('revokes on a second iframe load observed by the host', () => {
     const { bridge, windowId, hello, revocations } = setup();
     const frame = new EventTarget();

@@ -35,6 +35,7 @@ async function runMutation(page: Page, url: string, name: string): Promise<Mutat
 
 const MUTATION_NAMES = [
   'inject-window-nostr',
+  'wait-after-hello-fault',
   'accept-forged-source',
   'omit-granted-shell',
   'duplicate-shell-init',

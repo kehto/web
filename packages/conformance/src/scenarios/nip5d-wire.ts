@@ -8,7 +8,7 @@ import { fail, pass, skip, type CheckOutcome, type TranscriptEntry } from '../mo
 import { WIRE_HANDLE } from '../probe/artifact.js';
 import type { ProbeStep } from '../probe/plan.js';
 import { anchorSteps, defineScenario, runProbe, step, value, type Check, type CollectContext } from '../scenario.js';
-import type { FrameEvidence, RevocationEvidence } from '../target.js';
+import type { BootstrapFault, FrameEvidence, RevocationEvidence } from '../target.js';
 
 interface ReplacementFacts {
   readonly trigger: string;
@@ -19,6 +19,15 @@ interface ReplacementFacts {
   readonly revocation: RevocationEvidence | null;
   /** Whether the runtime still holds an identity for the endpoint afterwards. */
   readonly stillBound: boolean;
+}
+
+interface FaultFacts {
+  readonly fault: BootstrapFault;
+  readonly revocation: RevocationEvidence | null;
+  /** Whether the runtime still holds an identity for the endpoint afterwards. */
+  readonly stillBound: boolean;
+  /** The probe answered a request after the fault, so a later hello was bound. */
+  readonly answered: boolean;
 }
 
 interface QuietFacts {
@@ -36,6 +45,8 @@ interface WireFacts {
   readonly forged: { readonly before: FrameEvidence['boundIdentity']; readonly after: FrameEvidence['boundIdentity']; readonly verifiedHash: string; readonly dTag: string; readonly answered: boolean } | null;
   readonly rogue: { readonly completed: boolean; readonly received: readonly unknown[]; readonly dispatched: readonly TranscriptEntry[] } | null;
   readonly replacements: readonly ReplacementFacts[];
+  /** `null` when the target cannot commit a bootstrap fault ahead of its bootstrap. */
+  readonly faults: readonly FaultFacts[] | null;
   readonly unknown: QuietFacts | null;
   readonly malformed: QuietFacts | null;
   readonly readiness: {
@@ -71,6 +82,24 @@ async function replacement(context: CollectContext, trigger: string, expectedRea
   const liveBefore = await endpoint.waitMark('live', context.timeoutMs * 2);
   const revocation = await waitRevocation(context, endpoint.id);
   return { trigger, expectedReason, liveBefore, revocation, stillBound: endpoint.evidence().boundIdentity !== null };
+}
+
+const BOOTSTRAP_FAULTS: readonly BootstrapFault[] = ['hello-without-port', 'hello-with-two-ports', 'window-message'];
+
+/** Load a probe whose frame commits `fault` before the shell's bootstrap, and see whether the shell tore it down. */
+async function bootstrapFault(context: CollectContext, fault: BootstrapFault): Promise<FaultFacts> {
+  const anchor = context.anchor!;
+  const endpoint = await context.session.loadFaultedProbe!({
+    plan: {
+      label: `fault-${fault}`, timeoutMs: context.timeoutMs,
+      steps: [...anchorSteps(anchor, 'after', 'after'), { op: 'mark', name: 'answered' }, { op: 'sleep', ms: context.timeoutMs }],
+    },
+    dTag: `probe-fault-${fault}`, grants: [anchor.domain], optional: [anchor.domain],
+  }, fault);
+  const revocation = await waitRevocation(context, endpoint.id);
+  // A torn-down frame never answers; only wait for the mark when nothing revoked it.
+  const answered = revocation ? false : await endpoint.waitMark('answered', context.timeoutMs);
+  return { fault, revocation, stillBound: endpoint.evidence().boundIdentity !== null, answered };
 }
 
 async function quietAfter(context: CollectContext, label: string, sent: readonly unknown[], grants: readonly string[] | 'all' = [context.anchor!.domain]): Promise<QuietFacts> {
@@ -150,11 +179,18 @@ async function collectReadiness(context: CollectContext): Promise<WireFacts['rea
   };
 }
 
+async function collectFaults(context: CollectContext): Promise<readonly FaultFacts[] | null> {
+  if (!context.session.loadFaultedProbe) return null;
+  const faults: FaultFacts[] = [];
+  for (const fault of BOOTSTRAP_FAULTS) faults.push(await bootstrapFault(context, fault));
+  return faults;
+}
+
 async function collect(context: CollectContext): Promise<WireFacts> {
   const { anchor } = context;
   const shellPresent = context.variant.shell === 'shell-present';
   if (!anchor) {
-    return { anchor: null, shellPresent, forged: null, rogue: null, replacements: [], unknown: null, malformed: null, readiness: {} };
+    return { anchor: null, shellPresent, forged: null, rogue: null, replacements: [], faults: null, unknown: null, malformed: null, readiness: {} };
   }
   const claims = { dTag: 'forged-identity', aggregateHash: 'f'.repeat(64), pubkey: 'e'.repeat(64), windowId: 'ep-1', identity: { dTag: 'forged-identity' } };
   const forgedProbe = await context.session.loadProbe({
@@ -201,6 +237,7 @@ async function collect(context: CollectContext): Promise<WireFacts> {
       await replacement(context, 'window-message', 'window-message', [{ op: 'windowPost', message: anchor.request('w1') }]),
       await replacement(context, 'navigation', 'second-load', [{ op: 'call', as: 'navigate', root: 'window', path: ['location', 'replace'], args: ['about:blank'] }]),
     ],
+    faults: await collectFaults(context),
     // Every advertised domain gets an unknown action, so each handler is probed.
     unknown: await quietAfter(context, 'unknown-envelope', [
       { type: 'conformance-nosuch.action', id: 'u1' },
@@ -251,6 +288,18 @@ function portBinding(facts: WireFacts): CheckOutcome {
   return pass('A second hello, a window-level message and a navigation each revoke the binding and remove the frame', facts.replacements);
 }
 
+function helloFault(facts: WireFacts): CheckOutcome {
+  if (!facts.anchor) return NO_ANCHOR;
+  if (!facts.faults) return skip('The target cannot commit a bootstrap fault ahead of its bootstrap');
+  for (const item of facts.faults) {
+    if (item.answered) return fail(`The shell kept waiting after ${item.fault} and bound a later napplet.hello`, item);
+    if (!item.revocation) return fail(`The frame was not torn down after ${item.fault}`, item);
+    if (!item.revocation.frameRemoved) return fail(`The frame was not removed after ${item.fault}`, item);
+    if (item.stillBound) return fail(`An identity is bound after ${item.fault}`, item);
+  }
+  return pass('Each bootstrap fault binds no identity and removes the frame instead of waiting for a later hello', facts.faults);
+}
+
 function quietCheck(label: string, facts: QuietFacts | null): CheckOutcome {
   if (!facts) return NO_ANCHOR;
   if (facts.received.length > 0) return fail(`${label} produced an observable reply`, { sent: facts.sent, received: facts.received });
@@ -282,6 +331,7 @@ const authority = ['nip5d'] as const;
 const checks: readonly Check<WireFacts>[] = [
   { id: 'nip5d/source-binding', title: 'Identity is bound to the verified source, never to payload claims', scope: 'nip5d-core', severity: 'error', authority, evaluate: sourceBinding },
   { id: 'nip5d/port-binding', title: 'Evidence of document replacement revokes the port binding', scope: 'nip5d-core', severity: 'error', authority, evaluate: portBinding },
+  { id: 'nip5d/hello-fault', title: 'A bootstrap fault before the handoff tears the frame down', scope: 'nip5d-core', severity: 'error', authority, evaluate: helloFault },
   { id: 'nip5d/unknown-envelope', title: 'Unknown domain.action types are silently ignored', scope: 'nip5d-core', severity: 'error', authority, evaluate: (facts) => quietCheck('An unknown envelope type', facts.unknown) },
   { id: 'nip5d/plain-object-wire', title: 'Legacy arrays and malformed envelopes are not an active path', scope: 'nip5d-core', severity: 'error', authority, evaluate: (facts) => quietCheck('Legacy or malformed wire traffic', facts.malformed) },
   { id: 'nip5d/readiness-independent', title: 'Granted domains work before, during and without shell readiness', scope: 'nip5d-core', severity: 'error', authority: ['nip5d', 'nap-shell'], evaluate: readinessIndependent },
