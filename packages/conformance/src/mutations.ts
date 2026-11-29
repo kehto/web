@@ -95,6 +95,30 @@ function incIdentifiersAsDTags(applied: { count: number }): KehtoTamper {
 }
 
 /**
+ * Drop every pre-handoff window message that is not a valid `napplet.hello`, the way a shell that
+ * waits for a "real" hello would, so the bootstrap's later hello binds (NIP-5D forbids this).
+ */
+function waitAfterHelloFault(applied: { count: number }): KehtoTamper {
+  return {
+    attached(bridge) {
+      const handle = bridge.handleMessage;
+      const waiting = (event: MessageEvent): void => {
+        const windowId = event.source ? originRegistry.getWindowId(event.source as Window) : undefined;
+        const data = event.data as { type?: unknown } | null;
+        const validHello = typeof data === 'object' && data !== null && data.type === 'napplet.hello' && event.ports.length === 1;
+        if (windowId && !originRegistry.getPort(windowId) && !validHello) {
+          applied.count += 1;
+          return;
+        }
+        handle(event);
+      };
+      // The session subscribes `bridge.handleMessage` after `attached`, so it picks up this wrapper.
+      bridge.handleMessage = waiting;
+    },
+  };
+}
+
+/**
  * Every mutation the self-tests run.
  *
  * @example
@@ -108,6 +132,12 @@ export const MUTATIONS: readonly MutationSpec[] = [
     description: 'The host injects a NIP-07 window.nostr next to the namespace prelude.',
     expect: ['nip5d/no-window-nostr'],
     create: (applied) => rewriteSrcdoc(applied, (srcdoc) => srcdoc.replace(PRELUDE_MARKER, () => `<script>window.nostr = { getPublicKey: async () => '' };</script>${PRELUDE_MARKER}`)),
+  },
+  {
+    name: 'wait-after-hello-fault',
+    description: 'A bootstrap fault before the handoff is dropped and the shell waits for a later napplet.hello.',
+    expect: ['nip5d/hello-fault'],
+    create: (applied) => waitAfterHelloFault(applied),
   },
   {
     name: 'accept-forged-source',

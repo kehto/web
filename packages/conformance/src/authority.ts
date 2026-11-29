@@ -9,7 +9,7 @@
 import type { AuthorityRef } from './model.js';
 
 /** Head of nostr-protocol/nips#2303 (NIP-5D) when the catalog was written. */
-export const NIP5D_REF = 'f60550c3409d6d81a875088ec83e660571e10504';
+export const NIP5D_REF = '15b70445009c0eda10e71afea9426d4d21c77577';
 
 /** `napplet/naps` master when the catalog was written. */
 export const NAPS_MASTER = '377bf939c6c906817084b43dd21d424de646dbc2';

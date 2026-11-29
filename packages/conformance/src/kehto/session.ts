@@ -24,7 +24,8 @@ import type { TranscriptEntry, WireDirection } from '../model.js';
 import { renderProbeArtifact, renderWireTap } from '../probe/artifact.js';
 import type { ProbePlan } from '../probe/plan.js';
 import type {
-  FrameEvidence, ProbeEndpoint, ProbeRejection, ProbeSpec, RevocationEvidence, RogueEvidence, TargetSession, TargetVariant,
+  BootstrapFault, FrameEvidence, ProbeEndpoint, ProbeRejection, ProbeSpec, RevocationEvidence, RogueEvidence, TargetSession,
+  TargetVariant,
 } from '../target.js';
 import { createBackends, type Backends, type SessionGate } from './backends.js';
 import { admitLegacyDocument } from './legacy-admission.js';
@@ -70,10 +71,24 @@ function record(
   });
 }
 
-/** Insert the raw-wire tap ahead of the shell's own bootstrap. */
-function instrument(srcdoc: string, spec: ProbeSpec): string {
-  if (!spec.rawWire) return srcdoc;
-  return srcdoc.replace(PRELUDE_MARKER, () => `${renderWireTap(spec.hold)}${PRELUDE_MARKER}`);
+/** The window-level message and transferred ports each bootstrap fault posts. */
+const FAULT_POSTS: Readonly<Record<BootstrapFault, string>> = {
+  'hello-without-port': 'p.postMessage({type:"napplet.hello"},"*");',
+  'hello-with-two-ports': 'var a=new MessageChannel(),b=new MessageChannel();p.postMessage({type:"napplet.hello"},"*",[a.port2,b.port2]);',
+  'window-message': 'var c=new MessageChannel();p.postMessage({type:"shell.ready"},"*",[c.port2]);',
+};
+
+/** Host-owned script that commits a NIP-5D bootstrap fault before the shell's own bootstrap runs. */
+function renderBootstrapFault(fault: BootstrapFault): string {
+  return `<script data-kehto-conformance-fault>(function(){var p=window.parent;${FAULT_POSTS[fault]}})();</script>`;
+}
+
+/** Insert the raw-wire tap, and any bootstrap fault, ahead of the shell's own bootstrap. */
+function instrument(srcdoc: string, spec: ProbeSpec, fault?: BootstrapFault): string {
+  if (!spec.rawWire && !fault) return srcdoc;
+  const tap = spec.rawWire ? renderWireTap(spec.hold) : '';
+  const faultScript = fault ? renderBootstrapFault(fault) : '';
+  return srcdoc.replace(PRELUDE_MARKER, () => `${tap}${faultScript}${PRELUDE_MARKER}`);
 }
 
 function endpointFor(state: SessionState, input: {
@@ -122,7 +137,7 @@ function endpointFor(state: SessionState, input: {
   };
 }
 
-async function loadProbe(state: SessionState, spec: ProbeSpec): Promise<ProbeEndpoint> {
+async function loadProbe(state: SessionState, spec: ProbeSpec, fault?: BootstrapFault): Promise<ProbeEndpoint> {
   const artifact = renderProbeArtifact(spec.plan, { requires: spec.requires, optional: spec.optional });
   const verified = await publishAndVerifyProbe(spec, artifact);
   const id = `${state.prefix}-${state.counter += 1}`;
@@ -162,7 +177,7 @@ async function loadProbe(state: SessionState, spec: ProbeSpec): Promise<ProbeEnd
       }));
       state.bridge.observeFrame(frame, id);
       state.frames.set(id, frame);
-      const prepared = instrument(srcdoc, spec);
+      const prepared = instrument(srcdoc, spec, fault);
       frame.srcdoc = state.tamper.srcdoc?.(prepared, spec) ?? prepared;
     },
     onRetire() {
@@ -323,6 +338,7 @@ export async function bootKehtoSession(
     advertised,
     loadProbe: (spec) => loadProbe(state, spec),
     loadRogue: (plan) => loadRogue(state, plan),
+    loadFaultedProbe: (spec, fault) => loadProbe(state, spec, fault),
     async destroyEndpoint(id) { destroyEndpoint(state, id); },
     async releaseEndpoints() { for (const id of Array.from(state.frames.keys())) destroyEndpoint(state, id); },
     revocations: () => [...state.revocations],
