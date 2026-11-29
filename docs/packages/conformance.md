@@ -112,6 +112,7 @@ are checked, never used as grants.
 | `kehto/requires-preflight` | `kehto-policy` | Kehto's stricter policy: an unsupported `R` domain is rejected before any document exists |
 | `nip5d/source-binding` | `nip5d-core` | identity comes from verified bytes; payload claims are ignored; an unregistered frame is dropped |
 | `nip5d/port-binding` | `nip5d-core` | a second hello, a window-level message and a navigation each revoke the binding and remove the frame |
+| `nip5d/hello-fault` | `nip5d-core` | a hello with no port or two ports, or another window message, before the handoff binds nothing and removes the frame instead of waiting for a later hello |
 | `nip5d/unknown-envelope` | `nip5d-core` | unknown `domain.action` types are silently ignored |
 | `nip5d/plain-object-wire` | `nip5d-core` | NIP-01 arrays and malformed envelopes are not an active path |
 | `nip5d/readiness-independent` | `nip5d-core` | a granted domain answers before `shell.ready`, while `shell.init` is withheld, and with shell absent |
@@ -152,6 +153,18 @@ denies through the legacy behavioral Firewall, with the `firewall.block` and
 requires `permissions`, so a host on the legacy gate binds identity at
 `napplet.hello` instead; the first-party target does the same for this scoped
 session only. A target without the method skips the check.
+
+`nip5d/hello-fault` needs `TargetSession.loadFaultedProbe(spec, fault)`. The
+target loads a probe whose frame commits one `BootstrapFault` from a host-owned
+script placed ahead of its own bootstrap and outside the verified bytes:
+`hello-without-port`, `hello-with-two-ports`, or `window-message` (a
+`shell.ready` envelope carrying a port). Per NIP-5D (nostr-protocol/nips#2303 at
+`15b7044`, Identity), the shell must bind nothing and remove the frame. If it
+drops the fault and waits instead, the bootstrap's own valid hello binds and the
+check fails. The check can't see whether the shell closed the transferred
+ports, because a closed port gives the sender no portable signal; Kehto proves
+that part with unit tests (`packages/shell/src/nip5d-port-binding.test.ts`). A
+target without the method skips the check.
 
 ### Adding a domain fixture
 
@@ -217,6 +230,7 @@ the spec.
 |----------|-----------|
 | `inject-window-nostr` | `nip5d/no-window-nostr` |
 | `accept-forged-source` | `nip5d/source-binding`, `shell/source-trust` |
+| `wait-after-hello-fault` | `nip5d/hello-fault` |
 | `omit-granted-shell` | `nip5d/injection-order`, `nip5d/injection-scope`, and downstream every check that needs the shell object |
 | `duplicate-shell-init` | `shell/once-per-lifecycle` |
 | `gate-on-shell-ready` | `nip5d/readiness-independent` |

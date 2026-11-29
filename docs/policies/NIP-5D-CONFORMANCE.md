@@ -570,6 +570,25 @@ Authority: [NIP-5D at
   frozen environment, and calls `ShellAdapter.onNappletRevoked` so the host
   removes the frame. `originRegistry.register` refuses a spent `Window`. Hosts
   create a fresh iframe for every navigation; Paja and the e2e harness do.
+- Bootstrap faults, checked against [NIP-5D at
+  `15b70445009c0eda10e71afea9426d4d21c77577`](https://github.com/nostr-protocol/nips/blob/15b70445009c0eda10e71afea9426d4d21c77577/5D.md)
+  (`nostr-protocol/nips#2303`, from `dskvr/nips#25`). Result: conformant. A
+  `napplet.hello` that doesn't carry exactly one port, or any other
+  window-level message before the handoff, closes every port the message
+  transferred, binds no identity and revokes at once, so the host removes the
+  frame. Kehto never drops the message and waits, because the bootstrap's
+  later hello could then come from napplet code. After the handoff, every
+  rejected window-level message closes the ports it carried too. Paja's
+  launcher host messages count only once the launcher's port is bound; before
+  that they reach the bridge as a fault. `@kehto/shell` doesn't own the frame
+  element, so removal is the host's `onNappletRevoked`. A host without that
+  hook gets one console warning naming it. Regression:
+  `packages/shell/src/nip5d-port-binding.test.ts` (port closure for each
+  fault, no later bind),
+  `packages/shell/src/nip5d-revocation-hook-warning.test.ts`,
+  `packages/paja/src/browser-nip5d-host.test.ts`, the guard in
+  `tests/unit/nip5d-conformance-guard.test.ts`, and the `nip5d/hello-fault`
+  conformance check with its `wait-after-hello-fault` mutation.
 - Kehto's host packages develop on `@napplet/core` 0.45.0 and `@napplet/nap` 0.45.0;
   published peers are per package (core `<0.46.0`, nap `<0.46.0`; `@kehto/services` and
   `@kehto/paja` and `@kehto/cli` floor core at 0.42.0 because services re-exports core's no-ID
@@ -593,7 +612,7 @@ here with a matching guard in `tests/unit/nip5d-conformance-guard.test.ts`.
 
 | Host | Frame | Messages | Why it is bounded |
 |------|-------|----------|-------------------|
-| Paja | Verified intent launcher (`packages/paja/src/intent-launcher.ts`, signed manifest `paja-intent-launcher`) | `paja.intent.launcher.ready`, `paja.intent.launcher.result` (launcher → host); `paja.intent.launch` (host → launcher) | Shell-authored, content-addressed bytes whose signing key is not in this repository, so its host protocol cannot move into the signed artifact without re-signing. `browser-nip5d-host.ts` handles these two types itself, never forwards them to the bridge, and accepts them only while the launcher's window is registered with a bound port. A second load revokes the frame, and any other window-level message still reaches the bridge and revokes it. `paja.intent.launch` is not a NAP message. |
+| Paja | Verified intent launcher (`packages/paja/src/intent-launcher.ts`, signed manifest `paja-intent-launcher`) | `paja.intent.launcher.ready`, `paja.intent.launcher.result` (launcher → host); `paja.intent.launch` (host → launcher) | Shell-authored, content-addressed bytes whose signing key is not in this repository, so its host protocol cannot move into the signed artifact without re-signing. `browser-nip5d-host.ts` handles these two types itself and never forwards them to the bridge while the launcher's window is registered with a bound port. Before the handoff they reach the bridge as a bootstrap fault, which revokes the frame. A second load revokes the frame, and any other window-level message still reaches the bridge and revokes it. `paja.intent.launch` is not a NAP message. |
 
 ### Conformance harness exceptions
 
@@ -607,6 +626,7 @@ must not do in production. Each site is pinned by the
 | Site | What it does | Why it is bounded |
 |------|--------------|-------------------|
 | `kehto/session.ts` `instrument()` | Inserts the host-owned wire tap (`renderWireTap`, which defines `window.__kehtoConformanceWire`) ahead of the injected bootstrap, only for probes loaded with `rawWire`. | The tap sits outside the verified artifact bytes like the prelude, and `nip5d/artifact-provenance` and `nip5d/injection-*` run on uninstrumented loads only, so the extra global never counts as NIP-5D evidence. |
+| `kehto/session.ts` `instrument()` with a fault (`loadFaultedProbe`) | Inserts a host-owned script (`renderBootstrapFault`) ahead of the injected bootstrap that posts one NIP-5D bootstrap fault: a `napplet.hello` with no port or two ports, or a `shell.ready` envelope carrying a port. | It exists only to prove `nip5d/hello-fault`: the shell must tear the frame down on the fault rather than wait for the bootstrap's valid hello. It sits outside the verified bytes, and the provenance and injection checks never use faulted loads. |
 | `kehto/session.ts` `loadRogue()` | Assigns unverified bytes to a sandboxed frame the runtime never registered, which then sends its own `napplet.hello`. | Its only purpose is to prove that an unregistered source is silently dropped (`nip5d/source-binding`, `shell/source-trust`). It never goes through `admitBrowserDocument` and is removed after the probe reports. |
 | `kehto/legacy-admission.ts` `admitLegacyDocument()` | Loads a probe without `admitBrowserDocument`, binding identity at `napplet.hello` through `originRegistry`, for the scoped legacy-Firewall session of `catalog/firewall-denial` (kehto/web#494). | `admitBrowserDocument` requires the `permissions` coordinator, and the legacy Firewall gate only runs on a runtime without it, so a legacy-gate host cannot use canonical admission. The bytes are still verified first, the CSP and namespace prelude come from exported `@kehto/shell` APIs and sit outside them, and `session.ts` still assigns `srcdoc` inside the same commit callback. Every other probe load, and the uninstrumented NIP-5D evidence, goes through `admitBrowserDocument`. |
 | `kehto/session.ts` `forge()`, `kehto/frames.ts` `signal()` / `postFromSibling()` | Posts window-level messages into a probe frame: harness signals (`kehtoConformanceSignal`) and forged `shell.init` from the parent or a sibling realm. | Harness signals are not NAP messages and are read only by the probe's own plan runner. Forged `shell.init` exists to prove the bootstrap ignores window-level NAP traffic. |
