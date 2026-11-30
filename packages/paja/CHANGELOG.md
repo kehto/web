@@ -1,5 +1,13 @@
 # @kehto/paja
 
+## 0.41.1
+
+### Patch Changes
+
+- 03fb0dc: Treat a verified launcher's `paja.intent.launcher.*` message that arrives before its NIP-5D handoff as a bootstrap fault. The frame is now revoked and removed. Before, the message was dropped while Paja kept waiting for a hello.
+- Updated dependencies [03fb0dc]
+  - @kehto/shell@0.36.1
+
 ## 0.41.0
 
 ### Minor Changes
