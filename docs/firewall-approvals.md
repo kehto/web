@@ -157,6 +157,10 @@ service coordinator; CONFIG settings-opening requests are bounded there too.
 Excess storage requests and INC subscribe/channel-open requests receive their
 specified correlated denial, while fire-and-forget sends can be dropped. Cleanup
 (unsubscribe/channel-close) remains available after budget exhaustion.
+Traffic on an open INC channel (`inc.channel.emit`, `inc.channel.broadcast`) is
+never charged and never passes the legacy Firewall gate: NAP-INC master `377bf939`
+authorizes a channel once at `inc.channel.open` and forbids per-message validation
+afterwards. Opening a channel still spends the budget.
 
 NAP-CONFIG PR #14 `bed9cb5b` mandates value snapshots and schema acknowledgments
 but defines no temporal-budget error contract for them. NAP-INC master
