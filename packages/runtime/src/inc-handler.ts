@@ -1,8 +1,11 @@
 import type { NappletMessage } from '@napplet/core';
-import type { IncMessage, IncOutboundMessage } from '@napplet/nap/inc/types';
+import type { IncMessage } from '@napplet/nap/inc/types';
 
 import { createIncEndpoints, type IncEndpointKey, type IncEndpoints, type IncHostRoute } from './inc-endpoints.js';
-import { resolveIncHostMaxChannels, type IncHostEndpoint, type IncHostEndpointOptions } from './inc-host-endpoint.js';
+import {
+  INC_HOST_REQUEST_TYPES, resolveIncHostMaxChannels,
+  type IncHostEndpoint, type IncHostEndpointOptions, type IncHostOutboundMessage,
+} from './inc-host-endpoint.js';
 import type { SessionRegistry } from './session-registry.js';
 import type { RuntimeAdapter } from './types.js';
 
@@ -191,9 +194,12 @@ function registerHostEndpoint(
     get disposed(): boolean {
       return route.disposed;
     },
-    send(message: IncOutboundMessage): void {
+    send(message: IncHostOutboundMessage): void {
       const type: unknown = (message as { type?: unknown } | null)?.type;
-      if (typeof type !== 'string' || !type.startsWith('inc.')) throw new TypeError('send accepts only inc.* envelopes');
+      // NAP-INC (napplet/naps#162 @ 9193bc14): topics stay napplet-to-napplet.
+      if (typeof type !== 'string' || !INC_HOST_REQUEST_TYPES.has(type)) {
+        throw new TypeError('a host endpoint sends inc.channel.* requests only');
+      }
       if (route.disposed) return;
       // Snapshot the envelope now; the caller may reuse its object.
       const envelope = { ...message } as NappletMessage;
@@ -205,21 +211,38 @@ function registerHostEndpoint(
       route.disposed = true;
       schedule(() => {
         removeEndpointChannels(state, hooks, route);
-        removeEndpointSubscriptions(state, route);
         state.endpoints.retireHost(route);
       });
     },
   });
 }
 
-/** Deliver to an endpoint. A napplet send may throw; a host throw is swallowed. */
-function send(hooks: RuntimeAdapter, key: IncEndpointKey, message: NappletMessage): void {
+/**
+ * Deliver to an endpoint. A napplet send may throw; a host throw is caught.
+ *
+ * @returns false when a host endpoint threw instead of receiving the message
+ */
+function send(hooks: RuntimeAdapter, key: IncEndpointKey, message: NappletMessage): boolean {
   if (typeof key === 'string') {
     hooks.sendToNapplet(key, message);
-    return;
+    return true;
   }
-  if ((key as HostRoute).disposed) return;
-  try { key.deliver(message); } catch { /* host receive failures stay host-side */ }
+  if ((key as HostRoute).disposed) return true;
+  try {
+    key.deliver(message);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Forward one channel message. NAP-INC (napplet/naps#162 @ 9193bc14) forbids
+ * silently dropping a channel message: a host endpoint that throws instead of
+ * receiving it ends the channel with a reason sent to both endpoints.
+ */
+function forwardChannelEvent(state: IncState, hooks: RuntimeAdapter, peer: IncEndpointKey, message: NappletMessage & { channelId: string }): void {
+  if (!send(hooks, peer, message)) teardownChannel(state, hooks, message.channelId, undefined, 'delivery failed');
 }
 
 /** Deliver to an endpoint, throwing if it cannot receive (napplet or host). */
@@ -370,12 +393,13 @@ function handleUnsubscribe(state: IncState, key: IncEndpointKey, m: RuntimeIncMe
 }
 
 /**
- * NAP-INC spec-gap decision (kehto/web#546): napplet/naps master `377bf939`
- * requires the target to be "a live napplet endpoint" while describing the
- * contract as "inter-napplet rather than inter-frame". A host endpoint is a
- * runtime-attested endpoint with its own never-reused identifier and the same
- * wire, so it is a valid target. It is host-trusted: no target ACL applies to
- * it, while a napplet target still needs `inc:channel`.
+ * NAP-INC spec-gap decision (kehto/web#546), checked against draft
+ * napplet/naps#162 at `9193bc14caa9efea8414008a714017ec3a3c03e2`: the draft
+ * still asks for "a live napplet endpoint" as a channel target. A host endpoint
+ * is a runtime-attested channel peer with its own never-reused identifier and
+ * the same wire, so it is accepted as a target. It is host-trusted: no target
+ * ACL applies to it, while a napplet target still needs `inc:channel`. Host
+ * endpoints never use topics, which the draft keeps napplet-to-napplet.
  */
 function isTargetAuthorized(
   authorizeChannelOpen: ChannelOpenAuthorizer,
@@ -441,12 +465,12 @@ function handleChannelEmit(
   const peer = peerOf(state, m.channelId ?? '', key);
   const sender = idOf(state, key);
   if (peer && sender) {
-    send(hooks, peer, {
+    forwardChannelEvent(state, hooks, peer, {
       type: 'inc.channel.event',
       channelId: m.channelId ?? '',
       sender,
       ...(m.payload === undefined ? {} : { payload: m.payload }),
-    } as NappletMessage);
+    } as NappletMessage & { channelId: string });
   }
 }
 
@@ -462,12 +486,12 @@ function handleChannelBroadcast(
   for (const channelId of Array.from(channels)) {
     const peer = peerOf(state, channelId, key);
     if (peer) {
-      send(hooks, peer, {
+      forwardChannelEvent(state, hooks, peer, {
         type: 'inc.channel.event',
         channelId,
         sender,
         ...(m.payload === undefined ? {} : { payload: m.payload }),
-      } as NappletMessage);
+      } as NappletMessage & { channelId: string });
     }
   }
 }
@@ -501,7 +525,9 @@ function handleChannelClose(
   teardownChannel(state, hooks, channelId);
 }
 
-function teardownChannel(state: IncState, hooks: RuntimeAdapter, channelId: string, destroyed?: IncEndpointKey): void {
+function teardownChannel(
+  state: IncState, hooks: RuntimeAdapter, channelId: string, destroyed?: IncEndpointKey, reason?: string,
+): void {
   const channel = state.channels.get(channelId);
   if (!channel) return;
 
@@ -517,7 +543,7 @@ function teardownChannel(state: IncState, hooks: RuntimeAdapter, channelId: stri
     }
     for (const peer of [channel.peerA, channel.peerB]) {
       try {
-        send(hooks, peer, { type: 'inc.channel.closed', channelId } as NappletMessage);
+        send(hooks, peer, { type: 'inc.channel.closed', channelId, ...(reason ? { reason } : {}) } as NappletMessage);
       } catch { /* channel teardown must still complete */ }
     }
   } finally {

@@ -1,15 +1,16 @@
 import type { NappletMessage } from '@napplet/core';
-import type { IncOutboundMessage } from '@napplet/nap/inc/types';
+import type { IncHostOutboundMessage } from './inc-host-endpoint.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRuntime, type Runtime } from './runtime.js';
 import { createMockRuntimeAdapter, createNip5dSessionEntry } from './test-utils.js';
 
-// kehto/web#546. NAP-INC (napplet/naps master 377bf939) is "inter-napplet rather
-// than inter-frame" and "does not require every implementation target to be
-// modeled as a browser frame". A host endpoint is a runtime-attested peer with
-// the same wire, routing and ordering as a napplet endpoint. Spec-gap decision:
-// the master text says a target must be "a live napplet endpoint"; a host
-// endpoint is accepted as one, pending the upstream amendment.
+// kehto/web#546, checked against NAP-INC draft napplet/naps#162 @ 9193bc14.
+// A host endpoint is a runtime-attested channel peer with the same wire, routing
+// and ordering as a napplet endpoint. Topics stay napplet-to-napplet ("the
+// runtime offers its own capabilities through their own domains, never through
+// INC topics"), so a host endpoint never subscribes or emits. Spec-gap decision:
+// the draft still names "a live napplet endpoint" as the channel target; a host
+// endpoint is accepted as one.
 
 type Envelope = NappletMessage & Record<string, unknown>;
 
@@ -121,10 +122,17 @@ describe('NAP-INC host endpoints', () => {
     expect(() => runtime.registerIncHostEndpoint({ deliver() {}, maxChannels })).toThrow(RangeError);
   });
 
-  it('rejects a missing deliver callback and non-INC sends', () => {
+  it.each(['relay.publish', 'inc.emit', 'inc.subscribe', 'inc.unsubscribe'])('rejects a %s send: host endpoints use channels only', (type) => {
+    const { endpoint, received } = host();
+    runtime.handleMessage('synth', { type: 'inc.subscribe', id: 'sub', topic: 't' } as NappletMessage);
+    ctx.sent.length = 0;
+    expect(() => endpoint.send({ type, id: 'x', topic: 't', payload: 1 } as unknown as IncHostOutboundMessage)).toThrow(TypeError);
+    expect(received).toEqual([]);
+    expect(ctx.sent).toEqual([]);
+  });
+
+  it('rejects a missing deliver callback', () => {
     expect(() => runtime.registerIncHostEndpoint({} as never)).toThrow(TypeError);
-    const { endpoint } = host();
-    expect(() => endpoint.send({ type: 'relay.publish' } as unknown as IncOutboundMessage)).toThrow(TypeError);
   });
 
   it('dispose closes its channels as peer destroyed and retires the identifier for good', () => {
@@ -160,30 +168,27 @@ describe('NAP-INC host endpoints', () => {
     expect(sentTo('synth', 'inc.channel.closed')).toEqual([{ type: 'inc.channel.closed', channelId: toHost!.channelId, reason: 'peer destroyed' }]);
   });
 
-  it('fails an open as target unavailable when deliver throws on inc.channel.opened, and swallows other throws', () => {
+  it('fails an open as target unavailable when deliver throws on inc.channel.opened', () => {
     const throwing = runtime.registerIncHostEndpoint({ deliver() { throw new Error('busy'); } });
     expect(napOpen('synth', throwing.id)).toEqual({ type: 'inc.channel.open.result', id: 'open', error: 'target unavailable' });
-
-    const subscriber = runtime.registerIncHostEndpoint({ deliver(message) { if (message.type === 'inc.event') throw new Error('busy'); } });
-    subscriber.send({ type: 'inc.subscribe', id: 's', topic: 'audio:clock' });
-    runtime.handleMessage('fx', { type: 'inc.subscribe', id: 'fx-sub', topic: 'audio:clock' } as NappletMessage);
-    expect(() => runtime.handleMessage('synth', { type: 'inc.emit', topic: 'audio:clock', payload: 1 } as NappletMessage)).not.toThrow();
-    expect(sentTo('fx', 'inc.event')).toHaveLength(1);
   });
 
-  it('subscribes to and emits topics with sender exclusion and an attested sender', () => {
-    const { endpoint, received } = host();
-    endpoint.send({ type: 'inc.subscribe', id: 'sub', topic: 'audio:device', sender: 'forged' } as unknown as IncOutboundMessage);
-    runtime.handleMessage('synth', { type: 'inc.subscribe', id: 'synth-sub', topic: 'audio:device' } as NappletMessage);
-    runtime.handleMessage('synth', { type: 'inc.emit', topic: 'audio:device', payload: { id: 'out' } } as NappletMessage);
-    endpoint.send({ type: 'inc.emit', topic: 'audio:device', payload: { id: 'mixer' }, sender: 'forged' } as unknown as IncOutboundMessage);
+  it('closes a channel with a reason instead of dropping an event the host could not receive', () => {
+    // napplet/naps#162: the runtime "MUST NOT silently drop a channel message".
+    let fail = false;
+    const { endpoint } = host({ onDeliver: (message) => { if (fail && message.type === 'inc.channel.event') throw new Error('busy'); } });
+    const toHost = napOpen('synth', endpoint.id, 'to-host');
+    const toFx = napOpen('synth', runtime.getIncEndpointId('fx')!, 'to-fx');
+    fail = true;
+    ctx.sent.length = 0;
 
-    expect(received).toEqual([
-      { type: 'inc.subscribe.result', id: 'sub' },
-      { type: 'inc.event', topic: 'audio:device', sender: runtime.getIncEndpointId('synth'), payload: { id: 'out' } },
-    ]);
-    expect(sentTo('synth', 'inc.event')).toEqual([
-      { type: 'inc.event', topic: 'audio:device', sender: endpoint.id, payload: { id: 'mixer' } },
+    expect(() => runtime.handleMessage('synth', { type: 'inc.channel.broadcast', payload: 'tick' } as NappletMessage)).not.toThrow();
+
+    expect(sentTo('synth')).toEqual([{ type: 'inc.channel.closed', channelId: toHost!.channelId, reason: 'delivery failed' }]);
+    expect(sentTo('fx', 'inc.channel.event')).toHaveLength(1);
+    runtime.handleMessage('synth', { type: 'inc.channel.list', id: 'synth-list' } as NappletMessage);
+    expect(sentTo('synth', 'inc.channel.list.result')).toEqual([
+      { type: 'inc.channel.list.result', id: 'synth-list', channels: [{ id: toFx!.channelId, peer: runtime.getIncEndpointId('fx') }] },
     ]);
   });
 
@@ -206,10 +211,10 @@ describe('NAP-INC host endpoints', () => {
     expect(sentTo(endpoint.id, 'inc.channel.opened')).toEqual([]);
   });
 
-  it('is not charged against a napplet dispatch budget or checked against the ACL', () => {
+  it('is not checked against the ACL for its own requests', () => {
     const check = vi.spyOn(runtime.aclState, 'check');
     const { endpoint, received } = host();
-    for (let i = 0; i < 50; i += 1) endpoint.send({ type: 'inc.subscribe', id: `s${i}`, topic: 't' });
+    for (let i = 0; i < 50; i += 1) endpoint.send({ type: 'inc.channel.list', id: `l${i}` });
     expect(received).toHaveLength(50);
     expect(check).not.toHaveBeenCalled();
   });

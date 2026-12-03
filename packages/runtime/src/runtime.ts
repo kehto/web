@@ -142,8 +142,9 @@ export interface Runtime {
   getIncEndpointId(windowId: string): string | undefined;
 
   /**
-   * Register a shell-side NAP-INC endpoint: a channel and topic peer with no
-   * frame, origin registration or synthetic hello (kehto/web#546).
+   * Register a shell-side NAP-INC channel peer with no frame, origin
+   * registration or synthetic hello (kehto/web#546). It never uses topics,
+   * which NAP-INC keeps napplet-to-napplet.
    *
    * The endpoint gets the same routing and ordering as a napplet endpoint and a
    * never-reused identifier. Its sends are host-originated, so no ACL check or
