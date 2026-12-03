@@ -71,10 +71,14 @@ export interface AclEntry {
  * @param defaultPolicy - 'permissive' grants all caps to unknown identities;
  *                        'restrictive' denies all caps to unknown identities
  * @param entries - Map from composite key ('dTag:hash') to AclEntry
+ * @param revision - Host-owned capability-layout revision. Pure mutations,
+ *                   `serialize`, `deserialize` and `migrateAclState` carry it
+ *                   unchanged so a host can run a one-time bit migration.
  */
 export interface AclState {
   readonly defaultPolicy: 'permissive' | 'restrictive';
   readonly entries: Readonly<Record<string, AclEntry>>;
+  readonly revision?: number;
 }
 
 /** Default state storage quota in bytes (512 KB) */

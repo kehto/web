@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { createState, grant, revoke, block, unblock, setQuota, getQuota, serialize, deserialize } from './mutations.js';
 import { toKey, check } from './check.js';
 import { CAP_RELAY_READ, CAP_RELAY_WRITE, CAP_SIGN_EVENT, CAP_ALL, DEFAULT_QUOTA } from './types.js';
-import type { Identity } from './types.js';
+import type { AclState, Identity } from './types.js';
 
 const id: Identity = { dTag: 'chat', hash: 'ff00' };
 const id2: Identity = { dTag: 'notes', hash: 'ab12' };
@@ -170,5 +170,24 @@ describe('serialize / deserialize', () => {
     const restored = deserialize(json);
     expect(check(restored, id, CAP_RELAY_READ)).toBe(true);
     expect(check(restored, id2, CAP_SIGN_EVENT)).toBe(true);
+  });
+});
+
+describe('revision (host-owned capability-layout marker)', () => {
+  it('round-trips through serialize, deserialize and every mutation', () => {
+    let state: AclState = { ...createState('restrictive'), revision: 1 };
+    state = grant(state, id, CAP_RELAY_READ);
+    state = revoke(state, id, CAP_RELAY_READ);
+    state = block(state, id);
+    state = unblock(state, id);
+    state = setQuota(state, id, 10);
+    expect(state.revision).toBe(1);
+    expect(deserialize(serialize(state)).revision).toBe(1);
+  });
+
+  it.each([[undefined], [-1], [1.5], ['1'], [Number.MAX_SAFE_INTEGER + 1]])('drops an invalid revision %s', (revision) => {
+    const parsed = deserialize(JSON.stringify({ defaultPolicy: 'permissive', entries: {}, revision }));
+    expect(parsed).toEqual({ defaultPolicy: 'permissive', entries: {} });
+    expect('revision' in parsed).toBe(false);
   });
 });

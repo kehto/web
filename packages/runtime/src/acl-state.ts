@@ -17,6 +17,9 @@ import {
 } from '@kehto/acl';
 import type { AclPersistence, AclEntryExternal } from './types.js';
 
+// The runtime compiles without the DOM lib; hosts provide console.
+declare const console: { warn(message: string): void };
+
 const CAP_IDENTITY_READ  = 1 << 5;    // 32  (reclaimed from CAP_SIGN_EVENT)
 const CAP_KEYS_BIND      = 1 << 6;    // 64  (reclaimed from CAP_SIGN_NIP04)
 const CAP_KEYS_FORWARD   = 1 << 7;    // 128 (reclaimed from CAP_SIGN_NIP44)
@@ -40,6 +43,19 @@ const CAP_DM_WRITE       = 1 << 24;   // 16777216 (NAP-DM send)
 const CAP_FS_READ        = 1 << 25;   // 33554432 (NAP-FS discovery/read/watch)
 const CAP_FS_WRITE       = 1 << 26;   // 67108864 (NAP-FS mutations)
 const CAP_LLM_GENERATE   = 1 << 27;   // 134217728 (NAP-LLM user-selected inference)
+const CAP_INC_EMIT       = 1 << 28;   // 268435456 (NAP-INC topic emit)
+const CAP_INC_SUBSCRIBE  = 1 << 29;   // 536870912 (NAP-INC topic subscribe + inc.event)
+const CAP_INC_CHANNEL    = 1 << 30;   // 1073741824 (NAP-INC channel open/target)
+// 1 << 31 is the sign bit of JavaScript bitwise operators: the runtime layout
+// is full. A further capability needs a wider representation, not this bit.
+
+/**
+ * Runtime capability-layout revision stamped on persisted ACL state.
+ *
+ * - absent/0: INC borrowed `relay:read`/`relay:write` (before kehto/web#548).
+ * - 1: INC has `inc:emit`, `inc:subscribe` and `inc:channel`.
+ */
+const ACL_STATE_REVISION = 1;
 
 const CAP_MAP: Record<Capability, number> = {
   'relay:read': CAP_RELAY_READ,
@@ -69,6 +85,9 @@ const CAP_MAP: Record<Capability, number> = {
   'fs:read': CAP_FS_READ,
   'fs:write': CAP_FS_WRITE,
   'llm:generate': CAP_LLM_GENERATE,
+  'inc:emit': CAP_INC_EMIT,
+  'inc:subscribe': CAP_INC_SUBSCRIBE,
+  'inc:channel': CAP_INC_CHANNEL,
 };
 
 const RUNTIME_CAP_ALL = Object.values(CAP_MAP).reduce((bits, bit) => bits | bit, 0);
@@ -84,6 +103,34 @@ function bitsToCapabilities(bits: number): Capability[] {
     if (bits & bit) result.push(cap as Capability);
   }
   return result;
+}
+
+/**
+ * KEHTO_ACL_INC_CAPS_MIGRATED: carry relay-borrowed INC grants into INC's own
+ * capabilities once. A pre-revision-1 entry that held `relay:write` gains
+ * `inc:emit`; one that held `relay:read` gains `inc:subscribe` and
+ * `inc:channel`, so a napplet keeps exactly the INC access it had. The state is
+ * stamped with revision 1, so after the next persist a later INC revoke stays
+ * revoked. Warns once per load that changed an entry, without identities.
+ */
+function migrateIncCapabilities(state: AclState): AclState {
+  if ((state.revision ?? 0) >= ACL_STATE_REVISION) return state;
+  let changed = 0;
+  const entries: Record<string, AclState['entries'][string]> = {};
+  for (const [key, entry] of Object.entries(state.entries)) {
+    let caps = entry.caps;
+    if (caps & CAP_RELAY_WRITE) caps |= CAP_INC_EMIT;
+    if (caps & CAP_RELAY_READ) caps |= CAP_INC_SUBSCRIBE | CAP_INC_CHANNEL;
+    if (caps !== entry.caps) changed += 1;
+    entries[key] = caps === entry.caps ? entry : { ...entry, caps };
+  }
+  if (changed > 0) {
+    console.warn(`KEHTO_ACL_INC_CAPS_MIGRATED: copied relay grants of ${changed} persisted ACL `
+      + 'entr' + (changed === 1 ? 'y' : 'ies') + ' into inc:emit/inc:subscribe/inc:channel. NAP-INC no longer requires '
+      + 'relay:read or relay:write; grant or revoke the inc:* capabilities instead. Call persist() to save the '
+      + 'migrated state (warns once per load that migrates). See docs/compatibility.md.');
+  }
+  return { ...state, entries, revision: ACL_STATE_REVISION };
 }
 
 function toIdentity(pubkey: string, dTag: string, hash: string): Identity {
@@ -178,7 +225,7 @@ export function createAclState(
   onMutation?: AclMutationObserver,
   pinDefaultPolicy = false,
 ): AclStateContainer {
-  let state: AclState = createState(defaultPolicy);
+  let state: AclState = { ...createState(defaultPolicy), revision: ACL_STATE_REVISION };
 
   function ensureRuntimeDefaultEntry(id: Identity): void {
     if (state.defaultPolicy !== 'permissive') return;
@@ -281,15 +328,15 @@ export function createAclState(
       try {
         const raw = persistence.load();
         if (!raw) return;
-        const loaded = deserialize(raw);
+        const loaded = migrateIncCapabilities(deserialize(raw));
         state = pinDefaultPolicy ? { ...loaded, defaultPolicy } : loaded;
       } catch {
-        state = createState(defaultPolicy);
+        state = { ...createState(defaultPolicy), revision: ACL_STATE_REVISION };
       }
     },
 
     clear(): boolean {
-      state = createState(defaultPolicy);
+      state = { ...createState(defaultPolicy), revision: ACL_STATE_REVISION };
       try {
         persistence.persist('');
         return true;

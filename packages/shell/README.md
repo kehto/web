@@ -107,7 +107,8 @@ dispatch, and does not infer payload kinds. Runtime delivery supplies the
 **runtime-attested endpoint identifier**; no caller sender is accepted, topic source exclusion
 is runtime-owned, and IDs and payloads are opaque. `channel.open(target)` takes that identifier (an event
 `sender`, a channel `peer`, or one the host selected with `bridge.runtime.getIncEndpointId(windowId)`); a manifest
-`d` tag is not a target and fails as `target not found`.
+`d` tag is not a target and fails as `target not found`. The shell can be a channel peer itself
+through `bridge.runtime.registerIncHostEndpoint({ deliver })`, without a loopback frame (see the runtime README).
 
 Merged NAP-INC and released `@napplet/nap@0.32.0` both deliver one `IncEvent`
 to `on(topic, callback)`.

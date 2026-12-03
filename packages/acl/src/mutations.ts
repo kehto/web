@@ -261,7 +261,10 @@ export function deserialize(json: string): AclState {
           };
         }
       }
-      return { defaultPolicy: parsed.defaultPolicy, entries };
+      const revision = Number.isSafeInteger(parsed.revision) && parsed.revision >= 0 ? parsed.revision as number : undefined;
+      return revision === undefined
+        ? { defaultPolicy: parsed.defaultPolicy, entries }
+        : { defaultPolicy: parsed.defaultPolicy, entries, revision };
     }
   } catch {
     // Invalid JSON — fall through to default

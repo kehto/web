@@ -89,5 +89,8 @@ export {
   CAP_FS_READ,
   CAP_FS_WRITE,
   CAP_LLM_GENERATE,
+  CAP_INC_EMIT,
+  CAP_INC_SUBSCRIBE,
+  CAP_INC_CHANNEL,
 } from './capabilities.js';
 export type { Capability } from './capabilities.js';

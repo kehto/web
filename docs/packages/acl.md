@@ -38,7 +38,7 @@ pnpm add @kehto/acl @napplet/core @napplet/nap
 | Mutations | `createState`, `grant`, `revoke`, `block`, `unblock`, `setQuota`, `getQuota`, `serialize`, `deserialize` |
 | Checks | `check`, `toKey` |
 | Migration | `migrateAclState` |
-| Capability strings | `ALL_CAPABILITIES`, `CAP_IDENTITY_READ`, `CAP_KEYS_BIND`, `CAP_KEYS_FORWARD`, `CAP_MEDIA_CONTROL`, `CAP_NOTIFY_SEND`, `CAP_NOTIFY_CHANNEL`, `CAP_THEME_READ`, `CAP_DM_READ`, `CAP_DM_WRITE`, `CAP_FS_READ`, `CAP_FS_WRITE`, `Capability` |
+| Capability strings | `ALL_CAPABILITIES`, `CAP_IDENTITY_READ`, `CAP_KEYS_BIND`, `CAP_KEYS_FORWARD`, `CAP_MEDIA_CONTROL`, `CAP_NOTIFY_SEND`, `CAP_NOTIFY_CHANNEL`, `CAP_THEME_READ`, `CAP_DM_READ`, `CAP_DM_WRITE`, `CAP_FS_READ`, `CAP_FS_WRITE`, `CAP_INC_EMIT`, `CAP_INC_SUBSCRIBE`, `CAP_INC_CHANNEL`, `Capability` |
 | NAP mapping | `resolveCapabilitiesNap`, `CapabilityResolution`, `NapMessage` |
 
 ## Scope Boundaries

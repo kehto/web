@@ -75,5 +75,7 @@ export function migrateAclState(state: AclState): AclState {
 
   if (!migrated) return state; // No old entries found — return original unchanged
 
-  return { defaultPolicy: state.defaultPolicy, entries: newEntries };
+  return state.revision === undefined
+    ? { defaultPolicy: state.defaultPolicy, entries: newEntries }
+    : { defaultPolicy: state.defaultPolicy, entries: newEntries, revision: state.revision };
 }

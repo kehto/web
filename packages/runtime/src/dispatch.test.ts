@@ -1191,7 +1191,7 @@ describe('NIP-5D Envelope Dispatch', () => {
 
       expect(findEnvelopeResponse(ctx.sent, 'inc.channel.open.result')).toMatchObject({
         id: 'blocked-open',
-        error: 'denied: relay:read',
+        error: 'denied: inc:channel',
       });
       expect(findEnvelopeResponse(ctx.sent, 'inc.channel.open.error')).toBeUndefined();
       expect(ctx.sent.some(({ message }) => (message as NappletMessage).type === 'inc.channel.opened')).toBe(false);
@@ -1212,7 +1212,7 @@ describe('NIP-5D Envelope Dispatch', () => {
 
       expect(findEnvelopeResponse(ctx.sent, 'inc.subscribe.result')).toMatchObject({
         id: 'blocked-subscribe',
-        error: 'denied: relay:read',
+        error: 'denied: inc:subscribe',
       });
       expect(ctx.sent.some(({ message }) => (
         typeof message === 'object' &&
@@ -1252,7 +1252,7 @@ describe('NIP-5D Envelope Dispatch', () => {
     });
 
     const channelAuthorityMutations = [
-      ['revoke', () => runtime.aclState.revoke('', TEST_DTAG, TEST_HASH, 'relay:read')],
+      ['revoke', () => runtime.aclState.revoke('', TEST_DTAG, TEST_HASH, 'inc:channel')],
       ['block', () => runtime.aclState.block('', TEST_DTAG, TEST_HASH)],
     ] as const;
 
@@ -1282,7 +1282,7 @@ describe('NIP-5D Envelope Dispatch', () => {
       expect(ctx.sent).toHaveLength(0);
     });
 
-    it('removes INC topic subscriptions synchronously when relay:read is revoked', () => {
+    it('removes INC topic subscriptions synchronously when inc:subscribe is revoked', () => {
       runtime.sessionRegistry.register(
         WINDOW_ID_2,
         createNip5dSessionEntry(WINDOW_ID_2, 'peer-napp', 'c'.repeat(64)),
@@ -1292,7 +1292,7 @@ describe('NIP-5D Envelope Dispatch', () => {
       } as NappletMessage);
       ctx.sent.length = 0;
 
-      runtime.aclState.revoke('', 'peer-napp', 'c'.repeat(64), 'relay:read');
+      runtime.aclState.revoke('', 'peer-napp', 'c'.repeat(64), 'inc:subscribe');
       runtime.handleMessage(WINDOW_ID, {
         type: 'inc.emit', topic: 'revoked-topic', payload: { should: 'not arrive' },
       } as NappletMessage);
@@ -1322,6 +1322,10 @@ describe('NIP-5D Envelope Dispatch', () => {
       runtime.aclState.grant('', TEST_DTAG, TEST_HASH, 'notify:send');
       runtime.aclState.unblock('', TEST_DTAG, TEST_HASH);
       runtime.aclState.revoke('', TEST_DTAG, TEST_HASH, 'notify:send');
+      // kehto/web#548: relay and topic grants no longer authorize channels.
+      runtime.aclState.revoke('', TEST_DTAG, TEST_HASH, 'relay:read');
+      runtime.aclState.revoke('', TEST_DTAG, TEST_HASH, 'relay:write');
+      runtime.aclState.revoke('', TEST_DTAG, TEST_HASH, 'inc:subscribe');
       runtime.handleMessage(WINDOW_ID, {
         type: 'inc.channel.emit', channelId: opened.channelId, payload: { still: 'open' },
       } as NappletMessage);
@@ -1331,6 +1335,86 @@ describe('NIP-5D Envelope Dispatch', () => {
         message: expect.objectContaining({ type: 'inc.channel.event', channelId: opened.channelId }),
       });
       expect(ctx.sent.some(({ message }) => (message as NappletMessage).type === 'inc.channel.closed')).toBe(false);
+    });
+  });
+
+  describe('INC capabilities are independent of relay access (#548)', () => {
+    function revokeRelay(dTag: string, hash: string): void {
+      runtime.aclState.revoke('', dTag, hash, 'relay:read');
+      runtime.aclState.revoke('', dTag, hash, 'relay:write');
+    }
+
+    it('routes topics and channels between napplets that hold no relay capability', () => {
+      runtime.sessionRegistry.register(WINDOW_ID_2, createNip5dSessionEntry(WINDOW_ID_2, 'peer-napp', 'c'.repeat(64)));
+      revokeRelay(TEST_DTAG, TEST_HASH);
+      revokeRelay('peer-napp', 'c'.repeat(64));
+      ctx.sent.length = 0;
+
+      runtime.handleMessage(WINDOW_ID_2, { type: 'inc.subscribe', id: 'sub', topic: 'audio:device' } as NappletMessage);
+      runtime.handleMessage(WINDOW_ID, { type: 'inc.emit', topic: 'audio:device', payload: { id: 'out-1' } } as NappletMessage);
+      runtime.handleMessage(WINDOW_ID, {
+        type: 'inc.channel.open', id: 'open', target: runtime.getIncEndpointId(WINDOW_ID_2),
+      } as NappletMessage);
+
+      expect(findEnvelopeResponse(ctx.sent, 'inc.subscribe.result')).toEqual({ type: 'inc.subscribe.result', id: 'sub' });
+      expect(ctx.sent).toContainEqual({ windowId: WINDOW_ID_2, message: {
+        type: 'inc.event', topic: 'audio:device', sender: runtime.getIncEndpointId(WINDOW_ID), payload: { id: 'out-1' },
+      } });
+      expect(findEnvelopeResponse(ctx.sent, 'inc.channel.open.result')).toMatchObject({ id: 'open', peer: runtime.getIncEndpointId(WINDOW_ID_2) });
+    });
+
+    it.each([
+      ['inc.emit', 'inc:emit', { type: 'inc.emit', topic: 't' }],
+      ['inc.subscribe', 'inc:subscribe', { type: 'inc.subscribe', id: 's', topic: 't' }],
+      ['inc.channel.open', 'inc:channel', { type: 'inc.channel.open', id: 'o', target: 'x' }],
+    ] as const)('%s is denied by revoking %s even while relay access is granted', (_type, capability, message) => {
+      runtime.sessionRegistry.register(WINDOW_ID_2, createNip5dSessionEntry(WINDOW_ID_2, 'peer-napp', 'c'.repeat(64)));
+      runtime.handleMessage(WINDOW_ID_2, { type: 'inc.subscribe', id: 'peer-sub', topic: 't' } as NappletMessage);
+      runtime.aclState.revoke('', TEST_DTAG, TEST_HASH, capability);
+      ctx.sent.length = 0;
+
+      runtime.handleMessage(WINDOW_ID, message as unknown as NappletMessage);
+
+      expect(runtime.aclState.check('', TEST_DTAG, TEST_HASH, 'relay:read')).toBe(true);
+      expect(ctx.sent.some(({ message: sent }) => (sent as NappletMessage).type === 'inc.event')).toBe(false);
+      if (message.type !== 'inc.emit') {
+        expect(findEnvelopeResponse(ctx.sent, `${message.type}.result`)).toMatchObject({ error: `denied: ${capability}` });
+      }
+    });
+
+    it('keeps channels on inc:subscribe revoke and subscriptions on inc:channel revoke; relay revoke touches neither', () => {
+      runtime.sessionRegistry.register(WINDOW_ID_2, createNip5dSessionEntry(WINDOW_ID_2, 'peer-napp', 'c'.repeat(64)));
+      runtime.handleMessage(WINDOW_ID_2, { type: 'inc.subscribe', id: 'sub', topic: 't' } as NappletMessage);
+      runtime.handleMessage(WINDOW_ID, {
+        type: 'inc.channel.open', id: 'open', target: runtime.getIncEndpointId(WINDOW_ID_2),
+      } as NappletMessage);
+      const opened = findEnvelopeResponse(ctx.sent, 'inc.channel.open.result') as NappletMessage & { channelId: string };
+      const dTag2 = 'peer-napp';
+      const hash2 = 'c'.repeat(64);
+      ctx.sent.length = 0;
+
+      revokeRelay(dTag2, hash2);
+      revokeRelay(TEST_DTAG, TEST_HASH);
+      runtime.aclState.revoke('', dTag2, hash2, 'inc:channel');
+      runtime.handleMessage(WINDOW_ID, { type: 'inc.emit', topic: 't', payload: 1 } as NappletMessage);
+      expect(ctx.sent.filter(({ message }) => (message as NappletMessage).type === 'inc.event')).toHaveLength(1);
+      // The channel's authority belongs to its endpoints' inc:channel grant.
+      expect(ctx.sent.filter(({ message }) => (message as NappletMessage).type === 'inc.channel.closed')).toHaveLength(2);
+
+      runtime.aclState.grant('', dTag2, hash2, 'inc:channel');
+      runtime.handleMessage(WINDOW_ID, {
+        type: 'inc.channel.open', id: 'reopen', target: runtime.getIncEndpointId(WINDOW_ID_2),
+      } as NappletMessage);
+      const reopened = ctx.sent.map(({ message }) => message as NappletMessage & { id?: string; channelId?: string })
+        .find((message) => message.type === 'inc.channel.open.result' && message.id === 'reopen');
+      expect(reopened?.channelId).toBeTypeOf('string');
+      expect(reopened?.channelId).not.toBe(opened.channelId);
+      ctx.sent.length = 0;
+
+      runtime.aclState.revoke('', dTag2, hash2, 'inc:subscribe');
+      runtime.handleMessage(WINDOW_ID, { type: 'inc.channel.emit', channelId: reopened!.channelId, payload: 2 } as NappletMessage);
+      runtime.handleMessage(WINDOW_ID, { type: 'inc.emit', topic: 't', payload: 3 } as NappletMessage);
+      expect(ctx.sent.map(({ message }) => (message as NappletMessage).type)).toEqual(['inc.channel.event']);
     });
   });
 
