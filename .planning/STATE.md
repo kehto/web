@@ -165,6 +165,7 @@ Authoritative: `nostr-protocol/nips` PR #2303 (`5D.md`) + `napplet/naps` registr
 
 | # | Description | Date | Commit | Status | Directory |
 |---|-------------|------|--------|--------|-----------|
+| 261203-hvr | First-class NAP-INC host channel endpoints (#546, naps#162 @ 9193bc14), stacked on #548 | 2026-12-03 | feat/546-inc-host-endpoint | passed; 4670 unit tests; docs:check; aislop 100; e2e 48 passed | [261203-hvr](./quick/261203-hvr-first-class-nap-inc-host-endpoint-546/) |
 | 261203-hnb | Give NAP-INC its own ACL capabilities and migrate relay grants (#548) | 2026-12-03 | feat/548-inc-capabilities | passed; 4646 unit tests; docs:check; aislop 100; e2e INC/Paja/conformance 41 passed | [261203-hnb](./quick/261203-hnb-give-inc-its-own-acl-capabilities-548/) |
 | 261203-hjy | Stop charging established NAP-INC channel traffic (#547, NAP-INC 377bf93 auth-on-open) | 2026-12-03 | fix/547-inc-channel-budget | passed; 4629 unit tests; docs:check; aislop 100 | [261203-hjy](./quick/261203-hjy-exempt-established-inc-channel-traffic-f/) |
 | 261129-ugt | Resolve NIP-5D bootstrap-fault teardown (dskvr/nips#25 @ 15b7044): close every transferred port, Paja launcher fault, nip5d/hello-fault check | 2026-11-29 | fix/nip5d-hello-fault-teardown | passed; 4627 unit tests; conformance + mutation e2e green; 52 targeted e2e passed, 1 skipped | [261129-ugt](./quick/261129-ugt-nip5d-hello-fault-teardown/) |

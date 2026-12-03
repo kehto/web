@@ -9,7 +9,8 @@ function source(path: string): string {
 describe('Phase 103 identity/theme active-surface guard', () => {
   it('keeps canonical runtime and service results with the complete fixed theme fallback', () => {
     const runtimeResults = source('packages/runtime/src/domain-results.ts');
-    const runtime = source('packages/runtime/src/runtime.ts');
+    // Napplet ingress gating lives in message-handler.ts (split out of runtime.ts).
+    const runtime = source('packages/runtime/src/message-handler.ts');
     const identityService = source('packages/services/src/identity-service.ts');
     const themeService = source('packages/services/src/theme-service.ts');
 

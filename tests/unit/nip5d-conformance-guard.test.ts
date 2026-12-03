@@ -811,8 +811,11 @@ describe('NIP-5D conformance static guards', () => {
     expect(shellReadme).toContain('both deliver one `IncEvent`');
 
     expect(incHandler).toContain('const subscribers = state.subscriptions.get(topic);');
-    expect(incHandler).toContain('const sender = state.endpoints.idFor(windowId);');
-    expect(incHandler).toContain('const peerWindow = state.endpoints.resolve(m.target);');
+    // Sender and target come only from the runtime endpoint table, for napplet
+    // windows and host endpoints alike (kehto/web#546).
+    expect(incHandler).toContain('const sender = idOf(state, key, true);');
+    expect(incHandler).toContain('const target = state.endpoints.resolve(m.target);');
+    expect(incHandler).toContain('return assign ? state.endpoints.idFor(key) : state.endpoints.assignedIdFor(key);');
     expect(incHandler, 'INC wire identity must not come from a manifest dTag').not.toMatch(/\.dTag\b|getWindowIdByDTag/);
     expect(readRepoFile('packages/runtime/src/inc-endpoints.ts')).toContain('hooks.crypto.randomUUID()');
     expect(runtimeReadme).toContain('KEHTO_INC_DTAG_TARGET_RETIRED');
