@@ -89,6 +89,7 @@ export { createRuntime } from './runtime.js';
 export type { Runtime } from './runtime.js';
 export { DEFAULT_INC_HOST_MAX_CHANNELS, MAX_INC_HOST_CHANNELS } from './inc-host-endpoint.js';
 export type { IncHostEndpoint, IncHostEndpointOptions } from './inc-host-endpoint.js';
+export type { IncInboundMessage, IncOutboundMessage } from '@napplet/nap/inc/types';
 
 export { handleStorageNap, cleanupNappState } from './state-handler.js';
 

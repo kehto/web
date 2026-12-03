@@ -1,4 +1,5 @@
 import type { NappletMessage } from '@napplet/core';
+import type { IncOutboundMessage } from '@napplet/nap/inc/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRuntime, type Runtime } from './runtime.js';
 import { createMockRuntimeAdapter, createNip5dSessionEntry } from './test-utils.js';
@@ -30,8 +31,8 @@ describe('NAP-INC host endpoints', () => {
     const received: Envelope[] = [];
     const endpoint = runtime.registerIncHostEndpoint({
       deliver(message) {
-        received.push(message as Envelope);
-        options.onDeliver?.(message as Envelope);
+        received.push(message as unknown as Envelope);
+        options.onDeliver?.(message as unknown as Envelope);
       },
       ...(options.maxChannels === undefined ? {} : { maxChannels: options.maxChannels }),
     });
@@ -62,7 +63,7 @@ describe('NAP-INC host endpoints', () => {
 
     const pcm = new Float32Array([0.25, -0.5]);
     runtime.handleMessage('synth', { type: 'inc.channel.emit', channelId: result!.channelId, payload: pcm } as NappletMessage);
-    endpoint.send({ type: 'inc.channel.emit', channelId: result!.channelId, payload: 'ack' } as NappletMessage);
+    endpoint.send({ type: 'inc.channel.emit', channelId: String(result!.channelId), payload: 'ack' });
 
     expect(received[1]).toEqual({ type: 'inc.channel.event', channelId: result!.channelId, sender: synth, payload: pcm });
     expect(received[1]!.payload).toBe(pcm);
@@ -73,14 +74,14 @@ describe('NAP-INC host endpoints', () => {
 
   it('opens channels to napplets, which still need inc:channel as targets', () => {
     const { endpoint, received } = host();
-    endpoint.send({ type: 'inc.channel.open', id: 'to-synth', target: runtime.getIncEndpointId('synth') } as NappletMessage);
+    endpoint.send({ type: 'inc.channel.open', id: 'to-synth', target: runtime.getIncEndpointId('synth')! });
     expect(sentTo('synth', 'inc.channel.opened')).toEqual([
       { type: 'inc.channel.opened', channelId: expect.any(String), peer: endpoint.id },
     ]);
     expect(received).toEqual([{ type: 'inc.channel.open.result', id: 'to-synth', channelId: expect.any(String), peer: runtime.getIncEndpointId('synth') }]);
 
     runtime.aclState.revoke('', 'napp-fx', HASH, 'inc:channel');
-    endpoint.send({ type: 'inc.channel.open', id: 'to-fx', target: runtime.getIncEndpointId('fx') } as NappletMessage);
+    endpoint.send({ type: 'inc.channel.open', id: 'to-fx', target: runtime.getIncEndpointId('fx')! });
     expect(received[1]).toEqual({ type: 'inc.channel.open.result', id: 'to-fx', error: 'target denied' });
     expect(sentTo('fx', 'inc.channel.opened')).toEqual([]);
   });
@@ -89,7 +90,7 @@ describe('NAP-INC host endpoints', () => {
     const { endpoint } = host({
       onDeliver(message) {
         if (message.type === 'inc.channel.opened') {
-          endpoint.send({ type: 'inc.channel.emit', channelId: message.channelId, payload: 'hello' } as NappletMessage);
+          endpoint.send({ type: 'inc.channel.emit', channelId: String(message.channelId), payload: 'hello' });
         }
       },
     });
@@ -102,7 +103,7 @@ describe('NAP-INC host endpoints', () => {
     const wide = host({ maxChannels: 40 });
     for (let i = 0; i < 33; i += 1) {
       const windowId = i < 20 ? 'synth' : 'fx';
-      narrow.endpoint.send({ type: 'inc.channel.open', id: `n${i}`, target: runtime.getIncEndpointId(windowId) } as NappletMessage);
+      narrow.endpoint.send({ type: 'inc.channel.open', id: `n${i}`, target: runtime.getIncEndpointId(windowId)! });
     }
     expect(narrow.received.filter((m) => m.type === 'inc.channel.open.result' && m.error === undefined)).toHaveLength(32);
     expect(narrow.received.at(-1)).toEqual({ type: 'inc.channel.open.result', id: 'n32', error: 'channel limit reached' });
@@ -111,7 +112,7 @@ describe('NAP-INC host endpoints', () => {
     runtime.sessionRegistry.register('third', createNip5dSessionEntry('third', 'napp-third', HASH));
     for (let i = 0; i < 40; i += 1) {
       const windowId = i < 20 ? 'synth' : i < 30 ? 'fx' : 'third';
-      wide.endpoint.send({ type: 'inc.channel.open', id: `w${i}`, target: runtime.getIncEndpointId(windowId) } as NappletMessage);
+      wide.endpoint.send({ type: 'inc.channel.open', id: `w${i}`, target: runtime.getIncEndpointId(windowId)! });
     }
     expect(wide.received.filter((m) => m.type === 'inc.channel.open.result' && m.error === undefined)).toHaveLength(40);
   });
@@ -123,7 +124,7 @@ describe('NAP-INC host endpoints', () => {
   it('rejects a missing deliver callback and non-INC sends', () => {
     expect(() => runtime.registerIncHostEndpoint({} as never)).toThrow(TypeError);
     const { endpoint } = host();
-    expect(() => endpoint.send({ type: 'relay.publish' } as NappletMessage)).toThrow(TypeError);
+    expect(() => endpoint.send({ type: 'relay.publish' } as unknown as IncOutboundMessage)).toThrow(TypeError);
   });
 
   it('dispose closes its channels as peer destroyed and retires the identifier for good', () => {
@@ -134,7 +135,7 @@ describe('NAP-INC host endpoints', () => {
 
     endpoint.dispose();
     endpoint.dispose();
-    endpoint.send({ type: 'inc.channel.emit', channelId: result!.channelId, payload: 'late' } as NappletMessage);
+    endpoint.send({ type: 'inc.channel.emit', channelId: String(result!.channelId), payload: 'late' });
 
     expect(endpoint.disposed).toBe(true);
     expect(sentTo('synth')).toEqual([{ type: 'inc.channel.closed', channelId: result!.channelId, reason: 'peer destroyed' }]);
@@ -164,7 +165,7 @@ describe('NAP-INC host endpoints', () => {
     expect(napOpen('synth', throwing.id)).toEqual({ type: 'inc.channel.open.result', id: 'open', error: 'target unavailable' });
 
     const subscriber = runtime.registerIncHostEndpoint({ deliver(message) { if (message.type === 'inc.event') throw new Error('busy'); } });
-    subscriber.send({ type: 'inc.subscribe', id: 's', topic: 'audio:clock' } as NappletMessage);
+    subscriber.send({ type: 'inc.subscribe', id: 's', topic: 'audio:clock' });
     runtime.handleMessage('fx', { type: 'inc.subscribe', id: 'fx-sub', topic: 'audio:clock' } as NappletMessage);
     expect(() => runtime.handleMessage('synth', { type: 'inc.emit', topic: 'audio:clock', payload: 1 } as NappletMessage)).not.toThrow();
     expect(sentTo('fx', 'inc.event')).toHaveLength(1);
@@ -172,10 +173,10 @@ describe('NAP-INC host endpoints', () => {
 
   it('subscribes to and emits topics with sender exclusion and an attested sender', () => {
     const { endpoint, received } = host();
-    endpoint.send({ type: 'inc.subscribe', id: 'sub', topic: 'audio:device', sender: 'forged' } as NappletMessage);
+    endpoint.send({ type: 'inc.subscribe', id: 'sub', topic: 'audio:device', sender: 'forged' } as unknown as IncOutboundMessage);
     runtime.handleMessage('synth', { type: 'inc.subscribe', id: 'synth-sub', topic: 'audio:device' } as NappletMessage);
     runtime.handleMessage('synth', { type: 'inc.emit', topic: 'audio:device', payload: { id: 'out' } } as NappletMessage);
-    endpoint.send({ type: 'inc.emit', topic: 'audio:device', payload: { id: 'mixer' }, sender: 'forged' } as NappletMessage);
+    endpoint.send({ type: 'inc.emit', topic: 'audio:device', payload: { id: 'mixer' }, sender: 'forged' } as unknown as IncOutboundMessage);
 
     expect(received).toEqual([
       { type: 'inc.subscribe.result', id: 'sub' },
@@ -189,7 +190,7 @@ describe('NAP-INC host endpoints', () => {
   it('lists its channels and sees napplet peers destroyed', () => {
     const { endpoint, received } = host();
     const result = napOpen('synth', endpoint.id);
-    endpoint.send({ type: 'inc.channel.list', id: 'list' } as NappletMessage);
+    endpoint.send({ type: 'inc.channel.list', id: 'list' });
     expect(received.at(-1)).toEqual({ type: 'inc.channel.list.result', id: 'list', channels: [{ id: result!.channelId, peer: runtime.getIncEndpointId('synth') }] });
 
     runtime.destroyWindow('synth');
@@ -208,7 +209,7 @@ describe('NAP-INC host endpoints', () => {
   it('is not charged against a napplet dispatch budget or checked against the ACL', () => {
     const check = vi.spyOn(runtime.aclState, 'check');
     const { endpoint, received } = host();
-    for (let i = 0; i < 50; i += 1) endpoint.send({ type: 'inc.subscribe', id: `s${i}`, topic: 't' } as NappletMessage);
+    for (let i = 0; i < 50; i += 1) endpoint.send({ type: 'inc.subscribe', id: `s${i}`, topic: 't' });
     expect(received).toHaveLength(50);
     expect(check).not.toHaveBeenCalled();
   });
@@ -219,7 +220,7 @@ describe('NAP-INC host endpoints', () => {
     received.length = 0;
     runtime.destroy();
     expect(endpoint.disposed).toBe(true);
-    endpoint.send({ type: 'inc.channel.list', id: 'after' } as NappletMessage);
+    endpoint.send({ type: 'inc.channel.list', id: 'after' });
     expect(received).toEqual([]);
   });
 });

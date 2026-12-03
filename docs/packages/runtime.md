@@ -63,7 +63,7 @@ pnpm add @kehto/runtime @kehto/acl @napplet/core @napplet/nap
 | State and replay | `createAclState`, `handleStorageNap`, `cleanupNappState`, `createReplayDetector`, `createEventBuffer`, `matchesFilter`, `matchesAnyFilter`, `RING_BUFFER_SIZE` |
 | Service dispatch | `routeServiceMessage`, `notifyServiceWindowDestroyed`, `ServiceHandler`, `ServiceRegistry`, `ServiceInfo` |
 | Unrecognized types | `createUnrecognizedTypeDiagnostic`, `KEHTO_UNRECOGNIZED_MESSAGE_TYPE`, `UNRECOGNIZED_TYPE_WARNING_LIMIT`, `IgnoreUnrecognizedType`, `UnrecognizedTypeDiagnosticOptions` |
-| INC host endpoints | `IncHostEndpoint`, `IncHostEndpointOptions`, `DEFAULT_INC_HOST_MAX_CHANNELS`, `MAX_INC_HOST_CHANNELS` |
+| INC host endpoints | `IncHostEndpoint`, `IncHostEndpointOptions`, `IncInboundMessage`, `IncOutboundMessage`, `DEFAULT_INC_HOST_MAX_CHANNELS`, `MAX_INC_HOST_CHANNELS` |
 | Re-exports | `Capability`, `ALL_CAPABILITIES`, `ServiceDescriptor` |
 
 ## Scope Boundaries

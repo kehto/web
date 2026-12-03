@@ -1,5 +1,5 @@
 import type { NappletMessage } from '@napplet/core';
-import type { IncMessage } from '@napplet/nap/inc/types';
+import type { IncMessage, IncOutboundMessage } from '@napplet/nap/inc/types';
 
 import { createIncEndpoints, type IncEndpointKey, type IncEndpoints, type IncHostRoute } from './inc-endpoints.js';
 import { resolveIncHostMaxChannels, type IncHostEndpoint, type IncHostEndpointOptions } from './inc-host-endpoint.js';
@@ -176,7 +176,8 @@ function registerHostEndpoint(
   options: IncHostEndpointOptions,
 ): IncHostEndpoint {
   if (typeof options?.deliver !== 'function') throw new TypeError('deliver must be a function');
-  const deliver = options.deliver;
+  // The handler only ever produces INC push envelopes for a host route.
+  const deliver = options.deliver as (message: NappletMessage) => void;
   const route: HostRoute = { deliver, maxChannels: resolveIncHostMaxChannels(options.maxChannels), disposed: false };
   const id = state.endpoints.registerHost(route);
   if (id === undefined) throw new Error('could not assign a unique INC endpoint identifier');
@@ -190,12 +191,12 @@ function registerHostEndpoint(
     get disposed(): boolean {
       return route.disposed;
     },
-    send(message: NappletMessage): void {
-      const type: unknown = message?.type;
+    send(message: IncOutboundMessage): void {
+      const type: unknown = (message as { type?: unknown } | null)?.type;
       if (typeof type !== 'string' || !type.startsWith('inc.')) throw new TypeError('send accepts only inc.* envelopes');
       if (route.disposed) return;
       // Snapshot the envelope now; the caller may reuse its object.
-      const envelope = { ...message };
+      const envelope = { ...message } as NappletMessage;
       schedule(() => { if (!route.disposed) handle(route, envelope); });
     },
     dispose(): void {

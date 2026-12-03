@@ -1,4 +1,4 @@
-import type { NappletMessage } from '@napplet/core';
+import type { IncInboundMessage, IncOutboundMessage } from '@napplet/nap/inc/types';
 
 /** Default concurrent channel bound of a host endpoint, equal to a napplet's. */
 export const DEFAULT_INC_HOST_MAX_CHANNELS = 32;
@@ -24,7 +24,7 @@ export interface IncHostEndpointOptions {
    * Throwing while receiving `inc.channel.opened` fails that open as
    * `target unavailable`; other throws are swallowed.
    */
-  deliver(message: NappletMessage): void;
+  deliver(message: IncInboundMessage): void;
   /**
    * Concurrent channel bound for this endpoint, independent of the per-napplet
    * bound. An integer from 1 through {@link MAX_INC_HOST_CHANNELS}; defaults to
@@ -60,7 +60,7 @@ export interface IncHostEndpoint {
    * @param message - The envelope; any caller `sender`/`peer` is ignored
    * @throws TypeError if `message.type` is not an `inc.*` type
    */
-  send(message: NappletMessage): void;
+  send(message: IncOutboundMessage): void;
   /**
    * Close every channel with `inc.channel.closed` `{ reason: 'peer destroyed' }`
    * to each peer, drop topic subscriptions and retire the identifier.
