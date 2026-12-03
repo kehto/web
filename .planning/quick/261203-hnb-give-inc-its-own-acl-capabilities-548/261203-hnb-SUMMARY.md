@@ -12,6 +12,6 @@ issue: kehto/web#548
   (`IncRuntime.revokeWindow(windowId, scope)`), observer extracted to
   `createAclRevocationObserver`; one-time load migration `KEHTO_ACL_INC_CAPS_MIGRATED`.
 - Docs: compatibility register entry, ACL/RUNTIME migration notes superseded, package docs.
-- Spec: NAP-INC master 377bf93 (Depends: none); amendment pending (napplet/naps discussion #161).
+- Spec: NAP-INC master 377bf93 (Depends: none); spec author plans an INC amendment along these lines (no ref yet).
 - Gates: build, type-check, 4646 unit tests, docs:check, aislop 100/100, e2e nap-inc +
   paja-single-window + conformance (41 passed).

@@ -579,8 +579,8 @@ relay capabilities: `inc.emit` needed sender `relay:write` and recipient
 `relay:read`; `inc.subscribe`, `inc.unsubscribe` and `inc.channel.open` (opener and
 target) needed `relay:read`. A napplet that only talked to peers had to hold relay
 (network) access. [NAP-INC at `377bf939`](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-INC.md)
-declares `Depends: none`; an amendment that drops the relay coupling is pending
-upstream (napplet/naps discussion #161).
+declares `Depends: none` and lets the shell "enforce ACL checks on INC
+capabilities", so naming those capabilities is host policy.
 
 Replacement: `inc:emit` (topic emit), `inc:subscribe` (subscribe/unsubscribe and
 `inc.event` receipt) and `inc:channel` (open a channel and be its target), runtime
@@ -605,6 +605,11 @@ quiet canonical/legacy-empty paths, permissive defaults);
 invalid revisions dropped); `packages/runtime/src/dispatch.test.ts`, suite
 `INC capabilities are independent of relay access (#548)` (INC without relay
 grants, per-capability denial, scoped revocation).
+
+Hosts that grant capabilities at runtime instead of loading persisted state (for
+example a `'restrictive'` host that grants `relay:read` to napplets it trusts) are
+not covered by the migration: they must now grant `inc:emit`, `inc:subscribe` and
+`inc:channel` for INC as well.
 
 Diagnostic limits: hosts that call `@kehto/acl` directly with their own bitfields
 never pass through the runtime loader. They must map the new runtime bits

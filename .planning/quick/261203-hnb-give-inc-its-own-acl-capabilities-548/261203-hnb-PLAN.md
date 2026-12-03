@@ -1,7 +1,7 @@
 ---
 quick_id: 261203-hnb
 issue: kehto/web#548
-spec: napplet/naps master @ 377bf939 naps/NAP-INC.md (Depends: none; "The shell MAY enforce ACL checks on INC capabilities"); amendment pending (napplet/naps discussion #161)
+spec: napplet/naps master @ 377bf939 naps/NAP-INC.md (Depends: none; "The shell MAY enforce ACL checks on INC capabilities"); spec author plans an INC amendment along these lines (no ref yet)
 ---
 
 # Give NAP-INC its own ACL capabilities

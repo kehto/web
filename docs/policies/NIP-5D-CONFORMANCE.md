@@ -496,7 +496,9 @@ upstream drift is closed.
 Merged NAP-INC and released `@napplet/nap@0.32.0` both define
 `on(topic, callback)` with one `IncEvent`.
 
-INC channel authorization is open-only: ACL and target liveness are evaluated
+INC ACL uses its own capabilities, `inc:emit`, `inc:subscribe`, and
+`inc:channel` (kehto/web#548), never relay access: NAP-INC declares no
+dependency. INC channel authorization is open-only: ACL and target liveness are evaluated
 at open, with no per-message authorization. The merged spec requires equivalent handles
 for opener and target, target `inc.channel.opened` before the opener result,
 `channel.onOpened`, per-handle `onClosed`, retained inbound/early/terminal
