@@ -129,3 +129,48 @@ test('nap-inc: same-d-tag instances get opaque endpoint identifiers usable as ch
     type: 'inc.channel.closed', channelId: outcome.byEndpoint.channelId, reason: 'peer destroyed',
   });
 });
+
+test('nap-inc: a shell host endpoint exchanges topics and opens a channel with a real iframe napplet (#546)', async ({ page }) => {
+  test.setTimeout(30_000);
+  await aclBeforeEach(page);
+  const windowId = await page.evaluate(() => window.__loadNapplet__('nap-inc'));
+  await waitForNappletReady(page, windowId);
+  await expect(page.frameLocator(`#${windowId}`).locator('#nap-status')).toContainText('ready', { timeout: 8_000 });
+
+  // The ShellBridge's runtime is the public host surface; no frame, origin
+  // registration or synthetic hello stands behind this endpoint.
+  const hostId = await page.evaluate(() => {
+    const runtime = window.__getRelay__().runtime;
+    const received: unknown[] = [];
+    const endpoint = runtime.registerIncHostEndpoint({ deliver: (message) => { received.push(message); } });
+    (window as unknown as { __hostInc__: unknown }).__hostInc__ = { endpoint, received };
+    endpoint.send({ type: 'inc.subscribe', id: 'host-sub', topic: 'nap-inc-test' });
+    endpoint.send({ type: 'inc.emit', topic: 'nap-inc-test', payload: 'from-host' });
+    return endpoint.id;
+  });
+
+  await expect(page.frameLocator(`#${windowId}`).locator('.inc-event').first()).toHaveText('from-host', { timeout: 8_000 });
+
+  const frame = page.frames().find((f) => f.url().includes('/nap-inc/'));
+  await frame!.evaluate(() => {
+    (document.getElementById('nap-inc-emit-btn') as HTMLButtonElement | null)?.click();
+  });
+  const napplet = await page.evaluate((wid) => window.__getRelay__().runtime.getIncEndpointId(wid), windowId);
+  await page.waitForFunction(() => {
+    const host = (window as unknown as { __hostInc__: { received: Array<{ type: string }> } }).__hostInc__;
+    return host.received.some((message) => message.type === 'inc.event');
+  }, undefined, { timeout: 8_000 });
+
+  const result = await page.evaluate((target) => {
+    const host = (window as unknown as { __hostInc__: { endpoint: { send(m: unknown): void }; received: Array<Record<string, unknown>> } }).__hostInc__;
+    host.endpoint.send({ type: 'inc.channel.open', id: 'host-open', target });
+    return host.received;
+  }, napplet);
+
+  expect(result).toEqual(expect.arrayContaining([
+    { type: 'inc.subscribe.result', id: 'host-sub' },
+    expect.objectContaining({ type: 'inc.event', topic: 'nap-inc-test', sender: napplet }),
+    { type: 'inc.channel.open.result', id: 'host-open', channelId: expect.any(String), peer: napplet },
+  ]));
+  expect(hostId).not.toBe(napplet);
+});
