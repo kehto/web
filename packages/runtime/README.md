@@ -102,6 +102,18 @@ result should call `persist()` before teardown. This host API policy is outside
 the NAP wire contract. No old-use warning can detect callers ignoring a return
 value; see [the compatibility register](https://github.com/kehto/web/blob/main/docs/compatibility.md).
 
+### NAP-INC capabilities
+
+NAP-INC has its own capabilities and never needs relay access: `inc:emit` (topic
+emit), `inc:subscribe` (subscribe/unsubscribe and `inc.event` receipt) and
+`inc:channel` (open a channel and be its target). Traffic on an open channel needs no
+grant. Revoking `inc:channel` closes the principal's channels with
+`inc.channel.closed`; revoking `inc:subscribe` drops its topic subscriptions; a block
+does both. `createAclState().load()` migrates persisted state from before this split
+once, copying `relay:write` to `inc:emit` and `relay:read` to `inc:subscribe` and
+`inc:channel`, and warns `KEHTO_ACL_INC_CAPS_MIGRATED`; call `persist()` to save it.
+See [the compatibility register](https://github.com/kehto/web/blob/main/docs/compatibility.md).
+
 ### NAP-RELAY subscription revocation
 
 Revoking `relay:read` or blocking a principal immediately retires ordinary relay

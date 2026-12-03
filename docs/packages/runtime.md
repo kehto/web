@@ -114,6 +114,11 @@ pnpm add @kehto/runtime @kehto/acl @napplet/core @napplet/nap
   state to the configured default even when its backend call fails. Runtime
   teardown remains best-effort. This is host API policy, outside the NAP wire.
 
+- NAP-INC has its own capabilities (`inc:emit`, `inc:subscribe`, `inc:channel`) and
+  never needs relay access. Revoking `inc:channel` closes the principal's channels with
+  `inc.channel.closed`; revoking `inc:subscribe` drops its topic subscriptions; a block
+  does both. Persisted ACL state from before this split migrates once on load
+  (`KEHTO_ACL_INC_CAPS_MIGRATED`, see the compatibility register).
 - Revoking `relay:read` or blocking a principal retires ordinary relay subscriptions
   across its exact `dTag` and aggregate hash, closes service/adapter backends, and
   sends `relay.closed` with reason `denied: relay:read`. Events and EOSE queued by

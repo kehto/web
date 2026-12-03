@@ -570,6 +570,53 @@ prerequisites: announce the route removal in a release note, then delete
 together. The last commit containing the playground source is the parent of the
 retirement PR; recover it from git history if ever needed.
 
+## KEHTO_ACL_INC_CAPS_MIGRATED — relay-borrowed INC grants — acl / runtime
+
+Identifier: `KEHTO_ACL_INC_CAPS_MIGRATED`. Owners: `@kehto/runtime` (migration and
+warning) and `@kehto/acl` (the `AclState.revision` marker). Through `@kehto/acl`
+0.x before [kehto/web#548](https://github.com/kehto/web/issues/548), INC borrowed
+relay capabilities: `inc.emit` needed sender `relay:write` and recipient
+`relay:read`; `inc.subscribe`, `inc.unsubscribe` and `inc.channel.open` (opener and
+target) needed `relay:read`. A napplet that only talked to peers had to hold relay
+(network) access. [NAP-INC at `377bf939`](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-INC.md)
+declares `Depends: none`; an amendment that drops the relay coupling is pending
+upstream (napplet/naps discussion #161).
+
+Replacement: `inc:emit` (topic emit), `inc:subscribe` (subscribe/unsubscribe and
+`inc.event` receipt) and `inc:channel` (open a channel and be its target), runtime
+bits 28–30. Traffic on an open channel needs no grant. Revoking `inc:channel`
+closes the principal's channels; revoking `inc:subscribe` drops its topic
+subscriptions; revoking `relay:read` no longer touches INC.
+
+Compatibility path: persisted ACL state without `revision >= 1` is migrated once in
+`createAclState().load()` (`packages/runtime/src/acl-state.ts`,
+`migrateIncCapabilities`): `relay:write` adds `inc:emit`, `relay:read` adds
+`inc:subscribe` and `inc:channel`, so every stored principal keeps exactly the INC
+access it had. The state is stamped `revision: 1`; after the next `persist()` a
+later INC revoke is never re-granted. The warning fires once per `load()` that
+changed an entry, names the replacement and carries the entry count only (no
+identities). Canonical state and legacy state with nothing to migrate stay quiet.
+Unknown principals under the permissive default already pass every check.
+
+Regression coverage: `packages/runtime/src/acl-inc-migration.test.ts` (legacy
+mapping, warning text and frequency, revision stamp, no re-grant after revoke,
+quiet canonical/legacy-empty paths, permissive defaults);
+`packages/acl/src/mutations.test.ts` and `migrate.test.ts` (revision round-trip,
+invalid revisions dropped); `packages/runtime/src/dispatch.test.ts`, suite
+`INC capabilities are independent of relay access (#548)` (INC without relay
+grants, per-capability denial, scoped revocation).
+
+Diagnostic limits: hosts that call `@kehto/acl` directly with their own bitfields
+never pass through the runtime loader. They must map the new runtime bits
+themselves; the pure module cannot detect old layouts. The legacy shell
+`acl-store.ts` bitfield predates every NAP capability after `theme:read` and is
+not migrated.
+
+Retirement: announce a removal release, keep the migration for at least one minor
+release after it, then delete `migrateIncCapabilities` and treat revision-0 state
+as already migrated. Keep `AclState.revision`, the tests for canonical INC
+capabilities, and this entry with the removal PR/release.
+
 ## KEHTO_INC_DTAG_TARGET_RETIRED — INC peers by manifest d tag — runtime
 
 Identifier: `KEHTO_INC_DTAG_TARGET_RETIRED`. Owner: `@kehto/runtime`. Retired
