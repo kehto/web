@@ -192,6 +192,24 @@ describe('NAP-INC host endpoints', () => {
     ]);
   });
 
+  it('closes an emitted channel with a reason to both endpoints when the host cannot receive it', () => {
+    let fail = false;
+    const { endpoint, received } = host({ onDeliver: (message) => { if (fail && message.type === 'inc.channel.event') throw new Error('busy'); } });
+    const opened = napOpen('synth', endpoint.id);
+    fail = true;
+    ctx.sent.length = 0;
+    received.length = 0;
+
+    expect(() => runtime.handleMessage('synth', { type: 'inc.channel.emit', channelId: opened!.channelId, payload: 1 } as NappletMessage)).not.toThrow();
+
+    const closed = { type: 'inc.channel.closed', channelId: opened!.channelId, reason: 'delivery failed' };
+    expect(sentTo('synth')).toEqual([closed]);
+    expect(received.map((message) => message.type)).toEqual(['inc.channel.event', 'inc.channel.closed']);
+    expect(received[1]).toEqual(closed);
+    runtime.handleMessage('synth', { type: 'inc.channel.emit', channelId: opened!.channelId, payload: 2 } as NappletMessage);
+    expect(received).toHaveLength(2);
+  });
+
   it('lists its channels and sees napplet peers destroyed', () => {
     const { endpoint, received } = host();
     const result = napOpen('synth', endpoint.id);
