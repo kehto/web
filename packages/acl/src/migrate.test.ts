@@ -230,3 +230,14 @@ describe('migrateAclState — defaultPolicy preservation', () => {
     expect(migrateAclState(state).defaultPolicy).toBe('restrictive');
   });
 });
+
+describe('migrateAclState — revision', () => {
+  it('carries the revision across a key migration', () => {
+    const state: AclState = { defaultPolicy: 'permissive', revision: 1, entries: {
+      'pk:chat:ff00': { caps: 1, blocked: false, quota: 10 },
+    } };
+    expect(migrateAclState(state)).toEqual({ defaultPolicy: 'permissive', revision: 1, entries: {
+      'chat:ff00': { caps: 1, blocked: false, quota: 10 },
+    } });
+  });
+});

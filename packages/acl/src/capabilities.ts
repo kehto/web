@@ -51,6 +51,11 @@ export const ALL_CAPABILITIES = [
   // describe/generate/cancel requests and receipt of results and deltas. Per-
   // generation disclosure consent is a separate runtime obligation, not an ACL bit.
   'llm:generate',
+  // NAP-INC — inter-napplet communication, independent of relay access
+  // (NAP-INC declares no dependency): emit = topic emit; subscribe = topic
+  // subscribe/unsubscribe and receipt of inc.event; channel = open a channel
+  // or be its target. Traffic on an open channel needs no further grant.
+  'inc:emit', 'inc:subscribe', 'inc:channel',
 ] as const;
 
 /** Union of every capability string in ALL_CAPABILITIES. */
@@ -96,3 +101,9 @@ export const CAP_FS_READ         = 'fs:read' as const;
 export const CAP_FS_WRITE        = 'fs:write' as const;
 /** llm.select / llm.describe / llm.generate / llm.cancel (inbound) + llm.*.result / llm.delta (outbound) */
 export const CAP_LLM_GENERATE    = 'llm:generate' as const;
+/** inc.emit (topic emit to subscribed napplets) */
+export const CAP_INC_EMIT        = 'inc:emit' as const;
+/** inc.subscribe / inc.unsubscribe (inbound) + inc.event delivery */
+export const CAP_INC_SUBSCRIBE   = 'inc:subscribe' as const;
+/** inc.channel.open, as opener and as target; open channels need no further grant */
+export const CAP_INC_CHANNEL     = 'inc:channel' as const;

@@ -146,21 +146,24 @@ function storageMap(action: string): CapabilityResolution {
 }
 
 /**
- * `inc.*` — topic + channel sub-protocol.
+ * `inc.*` — topic + channel sub-protocol, gated by INC's own capabilities.
  *
- * - Topic actions retain their existing policy: `emit` requires sender
- *   `relay:write` and recipient `relay:read`; `subscribe` and `unsubscribe`
- *   require sender `relay:read`.
- * - `channel.open` requires sender `relay:read` once, before the inc handler
- *   records the opaque membership route.
+ * NAP-INC (napplet/naps master `377bf939`) declares no dependency, so INC
+ * never borrows relay capabilities (kehto/web#548):
+ *
+ * - `emit` requires sender `inc:emit` and recipient `inc:subscribe`.
+ * - `subscribe`, `unsubscribe` and the `inc.event` push require `inc:subscribe`.
+ * - `channel.open` requires sender `inc:channel` once, before the inc handler
+ *   records the opaque membership route; the target needs `inc:channel` too.
  * - Established channel actions (`channel.emit`, `channel.broadcast`,
  *   `channel.list`, `channel.close`) resolve to `null`/`null`: membership is
  *   the only authorization after open, so application payloads are never
  *   reinterpreted by the global ACL gate.
+ * - Any other `inc.*` type falls back to `inc:subscribe`.
  */
 function incMap(action: string): CapabilityResolution {
   if (action === 'emit') {
-    return { senderCap: 'relay:write', recipientCap: 'relay:read' };
+    return { senderCap: 'inc:emit', recipientCap: 'inc:subscribe' };
   }
   if (
     action === 'channel.emit' ||
@@ -170,7 +173,10 @@ function incMap(action: string): CapabilityResolution {
   ) {
     return { senderCap: null, recipientCap: null };
   }
-  return { senderCap: 'relay:read', recipientCap: null };
+  if (action === 'channel.open' || action === 'channel.open.result' || action === 'channel.opened') {
+    return { senderCap: 'inc:channel', recipientCap: null };
+  }
+  return { senderCap: 'inc:subscribe', recipientCap: null };
 }
 
 /**
@@ -438,8 +444,10 @@ function themeMap(action: string): CapabilityResolution {
  * | `storage`  | `get`, `keys`                                               | `state:read`    | `null`        |
  * | `storage`  | `set`, `remove`                                             | `state:write`   | `null`        |
  * | `storage`  | any other (incl. removed `clear`)                           | `null`          | `null`        |
- * | `inc`      | `emit`, `channel.emit`, `channel.broadcast`                | `relay:write`   | `relay:read`  |
- * | `inc`      | `subscribe`, `unsubscribe`, `channel.open/list/close`      | `relay:read`    | `null`        |
+ * | `inc`      | `emit`                                                     | `inc:emit`      | `inc:subscribe` |
+ * | `inc`      | `subscribe`, `unsubscribe`, `event`                        | `inc:subscribe` | `null`        |
+ * | `inc`      | `channel.open`                                             | `inc:channel`   | `null`        |
+ * | `inc`      | `channel.emit/broadcast/list/close`                        | `null`          | `null`        |
  * | `theme`    | `get`, `get.result`                                         | `theme:read`    | `null`        |
  * | `theme`    | `changed` (shell → napplet push)                            | `null`          | `theme:read`  |
  * | `config`   | `get`, `subscribe`, `unsubscribe`, `registerSchema`, `openSettings` | `config:read` | `null`     |
