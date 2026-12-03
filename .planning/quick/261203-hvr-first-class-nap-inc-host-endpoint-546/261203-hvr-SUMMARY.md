@@ -11,7 +11,9 @@ issue: kehto/web#546
   object); host ids from the same never-reused pool (`inc-endpoints.ts`).
 - Re-entrant host sends/dispose deferred until the outermost INC operation ends; broadcast/emit
   iterate snapshots; host `deliver` throw on `opened` -> `target unavailable`.
-- Spec-gap decision recorded (NAP-INC master 377bf93: target "a live napplet endpoint").
+- Authority: NAP-INC draft napplet/naps#162 @ 9193bc14. Channels only (user decision): topic sends throw;
+  a host deliver throw on a channel event closes it with `delivery failed` (no silent drop).
+- Spec-gap decision recorded (draft still names "a live napplet endpoint" as the target).
 - Tests: 17 unit (`inc-host-endpoint.test.ts`, re-entrancy test mutation-checked), static guard
-  updated, e2e host endpoint <-> real iframe napplet through `bridge.runtime`.
-- Gates: build, type-check, 4663 unit tests, docs:check, aislop 100/100, e2e 40 passed.
+  updated, e2e channel round trip host <-> real iframe napplet through `bridge.runtime`.
+- Gates: build, type-check, 4667 unit tests, docs:check, aislop 100/100, e2e 40 passed.

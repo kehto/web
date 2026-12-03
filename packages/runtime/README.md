@@ -276,8 +276,8 @@ const target = runtime.getIncEndpointId(pickedWindowId);
 
 ### Host endpoints
 
-A shell that owns a resource napplets stream to (an audio mixer, a clock) can be an INC peer itself, with no
-frame, origin registration or synthetic hello:
+A shell that owns a resource napplets stream to (an audio mixer, a clock) can be an INC channel peer itself,
+with no frame, origin registration or synthetic hello:
 
 ```ts
 const mixer = runtime.registerIncHostEndpoint({
@@ -295,9 +295,11 @@ The endpoint gets a never-reused identifier and the same routing and ordering as
 still sees `inc.channel.open.result` before any `inc.channel.event`, because sends made inside `deliver` run after
 the current operation. Its sends are host-originated, so no ACL check or rate budget applies; a napplet that
 opens a channel to it needs `inc:channel`, and a napplet it targets needs `inc:channel` too. `deliver` throwing
-on `inc.channel.opened` fails that open as `target unavailable`; other throws are swallowed. `runtime.destroy()`
-disposes every host endpoint. NAP-INC at `377bf939` asks for "a live napplet endpoint" as the target; accepting
-a host endpoint is a spec-gap decision recorded here, pending the upstream amendment.
+on `inc.channel.opened` fails that open as `target unavailable`; throwing on `inc.channel.event` closes the channel
+with `reason: 'delivery failed'` to both endpoints instead of dropping the message. `runtime.destroy()` disposes
+every host endpoint. A host endpoint takes part in channels only: `send` rejects `inc.emit`, `inc.subscribe` and
+`inc.unsubscribe`, because [napplet/naps#162 at `9193bc14`](https://github.com/napplet/naps/blob/9193bc14caa9efea8414008a714017ec3a3c03e2/naps/NAP-INC.md) keeps topics napplet-to-napplet. The draft still names
+"a live napplet endpoint" as the channel target; accepting a host endpoint is a spec-gap decision recorded here.
 
 Migration from `@kehto/runtime` 0.26 and earlier: stop passing a manifest `d` tag to `inc.channel.open` and stop
 comparing `sender`/`peer` with a `d` tag. Keep the `sender` of an `inc.event` (or a channel `peer`) and pass that back.

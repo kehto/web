@@ -63,7 +63,7 @@ pnpm add @kehto/runtime @kehto/acl @napplet/core @napplet/nap
 | State and replay | `createAclState`, `handleStorageNap`, `cleanupNappState`, `createReplayDetector`, `createEventBuffer`, `matchesFilter`, `matchesAnyFilter`, `RING_BUFFER_SIZE` |
 | Service dispatch | `routeServiceMessage`, `notifyServiceWindowDestroyed`, `ServiceHandler`, `ServiceRegistry`, `ServiceInfo` |
 | Unrecognized types | `createUnrecognizedTypeDiagnostic`, `KEHTO_UNRECOGNIZED_MESSAGE_TYPE`, `UNRECOGNIZED_TYPE_WARNING_LIMIT`, `IgnoreUnrecognizedType`, `UnrecognizedTypeDiagnosticOptions` |
-| INC host endpoints | `IncHostEndpoint`, `IncHostEndpointOptions`, `IncInboundMessage`, `IncOutboundMessage`, `DEFAULT_INC_HOST_MAX_CHANNELS`, `MAX_INC_HOST_CHANNELS` |
+| INC host endpoints | `IncHostEndpoint`, `IncHostEndpointOptions`, `IncHostInboundMessage`, `IncHostOutboundMessage`, `DEFAULT_INC_HOST_MAX_CHANNELS`, `MAX_INC_HOST_CHANNELS` |
 | Re-exports | `Capability`, `ALL_CAPABILITIES`, `ServiceDescriptor` |
 
 ## Scope Boundaries
@@ -74,13 +74,14 @@ pnpm add @kehto/runtime @kehto/acl @napplet/core @napplet/nap
   [NAP-INC at `377bf939c6c906817084b43dd21d424de646dbc2`](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-INC.md#schemas).
   `runtime.getIncEndpointId(windowId)` is the host's peer-selection lookup. A `d` tag target is rejected
   (`KEHTO_INC_DTAG_TARGET_RETIRED` in the [compatibility register](https://github.com/kehto/web/blob/main/docs/compatibility.md)).
-- `runtime.registerIncHostEndpoint({ deliver, maxChannels? })` makes the shell itself an INC peer, with no
+- `runtime.registerIncHostEndpoint({ deliver, maxChannels? })` makes the shell itself an INC channel peer, with no
   frame, origin registration or synthetic hello. It gets a never-reused identifier, the same routing and
   ordering as a napplet endpoint, and its own channel bound (default 32, at most 4096). Sends made inside
   `deliver` run after the current operation. Host sends skip ACL and rate budgets; a napplet target still
   needs `inc:channel`. `dispose()` closes its channels as `peer destroyed`; `destroy()` disposes all of them.
-  NAP-INC master asks for "a live napplet endpoint" as the target; accepting a host endpoint is a recorded
-  spec-gap decision pending the upstream amendment.
+  Host endpoints never use topics, and a `deliver` throw on a channel event closes that channel with
+  `reason: 'delivery failed'`, per [napplet/naps#162 at `9193bc14`](https://github.com/napplet/naps/blob/9193bc14caa9efea8414008a714017ec3a3c03e2/naps/NAP-INC.md). The draft still names "a live napplet
+  endpoint" as the target; accepting a host endpoint is a recorded spec-gap decision.
 - `aclState.setStateQuota(pubkey, dTag, aggregateHash, bytes)` updates the live
   principal-scoped storage quota without changing grants, blocking, or stored data.
   Accepts safe integer byte counts from zero through `Number.MAX_SAFE_INTEGER`;
