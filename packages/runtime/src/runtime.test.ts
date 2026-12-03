@@ -440,13 +440,13 @@ describe('inc channel sub-protocol (NAP-04 / DRIFT-RT-09)', () => {
     expect(envelopesOfType(unavailableCtx.sent, WINDOW_A, 'inc.channel.list.result')[0]).toMatchObject({ channels: [] });
   });
 
-  it.each(['block', 'revoke relay:read'] as const)(
+  it.each(['block', 'revoke inc:channel'] as const)(
     'rejects channel.open before target delivery when target ACL policy is %s',
     (mutation) => {
       if (mutation === 'block') {
         runtime.aclState.block('', DTAG_B, HASH);
       } else {
-        runtime.aclState.revoke('', DTAG_B, HASH, 'relay:read');
+        runtime.aclState.revoke('', DTAG_B, HASH, 'inc:channel');
       }
       ctx.sent.length = 0;
       ctx.aclChecks.length = 0;
@@ -464,7 +464,7 @@ describe('inc channel sub-protocol (NAP-04 / DRIFT-RT-09)', () => {
       expect(ctx.aclChecks).toEqual(expect.arrayContaining([
         expect.objectContaining({
           identity: expect.objectContaining({ dTag: DTAG_B, hash: HASH }),
-          capability: 'relay:read',
+          capability: 'inc:channel',
           decision: 'deny',
         }),
       ]));

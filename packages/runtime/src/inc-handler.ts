@@ -34,15 +34,20 @@ type ChannelOpenAuthorizer = (targetWindowId: string, message: NappletMessage) =
 
 const MAX_CHANNELS_PER_WINDOW = 32;
 
+/** Which INC state a revocation ends. */
+export type IncRevocationScope = 'channels' | 'subscriptions' | 'all';
+
 export interface IncRuntime {
   handleMessage(windowId: string, msg: NappletMessage): void;
   destroyWindow(windowId: string): void;
   /**
-   * Close a live window's established channels after its open-time authority is revoked.
+   * End a live window's INC state after its authority is revoked.
    *
-   * @param windowId - Internal identity of the session whose open-time authority changed
+   * @param windowId - Internal identity of the session whose authority changed
+   * @param scope - `channels` closes its established channels, `subscriptions`
+   *   drops its topic subscriptions, `all` (the default) does both
    */
-  revokeWindow(windowId: string): void;
+  revokeWindow(windowId: string, scope?: IncRevocationScope): void;
   /**
    * Retire the endpoint registered for a window: close its channels as
    * `peer destroyed`, drop its subscriptions, and forget its identifier.
@@ -82,9 +87,9 @@ export function createIncRuntime(
       removeWindowChannels(state, hooks, windowId);
       removeWindowSubscriptions(state, windowId);
     },
-    revokeWindow(windowId: string): void {
-      revokeWindowChannels(state, hooks, windowId);
-      removeWindowSubscriptions(state, windowId);
+    revokeWindow(windowId: string, scope: IncRevocationScope = 'all'): void {
+      if (scope !== 'subscriptions') revokeWindowChannels(state, hooks, windowId);
+      if (scope !== 'channels') removeWindowSubscriptions(state, windowId);
     },
     retireEndpoint(windowId: string): void {
       removeWindowChannels(state, hooks, windowId);
