@@ -496,6 +496,11 @@ upstream drift is closed.
 Merged NAP-INC and released `@napplet/nap@0.32.0` both define
 `on(topic, callback)` with one `IncEvent`.
 
+Host endpoints (`Runtime.registerIncHostEndpoint`, kehto/web#546) are runtime-attested INC endpoints with no
+frame; they take never-reused identifiers from the same pool and share routing, ordering and teardown. NAP-INC
+master `377bf939` asks for "a live napplet endpoint" as a channel target, so accepting one is a spec-gap
+decision recorded in `packages/runtime/src/inc-handler.ts` and its tests, pending the planned amendment.
+
 INC ACL uses its own capabilities, `inc:emit`, `inc:subscribe`, and
 `inc:channel` (kehto/web#548), never relay access: NAP-INC declares no
 dependency. INC channel authorization is open-only: ACL and target liveness are evaluated

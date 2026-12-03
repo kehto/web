@@ -55,6 +55,10 @@ unregistered, and is never reused; a replacement registration is a new endpoint 
 never resolved as a channel target (`KEHTO_INC_DTAG_TARGET_RETIRED` in
 [the compatibility register](https://github.com/kehto/web/blob/main/docs/compatibility.md)). Napplets learn a peer
 from an attested `sender`/`peer`; a host selects one with `Runtime.getIncEndpointId(windowId)`.
+The shell can also be an endpoint itself through `Runtime.registerIncHostEndpoint` (kehto/web#546): no frame,
+origin registration or hello, a never-reused identifier, the same routing and ordering, and its own channel bound.
+NAP-INC master asks for "a live napplet endpoint" as the target; accepting a runtime-attested host endpoint is a
+recorded spec-gap decision until the planned amendment lands.
 INC has its own ACL capabilities and never needs relay access (kehto/web#548):
 `inc:emit`, `inc:subscribe`, and `inc:channel` for both opener and target.
 Channel ACL authorization is open-only: target liveness and policy are checked

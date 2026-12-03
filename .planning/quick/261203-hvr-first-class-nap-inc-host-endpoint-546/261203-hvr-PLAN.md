@@ -1,7 +1,7 @@
 ---
 quick_id: 261203-hvr
 issue: kehto/web#546
-spec: napplet/naps master @ 377bf939 naps/NAP-INC.md ("inter-napplet rather than inter-frame ... does not require every implementation target to be modeled as a browser frame"); amendment pending (napplet/naps discussion #161)
+spec: napplet/naps master @ 377bf939 naps/NAP-INC.md ("inter-napplet rather than inter-frame ... does not require every implementation target to be modeled as a browser frame"); spec author plans an INC amendment (no ref yet)
 stacked_on: feat/548-inc-capabilities
 ---
 
