@@ -76,11 +76,50 @@ describe('dispatch budgets without service coordination', () => {
     const config = vi.fn();
     f.runtime.registerService('config', { descriptor: { name: 'config', version: '1' }, handleMessage: config });
     for (let i = 0; i < 2; i++) f.runtime.handleMessage('window', { type: 'inc.broadcast', topic: 'test', payload: {} });
-    for (const type of ['inc.emit', 'inc.broadcast', 'inc.channel.emit', 'inc.channel.broadcast', 'config.openSettings']) {
+    for (const type of ['inc.emit', 'inc.broadcast', 'config.openSettings']) {
       f.runtime.handleMessage('window', { type, id: 'fake-correlation', topic: 'test', payload: {} });
     }
     expect(f.ctx.sent).toEqual([]);
     expect(config).not.toHaveBeenCalled();
+    f.runtime.destroy();
+  });
+
+  it('delivers established channel traffic after the budget is exhausted, without charging it (#547)', async () => {
+    // NAP-INC 377bf939 Channel management: channel messages are authorized once
+    // at open and MUST NOT be validated per message afterwards.
+    const f = await fixture(['inc']);
+    const entry = f.runtime.sessionRegistry.getEntryByWindowId('window')!;
+    f.runtime.sessionRegistry.register('other', { ...entry, windowId: 'other', dTag: 'peer',
+      permissionPrincipal: { kind: 'development', target: 'http://localhost:5174', artifactHash: 'a'.repeat(64) } });
+    await f.runtime.permissions!.admit('other', { required: ['inc'], optional: [], available: ['inc'] });
+    const peer = f.runtime.getIncEndpointId('other')!;
+    const sender = f.runtime.getIncEndpointId('window')!;
+    f.runtime.handleMessage('window', { type: 'inc.channel.open', id: 'open', target: peer });
+    const opened = f.ctx.sent.find(({ message }) => !Array.isArray(message) && message.type === 'inc.channel.open.result')?.message as NappletMessage & { channelId: string };
+    expect(opened.channelId).toBeTypeOf('string');
+    f.runtime.handleMessage('window', { type: 'inc.broadcast', topic: 'test', payload: {} });
+    f.onRateLimit.mockClear();
+    f.ctx.sent.length = 0;
+
+    for (let i = 0; i < 100; i++) {
+      f.runtime.handleMessage('window', { type: 'inc.channel.emit', channelId: opened.channelId, payload: i });
+    }
+    f.runtime.handleMessage('window', { type: 'inc.channel.broadcast', payload: 'all' });
+    f.runtime.handleMessage('other', { type: 'inc.channel.emit', channelId: opened.channelId, payload: 'reply' });
+
+    const events = f.ctx.sent.filter(({ message }) => !Array.isArray(message) && message.type === 'inc.channel.event');
+    expect(events).toHaveLength(102);
+    expect(events[99]).toEqual({ windowId: 'other', message: { type: 'inc.channel.event', channelId: opened.channelId, sender, payload: 99 } });
+    expect(events[100]).toEqual({ windowId: 'other', message: { type: 'inc.channel.event', channelId: opened.channelId, sender, payload: 'all' } });
+    expect(events[101]).toEqual({ windowId: 'window', message: { type: 'inc.channel.event', channelId: opened.channelId, sender: peer, payload: 'reply' } });
+    expect(f.onRateLimit).not.toHaveBeenCalled();
+
+    // Opening is still charged and still gets its correlated denial.
+    f.ctx.sent.length = 0;
+    f.runtime.handleMessage('window', { type: 'inc.channel.open', id: 'throttled', target: peer });
+    expect(f.ctx.sent).toEqual([{ windowId: 'window', message: {
+      type: 'inc.channel.open.result', id: 'throttled', error: 'rate limit exceeded',
+    } }]);
     f.runtime.destroy();
   });
 
