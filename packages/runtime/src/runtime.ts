@@ -25,6 +25,7 @@ import { createRelayHandler, revokeRelaySubscriptions } from './relay-handler.js
 import { createIdentityHandler } from './identity-handler.js';
 import { createCountHandler } from './count-handler.js';
 import { createIncRuntime, type IncRuntime } from './inc-handler.js';
+import type { IncHostEndpoint, IncHostEndpointOptions } from './inc-host-endpoint.js';
 import { createRuntimeDomainHandlers, type RuntimeDomainHandlers } from './domain-handlers.js';
 import {
   createCanonicalDomainResult,
@@ -139,6 +140,33 @@ export interface Runtime {
    * ```
    */
   getIncEndpointId(windowId: string): string | undefined;
+
+  /**
+   * Register a shell-side NAP-INC endpoint: a channel and topic peer with no
+   * frame, origin registration or synthetic hello (kehto/web#546).
+   *
+   * The endpoint gets the same routing and ordering as a napplet endpoint and a
+   * never-reused identifier. Its sends are host-originated, so no ACL check or
+   * rate budget applies; a napplet opening a channel to it still needs
+   * `inc:channel`, and opening one to a napplet needs the target's
+   * `inc:channel`. Hand `endpoint.id` to a napplet only for a peer the host
+   * means to make addressable. `destroy()` disposes every host endpoint.
+   *
+   * @param options - Synchronous `deliver` callback and optional `maxChannels`
+   * @returns The live endpoint
+   * @throws TypeError if `deliver` is not a function
+   * @throws RangeError if `maxChannels` is not an integer from 1 through 4096
+   *
+   * @example
+   * ```ts
+   * const mixer = runtime.registerIncHostEndpoint({
+   *   deliver(message) { if (message.type === 'inc.channel.event') playBlock(message); },
+   *   maxChannels: 64,
+   * });
+   * mixer.send({ type: 'inc.channel.open', id: 'out-1', target: runtime.getIncEndpointId('synth')! });
+   * ```
+   */
+  registerIncHostEndpoint(options: IncHostEndpointOptions): IncHostEndpoint;
 
   /** Access the identity registry (for shell adapter to read napplet session state). */
   readonly sessionRegistry: SessionRegistry;
@@ -536,6 +564,9 @@ function createRuntimeInstance(context: RuntimeInstanceContext): Runtime {
     },
     getIncEndpointId(windowId: string): string | undefined {
       return incRuntime.endpointId(windowId);
+    },
+    registerIncHostEndpoint(options: IncHostEndpointOptions): IncHostEndpoint {
+      return incRuntime.registerHost(options);
     },
     get sessionRegistry() { return sessionRegistry; },
     get aclState() { return aclState; },
