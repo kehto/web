@@ -16,4 +16,4 @@ issue: kehto/web#546
 - Spec-gap decision recorded (draft still names "a live napplet endpoint" as the target).
 - Tests: 17 unit (`inc-host-endpoint.test.ts`, re-entrancy test mutation-checked), static guard
   updated, e2e channel round trip host <-> real iframe napplet through `bridge.runtime`.
-- Gates: build, type-check, 4667 unit tests, docs:check, aislop 100/100, e2e 40 passed.
+- Gates: build, type-check, 4670 unit tests, docs:check, aislop 100/100, e2e 48 passed (nap-inc, paja-single-window, storage, theme, firewall-approvals, conformance).
