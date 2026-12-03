@@ -165,6 +165,7 @@ Authoritative: `nostr-protocol/nips` PR #2303 (`5D.md`) + `napplet/naps` registr
 
 | # | Description | Date | Commit | Status | Directory |
 |---|-------------|------|--------|--------|-----------|
+| 261203-hjy | Stop charging established NAP-INC channel traffic (#547, NAP-INC 377bf93 auth-on-open) | 2026-12-03 | fix/547-inc-channel-budget | passed; 4629 unit tests; docs:check; aislop 100 | [261203-hjy](./quick/261203-hjy-exempt-established-inc-channel-traffic-f/) |
 | 261129-ugt | Resolve NIP-5D bootstrap-fault teardown (dskvr/nips#25 @ 15b7044): close every transferred port, Paja launcher fault, nip5d/hello-fault check | 2026-11-29 | fix/nip5d-hello-fault-teardown | passed; 4627 unit tests; conformance + mutation e2e green; 52 targeted e2e passed, 1 skipped | [261129-ugt](./quick/261129-ugt-nip5d-hello-fault-teardown/) |
 | 261123-fwr | Split Paja's Multiplayer providers panel into ContextVM providers and Multiplayer signaling; add simulation.cvm.registry | 2026-11-23 | feat/paja-cvm-panel-split | passed; 4608 unit tests; full e2e 181 passed, 1 skipped, 1 failed (settings tab count, fixed; spec rerun 4/4) | [261123-fwr](./quick/261123-fwr-paja-cvm-panel-split/) |
 | 261120-str | Offer not-installed NAP-INTENT handlers and an App handlers panel (#523) | 2026-11-20 | feat/523-intent-handler-discovery | passed; 4531 unit tests, intent e2e 21/21 | [261120-str](./quick/261120-str-offer-not-installed-intent-handlers-and-/) |
