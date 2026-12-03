@@ -11,7 +11,8 @@ import type {
 import { createServiceExtensionRouter } from './service-extensions.js';
 import { createWindowDestroyTracker, notifyServicePermissionRevoked, type WindowDestroyTracker } from './service-dispatch.js';
 import { createSessionRegistry, type SessionRegistry } from './session-registry.js';
-import { createAclState, type AclMutationObserver, type AclStateContainer } from './acl-state.js';
+import { createAclState, type AclStateContainer } from './acl-state.js';
+import { createAclRevocationObserver } from './acl-revocation.js';
 import type { LegacyFirewallAdapter } from './legacy-firewall-adapter.js';
 import { createFirewallGate, createDenialResponse, createLegacyIgnoredWarning } from './legacy-firewall-gate.js';
 import { createPermissionRuntime, type RuntimePermissions } from './permission-runtime.js';
@@ -575,39 +576,6 @@ function createRuntimePermissions(
       }
     },
   });
-}
-
-/**
- * End the runtime-owned routes an ACL revoke or block no longer authorizes, in
- * every live session of the affected principal.
- */
-function createAclRevocationObserver(context: {
-  hooks: RuntimeAdapter;
-  serviceRegistry: ServiceRegistry;
-  subscriptions: Map<string, SubscriptionEntry>;
-  sessionRegistry: SessionRegistry;
-  getPermissions: () => ReturnType<typeof createPermissionRuntime> | undefined;
-  getIncRuntime: () => IncRuntime | null;
-}): AclMutationObserver {
-  const { hooks, serviceRegistry, subscriptions, sessionRegistry } = context;
-  return (mutation) => {
-    for (const entry of sessionRegistry.getAllEntries()) {
-      if (entry.dTag !== mutation.dTag || entry.aggregateHash !== mutation.aggregateHash) continue;
-      context.getPermissions()?.cancelWindow(entry.windowId);
-      for (const service of Object.values(serviceRegistry)) {
-        service.onCapabilityRevoked?.(entry.windowId, mutation.type === 'block' ? null : mutation.capability);
-      }
-      if (mutation.type === 'block' || mutation.capability === 'relay:read') {
-        revokeRelaySubscriptions({ hooks, serviceRegistry, subscriptions }, entry.windowId);
-      }
-      // INC has its own capabilities (kehto/web#548): each revoke ends only the
-      // INC state it authorized; a block ends both.
-      const inc = context.getIncRuntime();
-      if (mutation.type === 'block') inc?.revokeWindow(entry.windowId);
-      else if (mutation.capability === 'inc:channel') inc?.revokeWindow(entry.windowId, 'channels');
-      else if (mutation.capability === 'inc:subscribe') inc?.revokeWindow(entry.windowId, 'subscriptions');
-    }
-  };
 }
 
 /**
