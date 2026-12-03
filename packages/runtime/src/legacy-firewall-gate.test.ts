@@ -63,3 +63,31 @@ it('warns once and never loads an ignored legacy adapter alongside scoped permis
   expect(warning).toHaveBeenCalledWith(expect.stringContaining('permissions.rateLimiter'));
   warning.mockRestore();
 });
+
+it('never drops established INC channel traffic at the legacy gate (#547)', () => {
+  // NAP-INC 377bf939 Channel management: auth-on-open, no per-message validation.
+  const ctx = createMockRuntimeAdapter();
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const evaluate = vi.fn((observation: { opClass: string }) => ({
+    decision: observation.opClass.startsWith('inc.channel.') && observation.opClass !== 'inc.channel.open' ? 'reject' as const : 'pass' as const,
+    action: 'block' as const, ruleId: 'test', reason: 'blocked',
+  }));
+  ctx.hooks.legacyFirewall = { evaluate, resetInitBudget: () => {}, setPolicy: () => {}, persist: () => {}, load: () => {} };
+  const runtime = createRuntime(ctx.hooks);
+  try {
+    runtime.sessionRegistry.register('a', createNip5dSessionEntry('a', 'app-a', 'a'.repeat(64)));
+    runtime.sessionRegistry.register('b', createNip5dSessionEntry('b', 'app-b', 'b'.repeat(64)));
+    runtime.handleMessage('a', { type: 'inc.channel.open', id: 'open', target: runtime.getIncEndpointId('b') });
+    const opened = ctx.sent.find(({ message }) => !Array.isArray(message) && message.type === 'inc.channel.open.result')?.message as unknown as { channelId: string };
+    ctx.sent.length = 0;
+    runtime.handleMessage('a', { type: 'inc.channel.emit', channelId: opened.channelId, payload: 1 });
+    runtime.handleMessage('a', { type: 'inc.channel.broadcast', payload: 2 });
+    expect(ctx.sent.map(({ windowId, message }) => [windowId, (message as { type: string }).type, (message as { payload?: unknown }).payload]))
+      .toEqual([['b', 'inc.channel.event', 1], ['b', 'inc.channel.event', 2]]);
+    expect(evaluate.mock.calls.map(([observation]) => observation.opClass)).not.toContain('inc.channel.emit');
+    expect(evaluate.mock.calls.map(([observation]) => observation.opClass)).not.toContain('inc.channel.broadcast');
+  } finally {
+    runtime.destroy();
+    warning.mockRestore();
+  }
+});

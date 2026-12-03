@@ -301,7 +301,11 @@ function createMessageHandler(
     // authorizer. Charge their shared temporal budget here. Coordinated services
     // charge at their validated execution boundary, never twice at dispatch.
     const cleanup = envelope.type === 'inc.unsubscribe' || envelope.type === 'inc.channel.close' || envelope.type === 'config.unsubscribe';
-    if (permissions && !cleanup && (domain === 'storage' || domain === 'inc' || domain === 'config')) {
+    // NAP-INC 377bf939 Channel management: established channel traffic is
+    // authorized once at open and "MUST NOT" be validated per message, so a
+    // budget must not silently drop it (#547). `inc.channel.open` stays charged.
+    const establishedChannel = isEstablishedIncChannelTraffic(envelope.type);
+    if (permissions && !cleanup && !establishedChannel && (domain === 'storage' || domain === 'inc' || domain === 'config')) {
       // NAP-INC 377bf939 requires actual channel lists; NAP-CONFIG bed9cb5b
       // requires snapshots/schema ACKs but defines no budget-denial wire.
       // Observe those reads/registrations until the specs define one;
@@ -328,13 +332,21 @@ function createMessageHandler(
 
     // The legacy Firewall gate remains only for hosts without the coordinator;
     // it cannot become a second approver for configured hosts.
-    if (!permissions) {
+    if (!permissions && !establishedChannel) {
       const verdict = firewallGate(windowId, envelope, caps.senderCap);
       if (verdict === 'drop') return;
     }
 
     dispatchNapEnvelope(windowId, envelope);
   };
+}
+
+/**
+ * Report whether a message is traffic on an already-open NAP-INC channel.
+ * Membership established at `inc.channel.open` is its only authorization.
+ */
+function isEstablishedIncChannelTraffic(type: string): boolean {
+  return type === 'inc.channel.emit' || type === 'inc.channel.broadcast';
 }
 
 function createInjectedEvent(hooks: RuntimeAdapter, topic: string, payload: unknown): NostrEvent {
