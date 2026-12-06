@@ -272,17 +272,24 @@ function handleChannelOpen(
   }
   const channelId = hooks.crypto.randomUUID().replace(/-/g, '').slice(0, 32);
   addChannel(state, channelId, windowId, peerWindow);
-  try {
-    hooks.sendToNapplet(peerWindow, { type: 'inc.channel.opened', channelId, peer: openerId } as NappletMessage);
-  } catch {
+  // NAP-INC 005a70f: the open fails when the target "cannot receive the
+  // notification"; a transport reports that by throwing or returning `false`.
+  if (!handedOver(hooks, peerWindow, { type: 'inc.channel.opened', channelId, peer: openerId } as NappletMessage)) {
     removeChannel(state, channelId);
     hooks.sendToNapplet(windowId, { type: 'inc.channel.open.result', id, error: 'target unavailable' } as NappletMessage);
     return;
   }
-  try {
-    hooks.sendToNapplet(windowId, { type: 'inc.channel.open.result', id, channelId, peer: peerId } as NappletMessage);
-  } catch {
+  if (!handedOver(hooks, windowId, { type: 'inc.channel.open.result', id, channelId, peer: peerId } as NappletMessage)) {
     teardownChannel(state, hooks, channelId);
+  }
+}
+
+/** Whether the transport took the message: it neither threw nor reported `false`. */
+function handedOver(hooks: RuntimeAdapter, windowId: string, message: NappletMessage): boolean {
+  try {
+    return hooks.sendToNapplet(windowId, message) !== false;
+  } catch {
+    return false;
   }
 }
 
@@ -299,18 +306,13 @@ function deliverChannelEvent(
   sender: string,
   m: RuntimeIncMessage,
 ): void {
-  let delivered: boolean | void;
-  try {
-    delivered = hooks.sendToNapplet(peer, {
-      type: 'inc.channel.event',
-      channelId,
-      sender,
-      ...(m.payload === undefined ? {} : { payload: m.payload }),
-    } as NappletMessage);
-  } catch {
-    delivered = false;
-  }
-  if (delivered === false) teardownChannel(state, hooks, channelId, undefined, INC_CHANNEL_DELIVERY_FAILED);
+  const delivered = handedOver(hooks, peer, {
+    type: 'inc.channel.event',
+    channelId,
+    sender,
+    ...(m.payload === undefined ? {} : { payload: m.payload }),
+  } as NappletMessage);
+  if (!delivered) teardownChannel(state, hooks, channelId, undefined, INC_CHANNEL_DELIVERY_FAILED);
 }
 
 function handleChannelEmit(

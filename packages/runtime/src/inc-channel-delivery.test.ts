@@ -30,6 +30,8 @@ describe('NAP-INC channel delivery failure closes that channel (napplet/naps#162
   let runtime: Runtime;
   /** Windows whose transport cannot carry `inc.channel.event`. */
   let unreachable: Map<string, Failure>;
+  /** Message types the unreachable windows cannot receive. */
+  let blocked: Set<string>;
 
   function open(opener: string, target: string): string {
     const id = `open:${opener}:${target}`;
@@ -49,10 +51,11 @@ describe('NAP-INC channel delivery failure closes that channel (napplet/naps#162
   beforeEach(() => {
     ctx = createMockRuntimeAdapter();
     unreachable = new Map();
+    blocked = new Set(['inc.channel.event']);
     const record = ctx.hooks.sendToNapplet;
     ctx.hooks.sendToNapplet = (windowId, message) => {
       const failure = unreachable.get(windowId);
-      if (failure && (message as Wire).type === 'inc.channel.event') {
+      if (failure && blocked.has((message as Wire).type)) {
         if (failure === 'throw') throw new Error('port closed');
         return false;
       }
@@ -95,6 +98,32 @@ describe('NAP-INC channel delivery failure closes that channel (napplet/naps#162
     ]);
     expect(sentTo(ctx, 'c', 'inc.channel.closed')).toEqual([]);
     expect(listed('a')).toEqual([toC]);
+  });
+
+  // NAP-INC 005a70f: "If the target ... cannot receive the notification ... the request fails."
+  it.each<Failure>(['false', 'throw'])('fails the open and creates no channel when the target transport reports %s', (failure) => {
+    blocked = new Set(['inc.channel.opened']);
+    unreachable.set('b', failure);
+
+    runtime.handleMessage('a', { type: 'inc.channel.open', id: 'o1', target: runtime.getIncEndpointId('b') });
+
+    expect(sentTo(ctx, 'a', 'inc.channel.open.result')).toEqual([
+      { type: 'inc.channel.open.result', id: 'o1', error: 'target unavailable' },
+    ]);
+    expect(listed('a')).toEqual([]);
+    expect(listed('b')).toEqual([]);
+  });
+
+  it('closes the channel for the target when the opener cannot receive its result', () => {
+    blocked = new Set(['inc.channel.open.result']);
+    unreachable.set('a', 'false');
+
+    runtime.handleMessage('a', { type: 'inc.channel.open', id: 'o1', target: runtime.getIncEndpointId('b') });
+
+    const opened = sentTo(ctx, 'b', 'inc.channel.opened');
+    expect(opened).toHaveLength(1);
+    expect(sentTo(ctx, 'b', 'inc.channel.closed')).toEqual([{ type: 'inc.channel.closed', channelId: opened[0]?.channelId }]);
+    expect(listed('b')).toEqual([]);
   });
 
   it('keeps a void transport quiet: delivered traffic closes nothing and a graceful close carries no reason', () => {
