@@ -25,7 +25,7 @@ implementation authority. `RUNTIME-SPEC.md` is internal runtime guidance.
 
 - **NAP-INTENT:** draft PR #106 `napplet/naps@fc121fc264615482143eda86125863d2e1f741a2` (the working authority for this implementation).
 - **NAP-INC:** merged `napplet/naps` master
-  `377bf939c6c906817084b43dd21d424de646dbc2`.
+  `005a70fd3e3f80f8221219c298c3a74170735b82`.
 - **NAP-IDENTITY / NAP-THEME / NAP-SHELL:** merged `napplet/naps` master
   `5ac0490461ca6fec2f0d2e45b4835cf9bc08de24`.
 - **NAP-RELAY:** open PR #2 at
@@ -462,9 +462,9 @@ recorded upstream drift, not authority to let a napplet bypass shell signing.
 ### Active NAP-INC boundary
 
 NAP-INC is governed by merged
-[`naps/NAP-INC.md`](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-INC.md)
+[`naps/NAP-INC.md`](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INC.md)
 on `napplet/naps` master
-`377bf939c6c906817084b43dd21d424de646dbc2`. The document remains marked
+`005a70fd3e3f80f8221219c298c3a74170735b82`. The document remains marked
 draft, but the merged path supersedes the earlier stacked PR heads as protocol
 authority.
 
@@ -478,6 +478,18 @@ events, or runtime payload-kind inference. The runtime attaches a
 **runtime-attested endpoint identifier** to
 delivered events, does not accept caller `sender`, keeps payloads and IDs
 opaque, and excludes the source endpoint from topic fan-out.
+
+Channel limits follow napplet/naps#162: after open the runtime does not
+re-authorize or budget individual channel messages, and it never drops one
+silently. When the transport cannot hand an `inc.channel.event` to its
+recipient (`sendToNapplet` returns `false` or throws), that channel alone is
+closed and both endpoints get `inc.channel.closed` with
+`reason: "delivery failed"`. A broadcast delivers or closes each peer channel
+on its own and is not atomic. The runtime sets no payload size limit and
+passes each payload on by reference, so the carrier's value model decides
+equality. No topic is consumed by the runtime, whatever its prefix; shell
+features live in their own NAP domains.
+
 
 `target`, `sender`, and `peer` are runtime-assigned endpoint identifiers: opaque text, one per live registered
 endpoint, taken from the injected `crypto.randomUUID`, and carrying no manifest `d` tag, artifact hash, window ID,

@@ -150,12 +150,9 @@ export async function admitBrowserDocument(request: BrowserAdmissionRequest): Pr
     const lockRealm = needsTrustedTypes(request.experimental);
     setNestedContextLocked(entry.windowId, request.experimental?.nestedContextLock === true);
     const csp = lockRealm ? `${approvedCsp}; ${TRUSTED_TYPES_DIRECTIVES}` : approvedCsp;
+    const compat = request.compat ? { compat: request.compat } : {};
     const srcdoc = insertNappletHead(request.verifiedHtml,
-      cspMeta(csp) + renderNappletNamespacePrelude({
-        domains,
-        ...(lockRealm ? { experimental: request.experimental } : {}),
-        ...(request.compat ? { compat: request.compat } : {}),
-      }));
+      cspMeta(csp) + renderNappletNamespacePrelude({ domains, ...(lockRealm ? { experimental: request.experimental } : {}), ...compat }));
     unsubscribe = permissions.subscribeInvalidation(() => {
       if (!permissions.isAdmissionCurrent(entry.windowId, admission) || !request.isCurrentSource()) retire();
     });

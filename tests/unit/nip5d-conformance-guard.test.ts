@@ -777,8 +777,9 @@ describe('NIP-5D conformance static guards', () => {
       'packages/runtime/README.md',
       'packages/shell/README.md',
     ] as const;
-    // NAP-INC master 377bf939c6c906817084b43dd21d424de646dbc2 (kehto/web#331): endpoint identifiers replace bare dTags.
-    const exactHeads = ['377bf939c6c906817084b43dd21d424de646dbc2'] as const;
+    // NAP-INC master 005a70fd3e3f80f8221219c298c3a74170735b82 (napplet/naps#162): channel limits close with a reason,
+    // no runtime-consumed topics. Endpoint identifiers (kehto/web#331, 377bf939) are unchanged by it.
+    const exactHeads = ['005a70fd3e3f80f8221219c298c3a74170735b82'] as const;
 
     for (const file of docs) {
       const source = readRepoFile(file);

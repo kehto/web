@@ -187,7 +187,10 @@ A throwing listener does not prevent delivery to other listeners.
 
 When no canonical listener is registered, matching legacy INC listeners can
 consume the delivery locally. This emits `KEHTO_COMPAT_INTENT_INC` once per
-iframe; a delivery is never replayed to both APIs. See [compatibility tracking](https://github.com/kehto/web/blob/main/docs/compatibility.md).
+iframe; a delivery is never replayed to both APIs. A shell turns the fallback off per napplet with
+`compat: { intentOverInc: false }` (`NappletCompatOptions`) on `prepareNappletSrcdoc`,
+`renderNappletNamespacePrelude` or the browser admission request; it is on by default.
+See [compatibility tracking](https://github.com/kehto/web/blob/main/docs/compatibility.md).
 Delivery and URI invocation follow NAP-INTENT PR #106 at
 `fc121fc264615482143eda86125863d2e1f741a2`; the packaged SDK still trails that
 contract, as documented in the conformance policy.

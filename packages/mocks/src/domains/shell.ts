@@ -1,7 +1,7 @@
 /**
  * domains/shell.ts — NAP-SHELL registry entry (runtime-owned, no mock service).
  *
- * Spec: naps/NAP-SHELL.md @ napplet/naps master 377bf939c6c9 (merged)
+ * Spec: naps/NAP-SHELL.md @ napplet/naps master 005a70fd3e3f (merged)
  * Routes: none mocked. `shell.ready` → `shell.init` is answered by the shell
  *         package (`packages/shell/src/shell-ready.ts`, `shell-init.ts`).
  * Spec gaps / decisions:
@@ -27,7 +27,7 @@ export const SHELL_SPEC_REF: NapSpecRef = {
   nap: 'NAP-SHELL',
   status: 'merged',
   source: 'master',
-  sha: '377bf939c6c9',
+  sha: '005a70fd3e3f',
   path: 'naps/NAP-SHELL.md',
 };
 

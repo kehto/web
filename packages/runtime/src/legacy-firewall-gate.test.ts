@@ -65,7 +65,7 @@ it('warns once and never loads an ignored legacy adapter alongside scoped permis
 });
 
 it('never drops established INC channel traffic at the legacy gate (#547)', () => {
-  // NAP-INC 377bf939 Channel management: auth-on-open, no per-message validation.
+  // NAP-INC 005a70f Channel management: auth-on-open, no per-message re-authorization, no silent drop.
   const ctx = createMockRuntimeAdapter();
   const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const evaluate = vi.fn((observation: { opClass: string }) => ({

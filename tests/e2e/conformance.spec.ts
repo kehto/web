@@ -5,7 +5,7 @@
  * first-party target) for both profiles and every reporter. The failing set
  * must equal KNOWN_KEHTO_FINDINGS exactly: a new failure, or a fix that lands
  * without updating this list, fails the spec. Authority: NIP-5D at
- * dskvr/nips@15b70445 and napplet/naps@377bf939 (packages/conformance/src/authority.ts).
+ * dskvr/nips@15b70445 and napplet/naps@005a70fd (packages/conformance/src/authority.ts).
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';

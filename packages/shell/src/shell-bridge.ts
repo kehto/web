@@ -64,9 +64,11 @@ export interface ShellBridge {
   handleMessage(event: MessageEvent): void;
 
   /**
-   * Inject a shell-originated event into subscription delivery. Under NIP-5D,
-   * shell-originated events are forwarded to napplets as inc.event envelope
-   * messages. The runtime's injectEvent() handles the per-session routing.
+   * Inject a shell-originated event into relay subscription delivery. The
+   * runtime's injectEvent() buffers a synthetic kind 29000 event with a `t`
+   * tag and hands it to matching relay subscriptions. It is never an
+   * `inc.event`: NAP-INC (napplet/naps `005a70f`) carries napplet-to-napplet
+   * messages only, and `inc.event.sender` is always a live endpoint.
    *
    * v1.10 hard-removed the v1.8 soft-rename compatibility branch for the
    * old `auth:identity-changed` topic. Use the canonical `identity:changed`

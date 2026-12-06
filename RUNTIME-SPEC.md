@@ -30,9 +30,9 @@ Current-state delta inventory: `.planning/NIP-5D-2303-DELTA-AUDIT.md`
 
 NAP-INC remains marked draft, not a Kehto-local normative copy. Active INC
 guidance is pinned to merged
-[`naps/NAP-INC.md`](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-INC.md)
+[`naps/NAP-INC.md`](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INC.md)
 on `napplet/naps` master
-`377bf939c6c906817084b43dd21d424de646dbc2`. This reference records the
+`005a70fd3e3f80f8221219c298c3a74170735b82`. This reference records the
 implemented boundary and must be re-audited when that source changes.
 
 **Published-projection query-to-text-payload transposition** occurs only in the
@@ -43,6 +43,18 @@ opaque topic, including `?` and `#`, by its complete text and does not
 normalize, prefix/wildcard/query-match, infer a payload kind, or intercept an
 `inc` topic for generic/service dispatch. A normalized query-bearing convention
 wire or discovery identity is therefore invalid.
+
+Channel limits follow napplet/naps#162: after open the runtime does not
+re-authorize or budget individual channel messages, and it never drops one
+silently. When the transport cannot hand an `inc.channel.event` to its
+recipient (`sendToNapplet` returns `false` or throws), that channel alone is
+closed and both endpoints get `inc.channel.closed` with
+`reason: "delivery failed"`. A broadcast delivers or closes each peer channel
+on its own and is not atomic. The runtime sets no payload size limit and
+passes each payload on by reference, so the carrier's value model decides
+equality. No topic is consumed by the runtime, whatever its prefix; shell
+features live in their own NAP domains.
+
 
 The runtime attests identity from the registered endpoint: delivered topic and
 channel events contain a **runtime-attested endpoint identifier**, never a caller-supplied

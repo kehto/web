@@ -530,7 +530,7 @@ their input grammar is unchanged by this normalization fix.
 
 | ID / owner | Old behavior and replacement | Warning / regression coverage | Retirement prerequisite |
 | --- | --- | --- | --- |
-| **INTENT_INC** — shell, Paja | An exact-topic INC listener consumes a canonical intent locally when no `intent.onDelivery` listener exists. Migrate the consumer to `window.napplet.intent.onDelivery(handler)`. Hosts send only `intent.deliver`. | `KEHTO_COMPAT_INTENT_INC`, once per iframe on actual fallback use in `packages/shell/src/napplet-namespace.ts`. `napplet-namespace.test.ts`, suite `intent delivery and KEHTO_COMPAT_INTENT_INC`, covers matching, warning text/frequency, quiet canonical/ordinary INC paths, trust, close, buffering and no replay. `tests/e2e/paja-runtime-pointer.spec.ts` proves legacy reuse warns once; its cold-target test proves canonical delivery (the playground profile-intent spec retired with the playground). | Migrate supported installed handlers, announce a removal release, then remove only the local legacy registration/dispatch adapter. Keep canonical buffering and ordinary INC behavior. Convert fallback fixtures to explicit rejection/non-delivery tests. |
+| **INTENT_INC** — shell, Paja | An exact-topic INC listener consumes a canonical intent locally when no `intent.onDelivery` listener exists. Migrate the consumer to `window.napplet.intent.onDelivery(handler)`. Hosts send only `intent.deliver`. | `KEHTO_COMPAT_INTENT_INC`, once per iframe on actual fallback use in `packages/shell/src/napplet-namespace.ts`. Shell opt-out since napplet/naps#162: `compat: { intentOverInc: false }` (`NappletCompatOptions`, default on) removes the fallback for that napplet. `napplet-namespace.test.ts`, suite `intent delivery and KEHTO_COMPAT_INTENT_INC`, covers matching, warning text/frequency, quiet canonical/ordinary INC paths, trust, close, buffering, no replay, and the opt-out (no INC delivery, no warning, intents buffered for `onDelivery`). `tests/e2e/paja-runtime-pointer.spec.ts` proves legacy reuse warns once; its cold-target test proves canonical delivery (the playground profile-intent spec retired with the playground). | Migrate supported installed handlers, announce a removal release, then remove only the local legacy registration/dispatch adapter. Keep canonical buffering and ordinary INC behavior. Convert fallback fixtures to explicit rejection/non-delivery tests. |
 | **LEGACY_MANIFEST** — nip | Explicit `x` aggregate marker selects the isolated pre-plugin-0.15 parser. Republish as a signed single-artifact event using `@napplet/vite-plugin >=0.15`. Malformed current events never retry as legacy. Colliding `path` entries, including `/` and `index.html` aliases of `/index.html`, are refused rather than picked (kehto/web#525). | `KEHTO_COMPAT_LEGACY_MANIFEST`, once per resolver module lifetime after successful signature, aggregate and blob verification. Implementation: `packages/nip/src/5d/legacy-manifest.ts`, called by `resolveNapplet`. `current-manifest.test.ts` tests quiet current/invalid input, warning and rate limit; `artifact-cache.test.ts` covers both formats and shared verified cache bytes. | Republish supported artifacts and fixtures, document the rejected legacy marker and release impact, then remove the parser/aggregate resolver branch. Preserve current signature/blob/cache checks. Test explicit legacy rejection. |
 | **KEHTO_COMPAT_INTENT_OBJECT_INVOKE** — shell, services | Legacy object-form invoke adapters are retained only for existing napplets; canonical invocation is a complete convention URI plus options. | Warn once per napplet at actual adapter use with `KEHTO_COMPAT_INTENT_OBJECT_INVOKE`; URI normalization tests cover percent encoding, literal `+`, payload separation, and result shape. | Remove after runtime tests prove no installed napplet uses the object adapter and the next breaking service/shell release is announced. |
 | **INTENT_BINDING** — shell | Host-owned `onDelivery` binding bridges the missing API in the packaged 0.32 binding that fixture napplets and the pinned shim 0.30.0 use (core 0.38.0 now declares `intent.onDelivery`; adopting it is a tracked follow-up) (the playground profile demo consumer retired with the playground). | No deprecation warning on canonical API use: this fills a packaged implementation gap, not an old consumer path. `napplet-namespace.test.ts` and `tests/unit/nip5d-conformance-guard.test.ts` cover the protected binding. | Upgrade to a package exposing the checked contract; remove local type/binding duplication only after proving early buffering, parent trust, protected namespace and the Paja host. |
@@ -624,6 +624,70 @@ and release number are pending. Nothing remains to retire. Upstream note:
 `@napplet/nap@0.40.0` INC type comments called `sender`, `target`, and the
 open-result `peer` a napplet identity; `@napplet/nap@0.43.0` (napplet/web#341)
 calls them runtime-attested opaque endpoint identifiers. Field shapes always matched.
+
+## KEHTO_INC_SHELL_TOPICS_RETIRED — shell command topics over INC — mocks / shell / runtime
+
+Identifier: `KEHTO_INC_SHELL_TOPICS_RETIRED`. Owners: `@kehto/mocks`,
+`@kehto/shell`, `@kehto/runtime`. Authority:
+[NAP-INC at `005a70fd3e3f80f8221219c298c3a74170735b82`](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INC.md#topic-conventions)
+(napplet/naps#162). The NAP dropped the `shell:*` topic prefix and the
+allowance for shell-internal INC topics: "INC carries napplet-to-napplet
+messages only; the runtime offers its own capabilities through their own
+domains, never through INC topics", and the runtime "MUST NOT consume a topic
+itself instead of routing it to subscribers". The wire format did not change.
+
+What Kehto did before: nothing on the wire. The NIP-5D runtime never
+intercepted a topic; `shell:*`, `stream:*`, `keybinds:*` and
+`wm:focused-window-changed` strings have always been routed as opaque topics
+to napplet subscribers only (`packages/runtime/src/inc-handler.ts`,
+`service-dispatch.ts`). So no runtime compatibility path exists or is needed,
+and none was added.
+
+| Old | Replacement | Diagnostic |
+|-----|-------------|------------|
+| `MOCK_INC_TOPICS.shellStateGet` (`'shell:state-get'`, documented as a "shell-intercepted command topic") in `@kehto/mocks` | None. Use any opaque string for a routing test; use the owning NAP domain (`storage`, `keys`, `media`, …) for a shell feature. | Removed in the `@kehto/mocks` minor release (`.changeset/nap-inc-162-mocks.md`). A removed constant has no runtime use boundary; TypeScript reports the missing property. Negative test: `packages/mocks/src/domains/inc.test.ts`, "ships no shell command topic". |
+| `TOPICS.STREAM_*`, `TOPICS.KEYBINDS_*`, `TOPICS.WM_FOCUSED_WINDOW_CHANGED` through the `@kehto/shell` re-export | None in INC. `TOPICS` keeps `NOTE_OPEN`, `PROFILE_OPEN`, `DM_OPEN`. | `@kehto/shell` re-exports `TOPICS` from the installed `@napplet/core`; core 0.46.0 removes these keys (napplet/web#372). Diagnostic limit: a plain re-export has no old-use boundary, so no runtime warning exists. The keys remain while a host installs core 0.45 and vanish, as a type error, when it moves to 0.46. Kehto never read them. |
+| A napplet emitting one of those topics and expecting the shell to act | The NAP domain that owns the feature. | None possible: to the runtime the emit is an ordinary opaque topic with no subscriber. It is routed, never consumed, and never answered. Regression: `packages/runtime/src/inc-channel-delivery.test.ts` routes a `shell:` topic to a napplet subscriber unchanged. |
+
+Related, unchanged by this entry: `KEHTO_COMPAT_INTENT_INC` (above) is the one
+place the injected binding hands a runtime delivery to an `inc.on` listener.
+Its wire is `intent.deliver`, so it conforms on the wire; shells that want the
+INC binding to be napplet-to-napplet only turn it off with
+`compat: { intentOverInc: false }`.
+
+Removal prerequisites: none for the mock constant (retired). The `TOPICS`
+shape follows the `@napplet/core` peer range; it is settled once the range
+drops 0.45.
+
+## NAP-INC channel limits — runtime / shell
+
+No identifier: this is a behavior alignment, not a retained old path. Authority:
+[NAP-INC at `005a70fd3e3f80f8221219c298c3a74170735b82`](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INC.md#channel-management),
+Channel management: "When a limit prevents delivery on a channel, the runtime
+MUST close that channel and send `inc.channel.closed` with a `reason` to both
+endpoints. It MUST NOT silently drop a channel message or handle."
+
+- Old: `RuntimeAdapter.sendToNapplet` returned nothing, so an
+  `inc.channel.event` for a peer without a bound port vanished, and a transport
+  that threw during `inc.channel.broadcast` skipped the remaining peers.
+- New: `SendToNapplet` may return `false` (or throw). The runtime then closes
+  that one channel with `reason: "delivery failed"` for both endpoints and
+  carries on with the other broadcast peers. `@kehto/shell` returns the result
+  of `originRegistry.postToNapplet`.
+- Compatibility: additive. An adapter that returns nothing behaves exactly as
+  before (no close, no warning), which is also the diagnostic limit: the
+  runtime cannot tell a void adapter that delivered from one that did not.
+  Regression: `packages/runtime/src/inc-channel-delivery.test.ts` covers
+  `false`, throw, void, broadcast isolation and graceful close.
+- Napplets: wire-compatible. A napplet built against any NAP-INC binding
+  already handles `inc.channel.closed` with an optional `reason`.
+- Open gap: a host `filterNappletMessage` that returns `drop` for
+  `inc.channel.emit` / `inc.channel.broadcast` is still a silent drop. It is
+  documented on the hook; Kehto does not close the channel for it.
+- Upstream gap: `inc.channel.close` (napplet -> shell) has no `reason` field,
+  so when the injected binding closes a channel for `buffer overflow` the peer
+  sees a reasonless `inc.channel.closed`. The NAP asks for a reason on both
+  sides; only a wire change can carry it.
 
 ## KEHTO_MOCKS_NAP_DRIFT_RETIRED — mock APIs removed for NAP drift — mocks
 
