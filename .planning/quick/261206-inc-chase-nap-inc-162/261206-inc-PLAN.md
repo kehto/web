@@ -24,6 +24,7 @@ the peer has no port; a throwing transport aborts a broadcast mid-fan-out; a hos
 3. Mocks/conformance: retire `MOCK_INC_TOPICS.shellStateGet`; master refs to `005a70fd3e3f`.
 4. Docs: guarded INC docs, compatibility register (`KEHTO_INC_SHELL_TOPICS_RETIRED`, channel
    limits), stale `injectEvent` doc, `filterNappletMessage` note. Changesets.
-5. Prove core 0.46.0 / nap 0.45.1 forward-compat from tarballs; no lockfile change until published.
+5. Prove core 0.46.0 / nap 0.45.1 forward-compat from tarballs; move the host line once published
+   (it was, mid-task).
 
 Out of scope: new rate/size limits; closing on a host filter `drop`; #550 / #552 recheck.
