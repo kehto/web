@@ -37,7 +37,7 @@ implementation authority. `RUNTIME-SPEC.md` is internal runtime guidance.
   `a79e7f4638f70f4557d4183faee9348847bb8cc7`, merged as release source
   `dc1d24153c759152b6ba31a6ec9bea967798f2df`. The exact fixture-napplet line is core
   `0.32.0`, nap `0.32.0`, shim `0.30.0`, SDK `0.28.0`, and Vite plugin `0.16.2`; host
-  packages develop on core `0.45.0` and nap `0.45.0`.
+  packages develop on core `0.46.0` and nap `0.45.1`.
 
 ### Current event schema and retained compatibility
 
@@ -601,8 +601,8 @@ Authority: [NIP-5D at
   `packages/paja/src/browser-nip5d-host.test.ts`, the guard in
   `tests/unit/nip5d-conformance-guard.test.ts`, and the `nip5d/hello-fault`
   conformance check with its `wait-after-hello-fault` mutation.
-- Kehto's host packages develop on `@napplet/core` 0.45.0 and `@napplet/nap` 0.45.0;
-  published peers are per package (core `<0.46.0`, nap `<0.46.0`; `@kehto/services` and
+- Kehto's host packages develop on `@napplet/core` 0.46.0 and `@napplet/nap` 0.45.1;
+  published peers are per package (core `<0.47.0`, nap `<0.46.0`; `@kehto/services` and
   `@kehto/paja` and `@kehto/cli` floor core at 0.42.0 because services re-exports core's no-ID
   intent types and selector-based CVM registry types, and keep the nap floor at 0.37.0;
   `@kehto/mocks` floors core at 0.44.0 and nap at 0.43.0 because its declarations use the
@@ -887,7 +887,7 @@ conformant, so Kehto does neither.
 
 ### Host dependency line: core 0.45 / nap 0.45
 
-Host peer ranges admit core 0.45.x and nap 0.45.x; development builds and JSR maps use that line ([kehto/web#518](https://github.com/kehto/web/issues/518)). nap 0.45.0 depends on core `^0.45.0`. No peer floor moves: after the build, no emitted declaration uses a shape that 0.44 or 0.45 changed. `@kehto/mocks` and `@kehto/services` use `IntentAvailability` and `CvmServer`, which are unchanged; services' `CvmDiscoverResultMessage` is its own mirror; `@kehto/runtime` only passes `ResourceSidecarEntry` through. The floors from the core 0.44 / nap 0.43 section below stand.
+Host peer ranges admit core 0.46.x and nap 0.45.x; development builds and JSR maps use core 0.46.0 / nap 0.45.1 (napplet/web#372, the NAP-INC #162 chase; the 0.45 / 0.45 line landed with [kehto/web#518](https://github.com/kehto/web/issues/518)). Core 0.46.0 only removes the shell command keys from `TOPICS`, and nap 0.45.1 only changes its own INC binding's handle-overflow behavior, which Kehto does not ship (it injects its own binding). nap 0.45.0 depends on core `^0.45.0`. No peer floor moves: after the build, no emitted declaration uses a shape that 0.44 or 0.45 changed. `@kehto/mocks` and `@kehto/services` use `IntentAvailability` and `CvmServer`, which are unchanged; services' `CvmDiscoverResultMessage` is its own mirror; `@kehto/runtime` only passes `ResourceSidecarEntry` through. The floors from the core 0.44 / nap 0.43 section below stand.
 
 Checked NAP-CVM PR #31 at `28cf1bdb5c6412bfbfcecb79a5a5121e18376f2f`, NAP-INTENT at master `377bf939c6c906817084b43dd21d424de646dbc2`, NAP-RESOURCE PR #80 at `ae5b9c64ab8a4d8909f288829a01e99d6bd713bc` and NAP-UPLOAD PR #33 at `f5cc981e527e2cc1572793a7a6e5082e5271ac49`; all were still the PR heads (and master) on 2026-11-20. What the releases change:
 

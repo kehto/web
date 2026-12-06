@@ -16,10 +16,10 @@ export const NIP5D_REF = '15b70445009c0eda10e71afea9426d4d21c77577';
 export const NAPS_MASTER = '005a70fd3e3f80f8221219c298c3a74170735b82';
 
 /** `@napplet/nap` version whose type declarations the operation inventory was read from. */
-export const NAP_PACKAGE_VERSION = '0.45.0';
+export const NAP_PACKAGE_VERSION = '0.45.1';
 
 /** `@napplet/core` version the envelope contract was read from. */
-export const CORE_PACKAGE_VERSION = '0.45.0';
+export const CORE_PACKAGE_VERSION = '0.46.0';
 
 /**
  * Every pinned source, keyed by the id checks cite.
