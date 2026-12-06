@@ -1617,6 +1617,29 @@ describe('NIP-5D napplet namespace prelude', () => {
     expect(overflowClosed).toEqual([{ channelId: 'c-overflow', reason: 'buffer overflow' }]);
   });
 
+  // NAP-INC 005a70f Channel management: the limit close carries a `reason`, and the
+  // binding "MUST retain the terminal `inc.channel.closed` record".
+  it('keeps the buffer-overflow reason when the runtime echoes a reasonless close before the handle exists', () => {
+    const target = createPreludeTestWindow();
+    runPrelude(renderNappletNamespacePrelude({ domains: ['inc'] }), target);
+    type ChannelClosed = { channelId: string; reason?: string };
+    type Handle = { onClosed(handler: (closed: ChannelClosed) => void): { close(): void } };
+    const inc = target.napplet!.inc as { channel: { onOpened(handler: (handle: Handle) => void): { close(): void } } };
+
+    for (let order = 0; order <= 32; order += 1) {
+      target.dispatchParentMessage({ type: 'inc.channel.event', channelId: 'c-early', sender: 'noisy-peer', payload: { order } });
+    }
+    expect(target.postedMessages.filter((message) => message.type === 'inc.channel.close')).toEqual([
+      { type: 'inc.channel.close', channelId: 'c-early' },
+    ]);
+    target.dispatchParentMessage({ type: 'inc.channel.closed', channelId: 'c-early' });
+    target.dispatchParentMessage({ type: 'inc.channel.opened', channelId: 'c-early', peer: 'noisy-peer' });
+
+    const closed: ChannelClosed[] = [];
+    inc.channel.onOpened((handle) => handle.onClosed((record) => closed.push(record)));
+    expect(closed).toEqual([{ channelId: 'c-early', reason: 'buffer overflow' }]);
+  });
+
   it('replays buffered events once even when the terminal close arrived first', () => {
     const target = createPreludeTestWindow();
     runPrelude(renderNappletNamespacePrelude({ domains: ['inc'] }), target);
@@ -2345,6 +2368,43 @@ describe('intent delivery and KEHTO_COMPAT_INTENT_INC', () => {
       const late = vi.fn();
       intent(target).onDelivery(late);
       expect(late).toHaveBeenCalledExactlyOnceWith(delivery);
+    } finally { warn.mockRestore(); }
+  });
+
+  // NAP-INC napplet/naps#162 @ 005a70f, Description: "INC carries napplet-to-napplet
+  // messages only; the runtime offers its own capabilities through their own domains,
+  // never through INC topics." A shell opts out of the binding-local fallback.
+  it('compat.intentOverInc: false keeps intents off INC listeners, quietly, and buffered for onDelivery', () => {
+    const target = createPreludeTestWindow();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      runPrelude(renderNappletNamespacePrelude({ domains: ['intent', 'inc'], compat: { intentOverInc: false } }), target);
+      send(target);
+      const legacy = vi.fn();
+      const subscription = inc(target).on(delivery.convention, legacy);
+      send(target);
+      expect(legacy).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+      target.dispatchParentMessage({ type: 'inc.event', topic: delivery.convention, sender: 'endpoint-peer', payload: 1 });
+      expect(legacy).toHaveBeenCalledExactlyOnceWith({ topic: delivery.convention, sender: 'endpoint-peer', payload: 1 });
+      subscription.close();
+      const canonical = vi.fn();
+      intent(target).onDelivery(canonical);
+      expect(canonical.mock.calls.map(([value]) => value)).toEqual([delivery, delivery]);
+      expect(warn).not.toHaveBeenCalled();
+    } finally { warn.mockRestore(); }
+  });
+
+  it.each([undefined, {}, { intentOverInc: true }])('keeps the fallback on unless the shell turns it off (compat: %j)', (compat) => {
+    const target = createPreludeTestWindow();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      runPrelude(renderNappletNamespacePrelude({ domains: ['intent', 'inc'], ...(compat ? { compat } : {}) }), target);
+      const legacy = vi.fn();
+      inc(target).on(delivery.convention, legacy);
+      send(target);
+      expect(legacy).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledTimes(1);
     } finally { warn.mockRestore(); }
   });
 

@@ -34,6 +34,8 @@ export interface BrowserAdmissionRequest {
    * with `assertNappletHasNoResourceHint` before the resource-hint lock.
    */
   readonly experimental?: NappletNamespacePreludeOptions['experimental'];
+  /** Compatibility layers to keep for this napplet; each is on unless `false`. */
+  readonly compat?: NappletNamespacePreludeOptions['compat'];
   /** True only while this exact frame generation remains the active source. */
   readonly isCurrentSource: () => boolean;
   /** Navigation, closure, or replacement cancellation. */
@@ -149,7 +151,11 @@ export async function admitBrowserDocument(request: BrowserAdmissionRequest): Pr
     setNestedContextLocked(entry.windowId, request.experimental?.nestedContextLock === true);
     const csp = lockRealm ? `${approvedCsp}; ${TRUSTED_TYPES_DIRECTIVES}` : approvedCsp;
     const srcdoc = insertNappletHead(request.verifiedHtml,
-      cspMeta(csp) + renderNappletNamespacePrelude({ domains, ...(lockRealm ? { experimental: request.experimental } : {}) }));
+      cspMeta(csp) + renderNappletNamespacePrelude({
+        domains,
+        ...(lockRealm ? { experimental: request.experimental } : {}),
+        ...(request.compat ? { compat: request.compat } : {}),
+      }));
     unsubscribe = permissions.subscribeInvalidation(() => {
       if (!permissions.isAdmissionCurrent(entry.windowId, admission) || !request.isCurrentSource()) retire();
     });
