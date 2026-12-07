@@ -1,6 +1,6 @@
 {
   "name": "@kehto/paja",
-  "version": "0.41.1",
+  "version": "0.41.2",
   "license": "MIT",
   "nodeModulesDir": "auto",
   "exports": {
@@ -8,12 +8,12 @@
     "./cli": "./src/cli.ts"
   },
   "imports": {
-    "@kehto/acl": "jsr:@kehto/acl@^0.20.7",
-    "@kehto/firewall": "jsr:@kehto/firewall@^0.11.0",
+    "@kehto/acl": "jsr:@kehto/acl@^0.20.8",
+    "@kehto/firewall": "jsr:@kehto/firewall@^0.11.1",
     "@kehto/nip": "jsr:@kehto/nip@^0.8.1",
-    "@kehto/runtime": "jsr:@kehto/runtime@^0.31.2",
-    "@kehto/services": "jsr:@kehto/services@^0.36.0",
-    "@kehto/shell": "jsr:@kehto/shell@^0.36.1",
+    "@kehto/runtime": "jsr:@kehto/runtime@^0.32.0",
+    "@kehto/services": "jsr:@kehto/services@^0.36.1",
+    "@kehto/shell": "jsr:@kehto/shell@^0.37.0",
     "@kehto/wm": "jsr:@kehto/wm@^0.0.2",
     "@napplet/core": "jsr:@napplet/core@^0.46.0",
     "@napplet/nap": "jsr:@napplet/nap@^0.45.1",

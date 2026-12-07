@@ -1,5 +1,18 @@
 # @kehto/runtime
 
+## 0.32.0
+
+### Minor Changes
+
+- 1beab37: NAP-INC channel limits (napplet/naps#162 @ `005a70f`): `SendToNapplet` may now return `false` (or throw) when it could not hand a message to a napplet. An undeliverable `inc.channel.event` closes that one channel and sends `inc.channel.closed` with `reason: "delivery failed"` to both endpoints; `inc.channel.broadcast` delivers or closes each peer channel on its own and no longer stops at the first failing peer. An `inc.channel.open` whose target cannot take `inc.channel.opened` fails as `target unavailable`. Adapters that return nothing behave as before.
+
+### Patch Changes
+
+- 1beab37: Move the host line to `@napplet/core` 0.46.0 / `@napplet/nap` 0.45.1 (napplet/web#372, the NAP-INC chase to napplet/naps#162 @ `005a70f`). Every `@napplet/core` peer range now ends at `<0.47.0`; `@napplet/nap` ranges and all peer floors are unchanged. Core 0.46.0 removes the shell command keys (`STREAM_*`, `KEYBINDS_*`, `WM_FOCUSED_WINDOW_CHANGED`) from `TOPICS`, which `@kehto/shell` re-exports, so those keys are gone for hosts that install core 0.46 (`KEHTO_INC_SHELL_TOPICS_RETIRED`). No Kehto code read them and the INC wire is unchanged.
+- Updated dependencies [1beab37]
+  - @kehto/acl@0.20.8
+  - @kehto/firewall@0.11.1
+
 ## 0.31.2
 
 ### Patch Changes
