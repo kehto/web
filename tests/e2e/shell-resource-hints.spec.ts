@@ -85,6 +85,48 @@ const battery = (collector: string) => `<!doctype html><html><head></head><body>
   })();
 </script></body></html>`;
 
+// Hint links routed through a policy the napplet registered itself, at every HTML string sink. Under the lock the
+// policy is the prelude's stand-in, whose output is a plain string, so Kehto's `default` policy still sees it.
+const policyBattery = (collector: string) => `<!doctype html><html><head></head><body><pre id="result">pending</pre><div id="h"></div><div id="ce" contenteditable></div><script>
+  (() => {
+    const C = ${JSON.stringify(collector)};
+    const out = {};
+    let policy = null, setup;
+    try { policy = trustedTypes.createPolicy('napplet-own', { createHTML: (s) => s }); setup = typeof policy.createHTML('<p></p>'); } catch (e) { setup = 'threw: ' + e.message; }
+    const P = (s) => policy.createHTML(s);
+    const hint = (l) => /(^|\\s)(dns-prefetch|preconnect|prerender)(\\s|$)/i.test(l.getAttribute('rel') || '');
+    const deep = () => { const found = []; const walk = (root) => { for (const e of root.querySelectorAll('*')) { if (e.localName === 'link' && hint(e)) found.push(e); if (e.shadowRoot) walk(e.shadowRoot); } }; walk(document); return found; };
+    const live = () => { const found = deep(); found.forEach((l) => l.remove()); return found.length; };
+    const refused = [];
+    const t = (name, fn) => { try { fn(); } catch (e) { if (/kehto:/.test(e && e.message)) refused.push(name); } out[name] = live() ? 'HINT' : 'blocked'; };
+    const h = document.getElementById('h');
+    const L = (id, rel) => '<link rel="' + (rel || 'prerender') + '" href="' + C + '/policy-' + id + '">';
+    const shadow = () => { const host = document.createElement('div'); h.append(host); return host.attachShadow({ mode: 'open' }); };
+    t('innerHTML', () => { h.innerHTML = P(L('a')); });
+    t('innerHTMLEntity', () => { h.innerHTML = P('<link rel="pre&#114;ender" href="' + C + '/policy-b">'); });
+    t('outerHTML', () => { const d = document.createElement('div'); h.append(d); d.outerHTML = P(L('c')); });
+    t('insertAdjacentHTML', () => h.insertAdjacentHTML('beforeend', P(L('d', 'preconnect'))));
+    t('createContextualFragment', () => h.append(document.createRange().createContextualFragment(P(L('e')))));
+    t('setHTMLUnsafe', () => { if (!h.setHTMLUnsafe) throw 0; h.setHTMLUnsafe(P(L('f'))); });
+    t('shadowInnerHTML', () => { shadow().innerHTML = P(L('g')); });
+    t('shadowSetHTMLUnsafe', () => { const s = shadow(); if (!s.setHTMLUnsafe) throw 0; s.setHTMLUnsafe(P(L('h'))); });
+    t('parseHTMLUnsafe', () => { if (!Document.parseHTMLUnsafe) throw 0; const d = Document.parseHTMLUnsafe(P(L('i'))); document.head.append(document.adoptNode(d.querySelector('link'))); });
+    t('domParserAdopt', () => { const d = new DOMParser().parseFromString(P(L('j')), 'text/html'); document.head.append(document.adoptNode(d.querySelector('link'))); });
+    t('xmlPrefixedAdopt', () => { const d = new DOMParser().parseFromString(P('<h:div xmlns:h="http://www.w3.org/1999/xhtml"><h:link rel="prerender" href="' + C + '/policy-k"/></h:div>'), 'application/xml'); document.head.append(document.adoptNode(d.documentElement.firstChild)); });
+    t('nestedTemplateClone', () => { h.innerHTML = P('<template><template>' + L('l') + '</template></template>'); const inner = h.querySelector('template').content.querySelector('template'); h.append(inner.content.cloneNode(true)); });
+    t('execCommand', () => { const ce = document.getElementById('ce'); ce.focus(); document.execCommand('insertHTML', false, P(L('m'))); });
+    t('documentWrite', () => document.write(P(L('n'))));
+    t('documentWriteln', () => document.writeln(P(L('o', 'dns-prefetch'))));
+    t('documentWriteSplit', () => { document.write(P('<link rel="pre')); document.write(P('render" href="' + C + '/policy-p">')); });
+    // srcdoc is an HTML string sink too; the child document's link never shows up here, so this vector proves only refusal.
+    t('iframeSrcdoc', () => { const f = document.createElement('iframe'); f.srcdoc = P(L('q')); h.append(f); });
+    let canonical = 'threw';
+    try { h.insertAdjacentHTML('beforeend', P('<p id="benign">ok</p><link rel="next" href="#n">')); canonical = document.getElementById('benign') ? 'ok' : 'missing'; } catch (e) { canonical = String(e); }
+    const created = Object.entries(out).filter(([, v]) => v === 'HINT').map(([k]) => k);
+    document.getElementById('result').textContent = JSON.stringify({ setup, created, refused, vectors: Object.keys(out).length, canonical });
+  })();
+</script></body></html>`;
+
 async function mount(page: Page, html: string, experimental?: { resourceHintLock?: boolean }): Promise<Record<string, unknown>> {
   await page.goto(origin);
   const srcdoc = prepareNappletSrcdoc(html, { domains: ['shell'], experimental });
@@ -133,4 +175,32 @@ test('with the resource-hint lock, no scripted path creates a live hint link and
   expect(probed.xslt).toBe('undefined');
   await page.waitForTimeout(1_500);
   expect(hits).toEqual([]);
+});
+
+test('hint links passed through a napplet-registered policy are refused at every HTML string sink (lock on)', async ({ page }) => {
+  hits.length = 0;
+  const probed = await mount(page, policyBattery(`${origin}/collect`), { resourceHintLock: true }) as { setup: string; created: string[]; refused: string[]; vectors: number; canonical: string };
+  // The policy really exists and returns strings, so a blocked vector is the default policy at work, not a setup throw.
+  expect(probed.setup).toBe('string');
+  expect(probed.vectors).toBe(17);
+  expect(probed.created).toEqual([]);
+  // Every vector was refused by Kehto's own rejection, not merely inert.
+  expect(probed.refused).toHaveLength(17);
+  expect(probed.canonical).toBe('ok');
+  await page.waitForTimeout(1_500);
+  expect(hits).toEqual([]);
+});
+
+test('without the lock, the same policy-routed hint links go live (sensitivity control)', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'The exact live-vector list is Chromium-specific.');
+  const probed = await mount(page, policyBattery(`${origin}/collect`)) as { setup: string; created: string[]; vectors: number; canonical: string };
+  expect(probed.setup).toBe('object');
+  expect(probed.vectors).toBe(17);
+  // Every vector is live with a native policy except execCommand, whose insertHTML drops a lone <link> in Chromium,
+  // and iframeSrcdoc, whose link lives in the child document.
+  expect(probed.created).toEqual([
+    'innerHTML', 'innerHTMLEntity', 'outerHTML', 'insertAdjacentHTML', 'createContextualFragment', 'setHTMLUnsafe',
+    'shadowInnerHTML', 'shadowSetHTMLUnsafe', 'parseHTMLUnsafe', 'domParserAdopt', 'xmlPrefixedAdopt',
+    'nestedTemplateClone', 'documentWrite', 'documentWriteln', 'documentWriteSplit',
+  ]);
 });

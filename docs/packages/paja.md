@@ -143,8 +143,8 @@ kehto paja --target-url http://127.0.0.1:5173 --nested-context-lock auto
 `on`, `off`, or `auto` (default). `auto` applies the lock only to a napplet
 granted a privacy-sensitive NAP domain (`dm`), where exfiltration by an
 untrusted app has real consequences. Enabling the lock requires Trusted Types in
-the napplet CSP and is incompatible with frameworks that register their own
-Trusted Types policy (e.g. Angular); see
+the napplet CSP. A napplet's own Trusted Types policy (Svelte 5 registers one)
+gets a string-returning stand-in, so it still loads; see
 [the experimental-namespace policy](/policies/EXPERIMENTAL) for the full cost.
 
 A deployed runtime (no CLI access) can set the same policy from the host-page

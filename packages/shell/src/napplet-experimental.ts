@@ -24,8 +24,10 @@ export interface NappletExperimentalOptions {
    *
    * Opinionated and off by default: it adds `require-trusted-types-for 'script';
    * trusted-types default` to the napplet CSP, so it changes the napplet
-   * execution contract and is incompatible with frameworks that register their
-   * own Trusted Types policy (e.g. Angular). Canonical string-sink use is
+   * execution contract. A napplet's own Trusted Types policy (Svelte 5
+   * registers one) gets a pinned stand-in whose output is a plain string that
+   * the default policy still checks; only a napplet policy named `default` is
+   * refused. Canonical string-sink use is
    * unaffected (the default policy passes non-frame HTML through), but a string
    * sink carrying a literal frame-tag token is rejected even in text or an
    * attribute.

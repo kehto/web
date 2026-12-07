@@ -48,7 +48,7 @@ See: .planning/PROJECT.md (updated 2026-07-28)
 Phase: 115 — Firewall final audit complete
 Plan: PR review follow-up
 Status: PR #336 review fixes verified; CONFIG denial/backpressure spec gap explicitly retained.
-Last activity: 2026-11-17 - Completed quick task 261117-mr2: Discover and persist CVM families
+Last activity: 2026-12-07 - Completed quick task 261207-kq0: realm locks tolerate napplet-registered Trusted Types policies
 
 ## Performance Metrics
 
@@ -165,6 +165,7 @@ Authoritative: `nostr-protocol/nips` PR #2303 (`5D.md`) + `napplet/naps` registr
 
 | # | Description | Date | Commit | Status | Directory |
 |---|-------------|------|--------|--------|-----------|
+| 261207-kq0 | Realm locks tolerate napplet-registered Trusted Types policies (pinned createPolicy stand-in; Svelte 5 mounts) | 2026-12-07 | fix/nested-lock-napplet-tt-policies | passed; 4651 unit tests; docs:check; aislop 100; e2e 190 passed (2 Paja WebRTC fail on main too) | [261207-kq0](./quick/261207-kq0-nested-lock-napplet-trusted-types-polici/) |
 | 261206-inc | Chase NAP-INC to napplet/naps 005a70f (#162): close undeliverable channels with a reason, intent-over-INC opt-out, retire shell: topic fixture | 2026-12-06 | feat/nap-inc-162 | passed; 4645 unit tests; docs:check; aislop 100; host line on core 0.46.0 / nap 0.45.1 | [261206-inc](./quick/261206-inc-chase-nap-inc-162/) |
 | 261203-hjy | Stop charging established NAP-INC channel traffic (#547, NAP-INC 377bf93 auth-on-open) | 2026-12-03 | fix/547-inc-channel-budget | passed; 4629 unit tests; docs:check; aislop 100 | [261203-hjy](./quick/261203-hjy-exempt-established-inc-channel-traffic-f/) |
 | 261129-ugt | Resolve NIP-5D bootstrap-fault teardown (dskvr/nips#25 @ 15b7044): close every transferred port, Paja launcher fault, nip5d/hello-fault check | 2026-11-29 | fix/nip5d-hello-fault-teardown | passed; 4627 unit tests; conformance + mutation e2e green; 52 targeted e2e passed, 1 skipped | [261129-ugt](./quick/261129-ugt-nip5d-hello-fault-teardown/) |
