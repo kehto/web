@@ -269,6 +269,9 @@ describe('NIP-5D conformance static guards', () => {
     expect(lock).toContain("new Set(['dns-prefetch', 'preconnect', 'prerender'])");
     expect(lock).toContain("define(win, 'XSLTProcessor'");
     expect(lock.match(/createPolicy\('default'/g)).toHaveLength(1);
+    // Napplet-registered policies get a pinned, string-returning stand-in; the directive admits no other name.
+    expect(lock).toContain("Object.defineProperty(target, 'createPolicy', { value: createPolicy, writable: false, configurable: false");
+    expect(lock).toContain('const apply = Reflect.apply;');
     // Static hints are refused before load; Paja couples the flag to its nested-context decision.
     expect(scan).toContain('export function nappletMarkupHasResourceHint');
     expect(paja).toContain('assertNappletHasNoResourceHint(resolvedTarget.indexHtml);');
