@@ -791,20 +791,37 @@ operation a napplet has no legitimate reason to perform), or, under the
 resource-hint lock, a string whose `<link>` carries `dns-prefetch`, `preconnect`
 or `prerender`. Both locks also remove `XSLTProcessor` (it minted frames past
 the first cut of the lock), and the resource-hint lock refuses napplets whose
-static markup declares a hint link. The one broken case is
-a napplet that registered its own Trusted Types policy named `default`: the
-`trusted-types default` directive admits exactly one `default`, so the napplet's
-own registration throws `TypeError`. The prelude registers first, so Kehto's
-policy wins and the lock holds; the napplet's call is what fails.
+static markup declares a hint link.
+
+Napplet-registered policies: the directive admits no name but `default`, so a
+native `trustedTypes.createPolicy('svelte-trusted-html', …)` would throw, and
+Svelte 5 (through at least 5.60.2) makes that call unguarded at module load, so
+a Svelte 5 napplet would crash before mounting. The prelude therefore replaces
+`createPolicy`, after registering `default`, with a stand-in pinned
+non-writable and non-configurable on both `TrustedTypePolicyFactory.prototype`
+and the `trustedTypes` instance. For any name other than `default` it returns a
+frozen policy object whose `createHTML`, `createScript` and `createScriptURL` run
+the napplet's callback and return a plain string. That string reaches its sink
+as an untrusted value, so Kehto's `default` policy still checks every write; the
+directive is unchanged and no policy name is added to it. The stand-in differs
+from a native policy in two visible ways: its output is a string, so
+`trustedTypes.isHTML(policy.createHTML(…))` is `false`, and the object is not a
+`TrustedTypePolicy` instance. The pins keep the realm consistent; the CSP stays
+the boundary, since a recovered native method could only throw for those names.
+The one broken case left is a napplet that registers its own policy named
+`default`: Kehto registered first, so the stand-in throws `TypeError` and the
+lock holds.
 
 Warning: the prelude's `default` policy creation is wrapped so a collision does
 not block load, and the factory pins plus the host byte scan still hold, so the
 lock degrades rather than fails. A napplet whose own `default` registration
-throws sees the browser's `TypeError` with the Trusted Types identifier in the
-message; Kehto adds no console spam on the canonical path.
+throws sees a `TypeError` whose message starts with `kehto:` and names the
+`default` policy. Kehto adds no warning for a napplet's own non-`default`
+policy: registering one is canonical framework behaviour, so a warning would
+fire on every Svelte 5 napplet.
 
 Sources: `packages/shell/src/napplet-csp.ts` (directive), `napplet-realm-lock.ts`
-(shared prelude policy, factory and `rel` pins, XSLT removal),
+(shared prelude policy, `createPolicy` stand-in, factory and `rel` pins, XSLT removal),
 `napplet-frame-scan.ts` and `napplet-hint-scan.ts` (host byte scans),
 `packages/paja/src/browser-target-frame.ts` (scan on the verified load path).
 Regression coverage: `napplet-csp.test.ts` (directive present, not overridable),
@@ -812,12 +829,18 @@ Regression coverage: `napplet-csp.test.ts` (directive present, not overridable),
 `packages/paja/src/browser-target-frame.test.ts` (frame-declaring napplet
 rejected), `tests/unit/nip5d-conformance-guard.test.ts` (static guard), and
 `tests/e2e/shell-csp.spec.ts` (scripted bypass battery + byte scan in real
-Chromium), `tests/e2e/shell-resource-hints.spec.ts`, `napplet-realm-lock.test.ts`
-and `napplet-hint-scan.test.ts`.
+Chromium, plus frame markup routed through a napplet-registered policy at every
+HTML string sink), `tests/e2e/shell-resource-hints.spec.ts` (the same for hint
+links), `tests/e2e/shell-trusted-types-policies.spec.ts` (a Svelte 5.60.2
+napplet, `tests/fixtures/napplets/svelte-trusted-types`, mounts under each lock
+with no page error; napplet code cannot recover the native `createPolicy` by
+delete, reassignment, prototype walk or patched call primitives),
+`napplet-realm-lock.test.ts` and `napplet-hint-scan.test.ts`.
 
-Reason for retention: the pass-through default policy is the compatibility path
-itself — it keeps canonical string-sink use working while the frame-tag
-rejection and factory pins close creation. Removal condition: none planned; the
+Reason for retention: the pass-through default policy and the `createPolicy`
+stand-in are the compatibility path itself — they keep canonical string-sink use
+and framework-registered policies working while the frame-tag rejection and
+factory pins close creation. Removal condition: none planned; the
 lock is permanent. Revisit only if a shipped `webrtc` CSP directive makes the
 nested-realm egress moot (see NIP-5D conformance policy, "Direct WebRTC egress").
 

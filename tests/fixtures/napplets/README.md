@@ -20,6 +20,9 @@ Six active fixtures (one per non-stub NAP domain):
 - `nap-storage/`  — `storageSetItem` / `storageGetItem`
 - `nap-theme/`    — receives `theme.changed` push (no fixture-side SDK call required for theme)
 
+Framework fixture (not a NAP probe):
+- `svelte-trusted-types/` — a Svelte 5 app (exact `svelte` pin, compiled with `svelte/compiler` in a tiny Vite plugin) built to one ES bundle, `dist/napplet.js`. `tests/e2e/shell-trusted-types-policies.spec.ts` inlines it into a srcdoc to prove that a napplet registering its own Trusted Types policy (`svelte-trusted-html`) mounts under the realm locks.
+
 Stub-domain coverage (no fixture napplet — spec uses `__injectEnvelope__` directly):
 - `nap-keys.spec.ts`  — asserts runtime stub response shape for `keys.registerAction`
 - `nap-media.spec.ts` — asserts runtime stub response shape for `media.session.create`

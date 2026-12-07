@@ -200,9 +200,8 @@ iframe) and the prelude unit tests in
 Spec-gap decision (defense-in-depth beyond the current NIP-5D text).
 **Opt-in and off by default**, via the experimental namespace flag
 `experimental.nestedContextLock` (see [Experimental namespace](./EXPERIMENTAL.md)).
-It is opinionated — it requires Trusted Types in the napplet CSP and is
-incompatible with frameworks that register their own Trusted Types policy — so
-it is never imposed on downstream hosts. The rest of this section describes what
+It is opinionated — it requires Trusted Types in the napplet CSP, which changes
+the napplet execution contract — so it is never imposed on downstream hosts. The rest of this section describes what
 the lock does when a host enables it.
 
 A napplet is untrusted and has no legitimate use for a child frame. The CSP already denies
@@ -221,7 +220,13 @@ shell, never by napplet cooperation:
    passes canonical HTML through untouched and rejects any string carrying a
    frame tag, so `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `DOMParser`,
    `document.write`, `Range.createContextualFragment`, `setHTMLUnsafe` and the
-   rest are closed.
+   rest are closed. The directive admits no other policy name, so the prelude
+   also replaces `trustedTypes.createPolicy` with a stand-in, pinned on the
+   factory prototype and the instance. A napplet's own policy (Svelte 5 registers
+   `svelte-trusted-html` at module load) runs its callbacks and returns plain
+   strings, which reach the sink untrusted and pass through `default` like any
+   other string. Frame markup and hint links routed through such a policy are
+   refused at every HTML string sink (measured in Chromium).
 2. **Element factories.** `Document.prototype.createElement` and
    `createElementNS` are the only element-creating *methods* on the platform
    (verified by enumerating every `create*` method on `Document`, `Element` and
@@ -281,14 +286,19 @@ backstop for non-browser hosts.
 
 Compatibility: when enabled, requiring Trusted Types changes the napplet
 execution contract. A napplet that assigns plain strings to HTML sinks is
-unaffected (the `default` policy passes them through), but one that registered
-its own `default` policy would collide; tracked as
+unaffected (the `default` policy passes them through), and so is one that
+registers its own policy under another name (it gets the string-returning
+stand-in, so `trustedTypes.isHTML` reports `false` for its output). Only a
+napplet that registers its own `default` policy collides; tracked as
 `NIP5D_TRUSTED_TYPES_REQUIRED` in [docs/compatibility.md](../compatibility.md).
 Because the lock is opt-in, this contract change applies only to hosts that set
 `experimental.nestedContextLock`.
 
 Regression: `tests/e2e/shell-csp.spec.ts` (real opaque iframe, scripted bypass
-battery including XSLT, and the byte scan), the prelude unit tests in
+battery including XSLT, the same frame markup routed through a
+napplet-registered policy, and the byte scan),
+`tests/e2e/shell-trusted-types-policies.spec.ts` (a Svelte 5 napplet mounts
+under the lock; the native `createPolicy` stays out of reach), the prelude unit tests in
 `packages/shell/src/napplet-namespace.test.ts`, `napplet-realm-lock.test.ts`,
 `napplet-csp.test.ts`, `napplet-frame-scan.test.ts`, the tripwire tests in
 `nip5d-port-binding.test.ts`, the Paja rejection test in
@@ -358,8 +368,10 @@ upstream fix is browser conformance with CSP3's resource-hint rules.
 
 Regression: `tests/e2e/shell-resource-hints.spec.ts` (Chromium prerender egress
 control, a 24-vector scripted battery of which 23 create live hint links in
-Chromium without the lock (`execCommand` does not) and none with it, and a
-zero-request sink assertion), the same battery and the frame battery run
+Chromium without the lock (`execCommand` does not) and none with it, a
+16-vector battery routing hint links through a napplet-registered policy (15
+live without the lock, every one refused with it), and a zero-request sink
+assertion), the same battery and the frame battery run
 cross-engine for this change with a throwaway three-project Playwright config
 (Chromium 147, Firefox 148, WebKit 26.4: zero hint links and zero frames under
 the locks in all three), `packages/shell/src/napplet-hint-scan.test.ts`,
