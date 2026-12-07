@@ -369,8 +369,8 @@ upstream fix is browser conformance with CSP3's resource-hint rules.
 Regression: `tests/e2e/shell-resource-hints.spec.ts` (Chromium prerender egress
 control, a 24-vector scripted battery of which 23 create live hint links in
 Chromium without the lock (`execCommand` does not) and none with it, a
-16-vector battery routing hint links through a napplet-registered policy (15
-live without the lock, every one refused with it), and a zero-request sink
+17-vector battery routing hint links through a napplet-registered policy
+(including `iframe.srcdoc`; 15 live without the lock, every one refused with it), and a zero-request sink
 assertion), the same battery and the frame battery run
 cross-engine for this change with a throwaway three-project Playwright config
 (Chromium 147, Firefox 148, WebKit 26.4: zero hint links and zero frames under

@@ -15,7 +15,7 @@ date: 2026-12-07
   `tests/e2e/shell-trusted-types-policies.spec.ts`: Svelte mounts under each lock combination with no error
   (red before the fix); native `createPolicy` unrecoverable (delete, reassignment, defineProperty, prototype
   walk, patched call primitives).
-- Policy-routed batteries: 18 frame vectors (`shell-csp.spec.ts`) and 16 hint vectors
+- Policy-routed batteries: 18 frame vectors (`shell-csp.spec.ts`) and 17 hint vectors
   (`shell-resource-hints.spec.ts`), all refused with Kehto's rejection under the lock; lock-off controls prove
   the vectors live.
 - Docs: `docs/compatibility.md`, `docs/policies/EXPERIMENTAL.md`, `docs/policies/NIP-5D-CONFORMANCE.md`,

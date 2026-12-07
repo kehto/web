@@ -118,6 +118,8 @@ const policyBattery = (collector: string) => `<!doctype html><html><head></head>
     t('documentWrite', () => document.write(P(L('n'))));
     t('documentWriteln', () => document.writeln(P(L('o', 'dns-prefetch'))));
     t('documentWriteSplit', () => { document.write(P('<link rel="pre')); document.write(P('render" href="' + C + '/policy-p">')); });
+    // srcdoc is an HTML string sink too; the child document's link never shows up here, so this vector proves only refusal.
+    t('iframeSrcdoc', () => { const f = document.createElement('iframe'); f.srcdoc = P(L('q')); h.append(f); });
     let canonical = 'threw';
     try { h.insertAdjacentHTML('beforeend', P('<p id="benign">ok</p><link rel="next" href="#n">')); canonical = document.getElementById('benign') ? 'ok' : 'missing'; } catch (e) { canonical = String(e); }
     const created = Object.entries(out).filter(([, v]) => v === 'HINT').map(([k]) => k);
@@ -180,10 +182,10 @@ test('hint links passed through a napplet-registered policy are refused at every
   const probed = await mount(page, policyBattery(`${origin}/collect`), { resourceHintLock: true }) as { setup: string; created: string[]; refused: string[]; vectors: number; canonical: string };
   // The policy really exists and returns strings, so a blocked vector is the default policy at work, not a setup throw.
   expect(probed.setup).toBe('string');
-  expect(probed.vectors).toBe(16);
+  expect(probed.vectors).toBe(17);
   expect(probed.created).toEqual([]);
   // Every vector was refused by Kehto's own rejection, not merely inert.
-  expect(probed.refused).toHaveLength(16);
+  expect(probed.refused).toHaveLength(17);
   expect(probed.canonical).toBe('ok');
   await page.waitForTimeout(1_500);
   expect(hits).toEqual([]);
@@ -193,8 +195,9 @@ test('without the lock, the same policy-routed hint links go live (sensitivity c
   test.skip(browserName !== 'chromium', 'The exact live-vector list is Chromium-specific.');
   const probed = await mount(page, policyBattery(`${origin}/collect`)) as { setup: string; created: string[]; vectors: number; canonical: string };
   expect(probed.setup).toBe('object');
-  expect(probed.vectors).toBe(16);
-  // Every vector is live with a native policy except execCommand, whose insertHTML drops a lone <link> in Chromium.
+  expect(probed.vectors).toBe(17);
+  // Every vector is live with a native policy except execCommand, whose insertHTML drops a lone <link> in Chromium,
+  // and iframeSrcdoc, whose link lives in the child document.
   expect(probed.created).toEqual([
     'innerHTML', 'innerHTMLEntity', 'outerHTML', 'insertAdjacentHTML', 'createContextualFragment', 'setHTMLUnsafe',
     'shadowInnerHTML', 'shadowSetHTMLUnsafe', 'parseHTMLUnsafe', 'domParserAdopt', 'xmlPrefixedAdopt',
