@@ -34,6 +34,15 @@ type ChannelOpenAuthorizer = (targetWindowId: string, message: NappletMessage) =
 
 const MAX_CHANNELS_PER_WINDOW = 32;
 
+/**
+ * Terminal `reason` when the transport could not hand a channel message to
+ * its recipient. NAP-INC 005a70f, Channel management: "When a limit prevents
+ * delivery on a channel, the runtime MUST close that channel and send
+ * `inc.channel.closed` with a `reason` to both endpoints. It MUST NOT silently
+ * drop a channel message or handle."
+ */
+export const INC_CHANNEL_DELIVERY_FAILED = 'delivery failed';
+
 export interface IncRuntime {
   handleMessage(windowId: string, msg: NappletMessage): void;
   destroyWindow(windowId: string): void;
@@ -263,18 +272,47 @@ function handleChannelOpen(
   }
   const channelId = hooks.crypto.randomUUID().replace(/-/g, '').slice(0, 32);
   addChannel(state, channelId, windowId, peerWindow);
-  try {
-    hooks.sendToNapplet(peerWindow, { type: 'inc.channel.opened', channelId, peer: openerId } as NappletMessage);
-  } catch {
+  // NAP-INC 005a70f: the open fails when the target "cannot receive the
+  // notification"; a transport reports that by throwing or returning `false`.
+  if (!handedOver(hooks, peerWindow, { type: 'inc.channel.opened', channelId, peer: openerId } as NappletMessage)) {
     removeChannel(state, channelId);
     hooks.sendToNapplet(windowId, { type: 'inc.channel.open.result', id, error: 'target unavailable' } as NappletMessage);
     return;
   }
-  try {
-    hooks.sendToNapplet(windowId, { type: 'inc.channel.open.result', id, channelId, peer: peerId } as NappletMessage);
-  } catch {
+  if (!handedOver(hooks, windowId, { type: 'inc.channel.open.result', id, channelId, peer: peerId } as NappletMessage)) {
     teardownChannel(state, hooks, channelId);
   }
+}
+
+/** Whether the transport took the message: it neither threw nor reported `false`. */
+function handedOver(hooks: RuntimeAdapter, windowId: string, message: NappletMessage): boolean {
+  try {
+    return hooks.sendToNapplet(windowId, message) !== false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Deliver one channel message or close that channel. A transport that throws
+ * or reports `false` could not carry the message, so the channel ends with a
+ * reason for both endpoints instead of losing the message silently.
+ */
+function deliverChannelEvent(
+  state: IncState,
+  hooks: RuntimeAdapter,
+  channelId: string,
+  peer: string,
+  sender: string,
+  m: RuntimeIncMessage,
+): void {
+  const delivered = handedOver(hooks, peer, {
+    type: 'inc.channel.event',
+    channelId,
+    sender,
+    ...(m.payload === undefined ? {} : { payload: m.payload }),
+  } as NappletMessage);
+  if (!delivered) teardownChannel(state, hooks, channelId, undefined, INC_CHANNEL_DELIVERY_FAILED);
 }
 
 function handleChannelEmit(
@@ -283,16 +321,10 @@ function handleChannelEmit(
   windowId: string,
   m: RuntimeIncMessage,
 ): void {
-  const peer = peerOf(state, m.channelId ?? '', windowId);
+  const channelId = m.channelId ?? '';
+  const peer = peerOf(state, channelId, windowId);
   const sender = state.endpoints.assignedIdFor(windowId);
-  if (peer && sender) {
-    hooks.sendToNapplet(peer, {
-      type: 'inc.channel.event',
-      channelId: m.channelId ?? '',
-      sender,
-      ...(m.payload === undefined ? {} : { payload: m.payload }),
-    } as NappletMessage);
-  }
+  if (peer && sender) deliverChannelEvent(state, hooks, channelId, peer, sender, m);
 }
 
 function handleChannelBroadcast(
@@ -304,16 +336,11 @@ function handleChannelBroadcast(
   const channels = state.channelsByWindow.get(windowId);
   const sender = state.endpoints.assignedIdFor(windowId);
   if (!channels || !sender) return;
-  for (const channelId of channels) {
+  // Not atomic: each peer channel is delivered or closed on its own, and a
+  // close mutates the set, so iterate a snapshot.
+  for (const channelId of Array.from(channels)) {
     const peer = peerOf(state, channelId, windowId);
-    if (peer) {
-      hooks.sendToNapplet(peer, {
-        type: 'inc.channel.event',
-        channelId,
-        sender,
-        ...(m.payload === undefined ? {} : { payload: m.payload }),
-      } as NappletMessage);
-    }
+    if (peer) deliverChannelEvent(state, hooks, channelId, peer, sender, m);
   }
 }
 
@@ -346,7 +373,13 @@ function handleChannelClose(
   teardownChannel(state, hooks, channelId);
 }
 
-function teardownChannel(state: IncState, hooks: RuntimeAdapter, channelId: string, destroyedWindowId?: string): void {
+function teardownChannel(
+  state: IncState,
+  hooks: RuntimeAdapter,
+  channelId: string,
+  destroyedWindowId?: string,
+  reason?: string,
+): void {
   const channel = state.channels.get(channelId);
   if (!channel) return;
 
@@ -362,7 +395,9 @@ function teardownChannel(state: IncState, hooks: RuntimeAdapter, channelId: stri
     }
     for (const peer of [channel.peerA, channel.peerB]) {
       try {
-        hooks.sendToNapplet(peer, { type: 'inc.channel.closed', channelId } as NappletMessage);
+        hooks.sendToNapplet(peer, {
+          type: 'inc.channel.closed', channelId, ...(reason === undefined ? {} : { reason }),
+        } as NappletMessage);
       } catch { /* channel teardown must still complete */ }
     }
   } finally {

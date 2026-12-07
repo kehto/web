@@ -73,6 +73,19 @@ describe('shared browser admission transaction', () => {
     f.runtime.destroy();
   });
 
+  it('passes the compat choice to the prelude and leaves the fallback on by default', async () => {
+    const strict = fixture();
+    const off = await admitBrowserDocument({ ...strict.options, compat: { intentOverInc: false } });
+    if (off.status !== 'committed') throw new Error('admission failed');
+    expect(strict.commit.mock.calls[0][0] as string).toContain('{"intentOverInc":false});</script>');
+    off.retire();
+    const plain = fixture();
+    const on = await admitBrowserDocument(plain.options);
+    if (on.status !== 'committed') throw new Error('admission failed');
+    expect(plain.commit.mock.calls[0][0] as string).toContain('{"intentOverInc":true});</script>');
+    on.retire();
+  });
+
   it('adds the experimental nested-context lock only when the host opts in', async () => {
     const locked = fixture();
     const result = await admitBrowserDocument({ ...locked.options, experimental: { nestedContextLock: true } });

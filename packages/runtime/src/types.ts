@@ -55,10 +55,17 @@ export interface AclCheckEvent {
  *
  * Accepts both NIP-01 array format (legacy) and NIP-5D NappletMessage envelope format.
  *
+ * A transport that knows it could not hand the message over (no bound port,
+ * a closed carrier) MAY return `false` or throw. The runtime uses that signal
+ * only where a NAP forbids silent loss: an undeliverable NAP-INC channel
+ * message closes that channel with a `reason` (NAP-INC, Channel management).
+ * Returning nothing keeps the historical fire-and-forget behavior.
+ *
  * @param windowId - Target napplet's identifier
  * @param msg - NIP-01 message array (e.g., ['EVENT', subId, event]) or NIP-5D envelope
+ * @returns `false` when the message was not handed to the napplet; otherwise `true` or nothing
  */
-export type SendToNapplet = (windowId: string, msg: unknown[] | NappletMessage) => void;
+export type SendToNapplet = (windowId: string, msg: unknown[] | NappletMessage) => boolean | void;
 
 /** Handle returned by relay pool subscriptions. */
 export interface RelaySubscriptionHandle {
@@ -443,7 +450,7 @@ export interface PendingUpdate {
 /** Callback invoked when a pending update is set or cleared. */
 export type PendingUpdateNotifier = (windowId: string) => void;
 
-/** External ACL entry — used in shell commands (shell:acl-get etc.). */
+/** External ACL entry, as host ACL tooling reads it. */
 export interface AclEntryExternal {
   pubkey: string;
   /** Verified napplet identifier. */

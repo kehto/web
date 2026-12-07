@@ -14,8 +14,8 @@ pnpm add @kehto/runtime
 
 ## Published Napplet Compatibility
 
-Peers admit `@napplet/core` `>=0.32.0 <0.46.0` and `@napplet/nap`
-`>=0.32.0 <0.46.0`; the runtime does not import the NAP-LLM types, so it keeps the older floor. Host packages develop and build on core 0.45.0 / nap 0.45.0; fixture napplets stay on the exact 0.32.0 line (shim 0.30.0, sdk 0.28.0, vite-plugin 0.16.2). The exact fixture-line convention contracts are core 0.32.0 /
+Peers admit `@napplet/core` `>=0.32.0 <0.47.0` and `@napplet/nap`
+`>=0.32.0 <0.46.0`; the runtime does not import the NAP-LLM types, so it keeps the older floor. Host packages develop and build on core 0.46.0 / nap 0.45.1; fixture napplets stay on the exact 0.32.0 line (shim 0.30.0, sdk 0.28.0, vite-plugin 0.16.2). The exact fixture-line convention contracts are core 0.32.0 /
 nap 0.32.0 from NAP-INTENT authority `5ac0490461ca6fec2f0d2e45b4835cf9bc08de24`,
 napplet/web#199 source `3037200c932488f14f7f369b8583c39c9c16510a` / merge
 `b3f0007867eac109fa4917fac9c285d3b7cc6155`, and Version Packages #198 release
@@ -233,9 +233,9 @@ controllers for the live Paja host.
 ## NAP-INC Contract
 
 The active INC boundary follows merged
-[`naps/NAP-INC.md`](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-INC.md)
+[`naps/NAP-INC.md`](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INC.md)
 on `napplet/naps` master
-`377bf939c6c906817084b43dd21d424de646dbc2`. The document remains marked
+`005a70fd3e3f80f8221219c298c3a74170735b82`. The document remains marked
 draft, but the merged path is the protocol authority.
 
 The released projection binding converts a convention query to a text payload
@@ -247,6 +247,18 @@ opaque topic strings, including `?` and `#`, are routed by their complete exact
 text. The runtime derives the
 **runtime-attested endpoint identifier** from the registered source; callers never supply a
 sender, topic delivery excludes its source, and IDs/payloads are opaque.
+
+Channel limits follow napplet/naps#162: after open the runtime does not
+re-authorize or budget individual channel messages, and it never drops one
+silently. When the transport cannot hand an `inc.channel.event` to its
+recipient (`sendToNapplet` returns `false` or throws), that channel alone is
+closed and both endpoints get `inc.channel.closed` with
+`reason: "delivery failed"`. A broadcast delivers or closes each peer channel
+on its own and is not atomic. The runtime sets no payload size limit and
+passes each payload on by reference, so the carrier's value model decides
+equality. No topic is consumed by the runtime, whatever its prefix; shell
+features live in their own NAP domains.
+
 
 `target`, `sender`, and `peer` are runtime-assigned endpoint identifiers: opaque text, one per live registered
 endpoint, taken from the injected `crypto.randomUUID`, and carrying no manifest `d` tag, artifact hash, window ID,

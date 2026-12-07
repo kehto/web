@@ -15,8 +15,8 @@
     "@kehto/services": "jsr:@kehto/services@^0.36.0",
     "@kehto/shell": "jsr:@kehto/shell@^0.36.1",
     "@kehto/wm": "jsr:@kehto/wm@^0.0.2",
-    "@napplet/core": "jsr:@napplet/core@^0.45.0",
-    "@napplet/nap": "jsr:@napplet/nap@^0.45.0",
+    "@napplet/core": "jsr:@napplet/core@^0.46.0",
+    "@napplet/nap": "jsr:@napplet/nap@^0.45.1",
     "nostr-tools": "npm:nostr-tools@^2.23.3",
     "@kehto/rate-limit": "jsr:@kehto/rate-limit@^0.2.0"
   },

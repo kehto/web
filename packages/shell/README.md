@@ -53,8 +53,8 @@ pnpm add @kehto/shell
 
 ## Published Napplet Compatibility
 
-Peers admit `@napplet/core` `>=0.32.0 <0.46.0` and `@napplet/nap`
-`>=0.32.0 <0.46.0`; the shell does not import the NAP-LLM types, so it keeps the older floor. Host packages develop and build on core 0.45.0 / nap 0.45.0; fixture napplets stay on the exact 0.32.0 line (shim 0.30.0, sdk 0.28.0, vite-plugin 0.16.2). The fixture-line core 0.32.0 / nap 0.32.0 contracts follow
+Peers admit `@napplet/core` `>=0.32.0 <0.47.0` and `@napplet/nap`
+`>=0.32.0 <0.46.0`; the shell does not import the NAP-LLM types, so it keeps the older floor. Host packages develop and build on core 0.46.0 / nap 0.45.1; fixture napplets stay on the exact 0.32.0 line (shim 0.30.0, sdk 0.28.0, vite-plugin 0.16.2). The fixture-line core 0.32.0 / nap 0.32.0 contracts follow
 NAP-INTENT authority `5ac0490461ca6fec2f0d2e45b4835cf9bc08de24`, napplet/web#199
 source `3037200c932488f14f7f369b8583c39c9c16510a` / merge
 `b3f0007867eac109fa4917fac9c285d3b7cc6155`, and Version Packages #198 release
@@ -90,9 +90,9 @@ Current draft behaviors this package enforces:
 ### NAP-INC binding and channel contract
 
 The injected INC binding follows merged
-[`naps/NAP-INC.md`](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-INC.md)
+[`naps/NAP-INC.md`](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INC.md)
 on `napplet/naps` master
-`377bf939c6c906817084b43dd21d424de646dbc2`. The specification remains marked
+`005a70fd3e3f80f8221219c298c3a74170735b82`. The specification remains marked
 draft, but its merged path is the protocol authority.
 
 The released package projection and `window.napplet.inc` binding own
@@ -111,6 +111,19 @@ is runtime-owned, and IDs and payloads are opaque. `channel.open(target)` takes 
 
 Merged NAP-INC and released `@napplet/nap@0.32.0` both deliver one `IncEvent`
 to `on(topic, callback)`.
+
+Channel limits follow napplet/naps#162. The binding retains up to 32 unread
+events per channel; one more closes that channel alone with
+`reason: "buffer overflow"`, and the binding keeps that terminal record even
+if the runtime's reasonless `inc.channel.closed` arrives before the handle
+exists. The runtime closes a channel it cannot deliver on with
+`reason: "delivery failed"`. A host `filterNappletMessage` that drops
+`inc.channel.emit` or `inc.channel.broadcast` is a silent drop the NAP forbids;
+defer the traffic or revoke the napplet instead. `inc.on` observes routed
+`inc.event` messages, plus the `KEHTO_COMPAT_INTENT_INC` intent fallback unless
+the shell passes `compat: { intentOverInc: false }` to the prelude
+(`prepareNappletSrcdoc`, `renderNappletNamespacePrelude`, or the browser
+admission request).
 
 For channels, runtime ACL checks are open-only rather than per-message. The
 target `inc.channel.opened` before the opener result creates an equivalent target

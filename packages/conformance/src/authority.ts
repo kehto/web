@@ -1,7 +1,8 @@
 /**
  * authority.ts — The exact upstream sources this catalog was written against.
  *
- * Resolved on 2026-11-20. These are reproducible baselines, not floating
+ * Resolved on 2026-11-20; `napplet/naps` master re-resolved on 2026-12-06
+ * (napplet/naps#162, which changed only `naps/NAP-INC.md` and the README). These are reproducible baselines, not floating
  * claims: a check cites one of these ids, and every run reports the refs. An
  * open pull request is working authority at its recorded head; being unmerged
  * is never treated as a spec gap.
@@ -12,13 +13,13 @@ import type { AuthorityRef } from './model.js';
 export const NIP5D_REF = '15b70445009c0eda10e71afea9426d4d21c77577';
 
 /** `napplet/naps` master when the catalog was written. */
-export const NAPS_MASTER = '377bf939c6c906817084b43dd21d424de646dbc2';
+export const NAPS_MASTER = '005a70fd3e3f80f8221219c298c3a74170735b82';
 
 /** `@napplet/nap` version whose type declarations the operation inventory was read from. */
-export const NAP_PACKAGE_VERSION = '0.45.0';
+export const NAP_PACKAGE_VERSION = '0.45.1';
 
 /** `@napplet/core` version the envelope contract was read from. */
-export const CORE_PACKAGE_VERSION = '0.45.0';
+export const CORE_PACKAGE_VERSION = '0.46.0';
 
 /**
  * Every pinned source, keyed by the id checks cite.

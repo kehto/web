@@ -562,6 +562,14 @@ export interface ShellAdapter {
    * Spec gap: NAP docs don't define a request that a host holds or drops. A
    * dropped request gets no reply, and a deferred one gets its reply on release.
    *
+   * One exception is defined: NAP-INC (napplet/naps `005a70f`, Channel
+   * management) says a runtime "MUST NOT silently drop a channel message", and
+   * that a limit closes the channel with a `reason` for both endpoints. A
+   * filter that returns `drop` for `inc.channel.emit` or `inc.channel.broadcast`
+   * is such a silent drop, and Kehto does not close the channel for it. To
+   * stop a napplet's channel traffic, `defer` it or end its channels with
+   * `ShellBridge.revokeNapplet`.
+   *
    * @param windowId - The napplet window that sent the envelope
    * @param message - The envelope received on the bound port
    * @returns The decision for this envelope

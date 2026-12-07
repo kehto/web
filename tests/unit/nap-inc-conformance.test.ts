@@ -4,7 +4,7 @@ import { renderNappletNamespacePrelude } from '../../packages/shell/src/napplet-
 import { createRuntime } from '../../packages/runtime/src/runtime.js';
 import { createMockRuntimeAdapter, createNip5dSessionEntry } from '../../packages/runtime/src/test-utils.js';
 
-const NAP_INC_MASTER = '377bf939c6c906817084b43dd21d424de646dbc2';
+const NAP_INC_MASTER = '005a70fd3e3f80f8221219c298c3a74170735b82';
 
 type Message = { type: string; [key: string]: unknown };
 type Listener = (event: { source: unknown; data: Message }) => void;

@@ -301,12 +301,13 @@ function createMessageHandler(
     // authorizer. Charge their shared temporal budget here. Coordinated services
     // charge at their validated execution boundary, never twice at dispatch.
     const cleanup = envelope.type === 'inc.unsubscribe' || envelope.type === 'inc.channel.close' || envelope.type === 'config.unsubscribe';
-    // NAP-INC 377bf939 Channel management: established channel traffic is
-    // authorized once at open and "MUST NOT" be validated per message, so a
-    // budget must not silently drop it (#547). `inc.channel.open` stays charged.
+    // NAP-INC 005a70f Channel management: "After open, the runtime MUST NOT
+    // re-authorize individual channel messages", and a limit "MUST NOT silently
+    // drop a channel message". Established traffic is unbudgeted here (#547);
+    // `inc.channel.open` stays charged.
     const establishedChannel = isEstablishedIncChannelTraffic(envelope.type);
     if (permissions && !cleanup && !establishedChannel && (domain === 'storage' || domain === 'inc' || domain === 'config')) {
-      // NAP-INC 377bf939 requires actual channel lists; NAP-CONFIG bed9cb5b
+      // NAP-INC 005a70f requires actual channel lists; NAP-CONFIG bed9cb5b
       // requires snapshots/schema ACKs but defines no budget-denial wire.
       // Observe those reads/registrations until the specs define one;
       // do not invent errors or replace a mandatory snapshot with empty data.
@@ -317,7 +318,7 @@ function createMessageHandler(
       // A host diagnostic may synchronously retire or replace the source.
       if (sessionRegistry.getEntryByWindowId(windowId) !== source || !permissions.isSourceActive(windowId)) return;
       if (failure) {
-        // NAP-STORAGE 4f4cf0ca and NAP-INC 377bf939 permit correlated
+        // NAP-STORAGE 4f4cf0ca and NAP-INC 005a70f permit correlated
         // error results for exactly these requests. Fire-and-forget stays silent.
         if (envelope.type === 'storage.get' || envelope.type === 'storage.set'
           || envelope.type === 'storage.remove' || envelope.type === 'storage.keys'

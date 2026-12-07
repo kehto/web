@@ -19,14 +19,14 @@ pnpm add -D @kehto/mocks
 
 ## Published Napplet Compatibility
 
-Peers admit `@napplet/core` `>=0.44.0 <0.46.0` and `@napplet/nap`
+Peers admit `@napplet/core` `>=0.44.0 <0.47.0` and `@napplet/nap`
 `>=0.43.0 <0.46.0`. `MockCvmRegistryEntry` extends core's selector-based
 `CvmRegistryEntry` (core 0.42.0 or newer), and the NAP-WEBRTC and NAP-MEDIA
 mocks use the packaged `WebrtcSession` delivery fields, `bytes`/`stats` events
 and `MediaState.reason`, which first ship in core 0.44.0 / nap 0.43.0
 (kehto/web#496). Core 0.45.0 / nap 0.45.0 change no shape these mocks
 export (kehto/web#518), so the floors stay. Development, tests, and JSR
-imports use core 0.45.0 / nap 0.45.0.
+imports use core 0.46.0 / nap 0.45.1 (core 0.46.0 only trims `TOPICS`; nap 0.45.1 only changes its own INC binding).
 
 ## Quick start
 
@@ -89,9 +89,9 @@ each `Mock<Domain>Service`.
 | `gamepad` | NAP-GAMEPAD | draft | PR #130 @ `0b28f77e` | service | 2 routes |
 | `git` | NAP-GIT | draft | PR #137 @ `a73bf8de` | extension | 10 routes |
 | `hashtree` | NAP-HASHTREE | draft | PR #73 @ `67997706` | extension | 17 routes |
-| `identity` | NAP-IDENTITY | merged | master @ `377bf939` | service | 9 routes |
-| `inc` | NAP-INC | merged | master @ `377bf939` | runtime-owned | The runtime routes inc.* topics and channels itself (packages/runtime/src/inc-handler.ts) and attests sender/peer from authenticated endpoints. Mocks cannot and must not fabricate INC deliveries; shells get INC for free from the runtime. MOCK_INC_TOPICS supplies topic strings for tests. |
-| `intent` | NAP-INTENT | merged | master @ `377bf939` | service | 3 routes |
+| `identity` | NAP-IDENTITY | merged | master @ `005a70fd` | service | 9 routes |
+| `inc` | NAP-INC | merged | master @ `005a70fd` | runtime-owned | The runtime routes inc.* topics and channels itself (packages/runtime/src/inc-handler.ts) and attests sender/peer from authenticated endpoints. Mocks cannot and must not fabricate INC deliveries; shells get INC for free from the runtime. MOCK_INC_TOPICS supplies topic strings for tests. |
+| `intent` | NAP-INTENT | merged | master @ `005a70fd` | service | 3 routes |
 | `keys` | NAP-KEYS | draft | PR #9 @ `8869a4cf` | service | 3 routes |
 | `link` | NAP-LINK | draft | PR #53 @ `100e5c93` | service | 1 route |
 | `lists` | NAP-LISTS | draft | PR #68 @ `7cf00cdb` | service | 3 routes |
@@ -107,11 +107,11 @@ each `Mock<Domain>Service`.
 | `relay` | NAP-RELAY | draft | PR #2 @ `9f30b350` | service | 5 routes |
 | `resource` | NAP-RESOURCE | draft | PR #80 @ `ae5b9c64` | service | 4 routes |
 | `serial` | NAP-SERIAL | draft | PR #61 @ `0c6e88ab` | service | 3 routes |
-| `shell` | NAP-SHELL | merged | master @ `377bf939` | runtime-owned | The shell package owns shell.ready/shell.init (packages/shell/src/shell-ready.ts). A mock environment only needs capabilities.domains to list every mocked domain; use mockShellEnvironmentDomains(entries) to build that list. |
+| `shell` | NAP-SHELL | merged | master @ `005a70fd` | runtime-owned | The shell package owns shell.ready/shell.init (packages/shell/src/shell-ready.ts). A mock environment only needs capabilities.domains to list every mocked domain; use mockShellEnvironmentDomains(entries) to build that list. |
 | `soulseek` | NAP-SOULSEEK | draft | PR #135 @ `892ed8d4` | extension | 14 routes |
 | `storage` | NAP-STORAGE | draft | PR #3 @ `4f4cf0ca` | adapter | Runtime-served domain. Pass createMockStatePersistence() as `statePersistence` in the shell adapter; the runtime handles storage.get/set/remove/keys, identity scoping, instance scope, and quota. |
 | `system` | NAP-SYSTEM | draft | PR #64 @ `43a112db` | extension | 8 routes |
-| `theme` | NAP-THEME | merged | master @ `377bf939` | service | 1 route |
+| `theme` | NAP-THEME | merged | master @ `005a70fd` | service | 1 route |
 | `torrent` | NAP-TORRENT | draft | PR #72 @ `bc99787e` | extension | 17 routes |
 | `upload` | NAP-UPLOAD | draft | PR #33 @ `f5cc981e` | service | 3 routes |
 | `value` | NAP-VALUE | draft | PR #30 @ `e468764d` | extension | 3 routes |

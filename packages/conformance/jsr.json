@@ -13,8 +13,8 @@
     "@kehto/nip": "jsr:@kehto/nip@^0.8.1",
     "@kehto/runtime": "jsr:@kehto/runtime@^0.31.2",
     "@kehto/shell": "jsr:@kehto/shell@^0.36.1",
-    "@napplet/core": "jsr:@napplet/core@^0.45.0",
-    "@napplet/nap": "jsr:@napplet/nap@^0.45.0",
+    "@napplet/core": "jsr:@napplet/core@^0.46.0",
+    "@napplet/nap": "jsr:@napplet/nap@^0.45.1",
     "nostr-tools": "npm:nostr-tools@^2.23.3",
     "@kehto/services": "jsr:@kehto/services@^0.36.0"
   },

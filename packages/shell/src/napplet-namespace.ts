@@ -8,6 +8,7 @@
  */
 
 import { createIntentUriNormalizer } from './intent-uri.js';
+import type { NappletCompatOptions } from './napplet-compat.js';
 import type { NappletExperimentalOptions } from './napplet-experimental.js';
 import { renderNappletRealmLock } from './napplet-realm-lock.js';
 
@@ -32,6 +33,11 @@ export interface NappletNamespacePreludeOptions {
    * {@link NappletExperimentalOptions}.
    */
   readonly experimental?: NappletExperimentalOptions;
+  /**
+   * Compatibility layers for napplets built before a contract change. Each is
+   * on unless set to `false`. See {@link NappletCompatOptions}.
+   */
+  readonly compat?: NappletCompatOptions;
 }
 
 function uniqueBareDomains(domains: readonly string[]): string[] {
@@ -70,7 +76,7 @@ export function renderNappletNamespacePrelude(options: NappletNamespacePreludeOp
   // Realm locks are opt-in (experimental namespace). With none on, a no-op is
   // injected, so the prelude installs no Trusted Types policy and pins nothing.
   const frameLock = renderNappletRealmLock(options.experimental);
-  return `<script data-kehto-nip5d-injection>(${nappletNamespacePrelude.toString()})(${scriptJson(domains)}, (${createIntentUriNormalizer.toString()})(), ${frameLock});</script>`;
+  return `<script data-kehto-nip5d-injection>(${nappletNamespacePrelude.toString()})(${scriptJson(domains)}, (${createIntentUriNormalizer.toString()})(), ${frameLock}, ${scriptJson({ intentOverInc: options.compat?.intentOverInc !== false })});</script>`;
 }
 
 /**
@@ -109,6 +115,7 @@ function nappletNamespacePrelude(
   domains: string[],
   normalizeIntentUri: (uri: unknown, options?: unknown) => Record<string, unknown>,
   frameLock: (win: Window) => void,
+  compat: { intentOverInc: boolean },
 ): void {
   const target = window as Window & { napplet?: Record<string, unknown>; MessageChannel: typeof MessageChannel };
   const allowed = new Set(domains);
@@ -612,7 +619,9 @@ function nappletNamespacePrelude(
           : { channelId: msg.channelId };
         const state = channelStates.get(msg.channelId);
         if (state) closeChannelState(state, closed, false);
-        else unopenedClosed.set(msg.channelId, closed);
+        // The first terminal record wins: a local `buffer overflow` close keeps
+        // its reason when the runtime's reasonless echo arrives.
+        else if (!unopenedClosed.has(msg.channelId)) unopenedClosed.set(msg.channelId, closed);
       }
     });
 
@@ -662,7 +671,8 @@ function nappletNamespacePrelude(
           fire({ type: 'inc.subscribe', id: subscriptionId, topic: stableTopic });
         }
         state.handlers.add(callback);
-        const offLegacy = intentDelivery?.onLegacy(stableTopic, (delivery) => callback({
+        // KEHTO_COMPAT_INTENT_INC, shell opt-out `compat.intentOverInc: false`.
+        const offLegacy = !compat.intentOverInc ? undefined : intentDelivery?.onLegacy(stableTopic, (delivery) => callback({
           topic: delivery.convention,
           sender: delivery.sender,
           ...(Object.prototype.hasOwnProperty.call(delivery, 'payload') ? { payload: delivery.payload } : {}),
