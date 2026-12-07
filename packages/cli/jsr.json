@@ -5,7 +5,7 @@
   "nodeModulesDir": "auto",
   "exports": "./src/index.ts",
   "imports": {
-    "@kehto/paja": "jsr:@kehto/paja@^0.41.2",
+    "@kehto/paja": "jsr:@kehto/paja@^0.41.3",
     "@kehto/conformance": "jsr:@kehto/conformance@^0.2.1"
   },
   "publish": {

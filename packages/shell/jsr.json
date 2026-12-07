@@ -1,6 +1,6 @@
 {
   "name": "@kehto/shell",
-  "version": "0.37.0",
+  "version": "0.37.1",
   "license": "MIT",
   "exports": "./src/index.ts",
   "imports": {
