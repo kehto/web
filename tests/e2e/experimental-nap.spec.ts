@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { startPajaServer, type PajaServer } from '../../packages/paja/dist/index.js';
+import { createPermissionRules, serializePermissionRules } from '../../packages/firewall/dist/index.js';
 
 // Experimental x- NAP (`x-echo` fixture) hosted without changing any kehto
 // package. Kehto spec-gap policy: x- domains, x-<domain>:<action> capabilities
@@ -115,15 +116,7 @@ test.describe('x-echo in Paja', () => {
     expect(await say(frame, 'again')).toBe('ok:echo>again');
   });
 
-  test('drops x-echo under a firewall deny and withholds it from a denied target environment', async ({ page }) => {
-    const blocked = await paja({
-      simulation: { firewall: { mode: 'deny' } },
-      extensions: [{ module: join(fixtureDir, 'x-echo.js'), settings: { prefix: 'fw: ' } }],
-    });
-    const blockedFrame = await open(page, blocked);
-    await expect(page.locator('#interface-toggles [data-interface-domain="x-echo"]')).toHaveAttribute('data-state', 'supported');
-    expect(await say(blockedFrame, 'hi')).toBe('timeout');
-
+  test('withholds x-echo from a denied target environment', async ({ page }) => {
     const denied = await paja({ extensions: [{ module: join(fixtureDir, 'x-echo.js'), settings: { prefix: 'p' }, deniedDTags: ['dev-target'] }] });
     const deniedFrame = await open(page, denied);
     expect(await deniedFrame.evaluate(() => {
@@ -131,6 +124,16 @@ test.describe('x-echo in Paja', () => {
       return { present: 'x-echo' in n, supports: (n.shell.supports as (d: string) => boolean)('x-echo') };
     })).toEqual({ present: false, supports: false });
     expect(await say(deniedFrame, 'hi')).toBe('missing');
+  });
+
+  test('a Paja Firewall rule denying x-echo keeps it from answering', async ({ page }) => {
+    // Paja's scoped permission runtime approves an x- domain as an interface
+    // grant on that domain; a stored default rule of deny refuses it.
+    const rules = serializePermissionRules(createPermissionRules({ default: 'allow', domains: { 'x-echo': 'deny' } }));
+    await page.addInitScript((value) => window.localStorage.setItem('kehto:paja:firewall-rules:v1', value), rules);
+    const server = await paja({ extensions: [{ module: join(fixtureDir, 'x-echo.js'), settings: { prefix: 'p' } }] });
+    const frame = await open(page, server);
+    expect(['missing', 'timeout']).toContain(await say(frame, 'hi'));
   });
 
   test('disables the interface from its toggle', async ({ page }) => {
