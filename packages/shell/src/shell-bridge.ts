@@ -147,11 +147,12 @@ export interface ShellBridge {
    * evidence that the verified document was replaced. Call after the frame is
    * in the DOM and before assigning its `srcdoc`/`src`.
    *
-   * Under the experimental nested-context lock it also revokes the binding
-   * (`nested-context`) when the frame's Window holds a child browsing context,
-   * checked on `load` and on each envelope from the bound port. Admission marks
-   * locked documents itself; pass `{ nestedContextLock: true }` when the host
-   * prepared the `srcdoc` with `prepareNappletSrcdoc` instead.
+   * Under the nested-context lock, which is on by default, it also revokes the
+   * binding (`nested-context`) when the frame's Window holds a child browsing
+   * context, checked on `load` and on each envelope from the bound port.
+   * Admission records its own decision; a host that prepared the `srcdoc` with
+   * `prepareNappletSrcdoc` and `experimental.nestedContextLock: false` passes
+   * `{ nestedContextLock: false }` here too.
    *
    * @param frame - The shell-created napplet iframe
    * @param windowId - The windowId registered for this frame

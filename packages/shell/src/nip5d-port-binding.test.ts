@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createShellBridge, NAPPLET_HELLO } from './shell-bridge.js';
 import { originRegistry } from './origin-registry.js';
+import { setNestedContextLocked } from './nested-context-tripwire.js';
 import type { NappletRevocation, ShellAdapter } from './types.js';
 
 const identity = { dTag: 'port-napp', aggregateHash: 'a'.repeat(64) };
@@ -326,8 +327,16 @@ describe('nested-context tripwire', () => {
     bridge.destroy();
   });
 
-  it.each([['no options', undefined], ['lock off', false]] as const)('never trips without the lock (%s)', async (_label, lock) => {
-    const { bridge, napplet, frame, revocations, setChildren } = lockedSetup(lock);
+  it('treats an observed frame with no options as locked: the lock is on by default', () => {
+    const { bridge, windowId, frame, revocations, setChildren } = lockedSetup(undefined);
+    setChildren(1);
+    frame.dispatchEvent(new Event('load'));
+    expect(revocations).toEqual([expect.objectContaining({ windowId, reason: 'nested-context' })]);
+    bridge.destroy();
+  });
+
+  it('never trips when the host opts out (lock off)', async () => {
+    const { bridge, napplet, frame, revocations, setChildren } = lockedSetup(false);
     setChildren(1);
     frame.dispatchEvent(new Event('load'));
     napplet.postMessage({ type: 'shell.ready' });
@@ -335,5 +344,20 @@ describe('nested-context tripwire', () => {
     expect(revocations).toEqual([]);
     bridge.destroy();
     napplet.close();
+  });
+
+  it('keeps an admission opt-out when the host later observes the frame without options', async () => {
+    const context = setup();
+    setNestedContextLocked(context.windowId, false);
+    const frame = new EventTarget();
+    context.bridge.observeFrame(frame as unknown as HTMLIFrameElement, context.windowId);
+    context.hello();
+    (context.win as unknown as { length: number }).length = 1;
+    frame.dispatchEvent(new Event('load'));
+    context.napplet.postMessage({ type: 'shell.ready' });
+    await flush();
+    expect(context.revocations).toEqual([]);
+    context.bridge.destroy();
+    context.napplet.close();
   });
 });

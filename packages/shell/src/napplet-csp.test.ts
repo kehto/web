@@ -65,16 +65,20 @@ describe('host-customizable NIP-5D CSP', () => {
     expect(policy).not.toMatch(/frame-ancestors|sandbox|report-uri|prefetch-src/);
   });
 
-  it('gates the Trusted Types nested-context lock behind the experimental flag, off by default', () => {
-    // Off by default: no downstream host is forced into the opinion.
-    const unlocked = prepareNappletSrcdoc('<html><head></head><body></body></html>', { domains: [] });
-    expect(unlocked).not.toContain('require-trusted-types-for');
-    expect(unlocked).not.toContain('trusted-types');
-    // Opt-in via the experimental namespace: the napplet CSP carries the lock.
-    const locked = prepareNappletSrcdoc('<html><head></head><body></body></html>', {
-      domains: [], experimental: { nestedContextLock: true },
-    });
+  it('puts the Trusted Types realm lock in every napplet CSP unless the host opts out of both locks', () => {
+    // On by default: an omitted flag never weakens a napplet.
+    const locked = prepareNappletSrcdoc('<html><head></head><body></body></html>', { domains: [] });
     expect(locked).toContain("require-trusted-types-for 'script'; trusted-types default");
+    // Either lock alone still needs the directives.
+    const hintOnly = prepareNappletSrcdoc('<html><head></head><body></body></html>', {
+      domains: [], experimental: { nestedContextLock: false },
+    });
+    expect(hintOnly).toContain("require-trusted-types-for 'script'; trusted-types default");
+    // Only an explicit opt-out of both drops them.
+    const unlocked = prepareNappletSrcdoc('<html><head></head><body></body></html>', {
+      domains: [], experimental: { nestedContextLock: false, resourceHintLock: false },
+    });
+    expect(unlocked).not.toContain('trusted-types');
     // The trusted host-page CSP never requires Trusted Types.
     expect(buildNappletCsp()).not.toContain('require-trusted-types-for');
     // Host directive overrides cannot inject or widen the Trusted Types lock.

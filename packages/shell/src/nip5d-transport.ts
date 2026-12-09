@@ -20,7 +20,9 @@ import { hasNappletFramePolicy, NAPPLET_FRAME_POLICY } from './frame-policy.js';
 import { hasNappletReferrerPolicy, hasNappletReferrerPolicyMeta, NAPPLET_REFERRER_POLICY } from './napplet-url-privacy.js';
 import type { Runtime } from '@kehto/runtime';
 import type { NappletMessage } from '@napplet/core';
-import { hasNestedContext, isNestedContextLocked, setNestedContextLocked } from './nested-context-tripwire.js';
+import {
+  defaultNestedContextLocked, forgetNestedContextLock, hasNestedContext, isNestedContextLocked, setNestedContextLocked,
+} from './nested-context-tripwire.js';
 import { originRegistry } from './origin-registry.js';
 import { handleShellReady, registerSourceSession, type ShellReadyState } from './shell-ready.js';
 import type { NappletMessageDecision, NappletRevocationReason, ShellAdapter, UnroutedMessageInfo } from './types.js';
@@ -41,9 +43,10 @@ export interface Nip5dTransportOptions {
 /** Options for `ShellBridge.observeFrame`. */
 export interface NappletFrameObservation {
   /**
-   * The frame runs under the experimental nested-context lock: revoke it when its Window holds a child browsing
-   * context. `admitBrowserDocument` sets this itself for locked admissions; hosts that call `prepareNappletSrcdoc`
-   * directly pass it here.
+   * Whether the frame runs under the nested-context lock, which revokes it when its Window holds a child browsing
+   * context. The lock is on by default: omitted, the frame is treated as locked unless `admitBrowserDocument` recorded
+   * an opt-out for it. Hosts that call `prepareNappletSrcdoc` with `experimental.nestedContextLock: false` pass
+   * `false` here too.
    */
   readonly nestedContextLock?: boolean;
 }
@@ -223,7 +226,8 @@ function observeNappletFrame(
   observation: NappletFrameObservation,
   revoke: (reason: NappletRevocationReason) => void,
 ): () => void {
-  if (observation.nestedContextLock === true) setNestedContextLocked(windowId, true);
+  if (observation.nestedContextLock === undefined) defaultNestedContextLocked(windowId);
+  else setNestedContextLocked(windowId, observation.nestedContextLock);
   const stopLoads = observeFrameLoads(frame, () => revoke('second-load'));
   const onLoad = (): void => {
     if (tripsNestedContext(windowId, originRegistry.getIframeWindow(windowId))) revoke('nested-context');
@@ -290,7 +294,7 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     runtime.sessionRegistry.unregister(windowId);
     shellReadyState.environments.delete(windowId);
     shellReadyState.sessionRegistration.delete(windowId);
-    setNestedContextLocked(windowId, false);
+    forgetNestedContextLock(windowId);
     warnWithoutRevocationHook(hooks);
     try {
       hooks.onNappletRevoked?.({ windowId, reason, detail: REVOCATION_DETAIL[reason] });

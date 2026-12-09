@@ -1,5 +1,5 @@
 /**
- * Opt-in realm locks the namespace prelude installs before any napplet script runs (Kehto experimental namespace,
+ * Default-on realm locks the namespace prelude installs before any napplet script runs (Kehto experimental namespace,
  * docs/policies/EXPERIMENTAL.md). Each lock is a self-contained function: the prelude serializes it into the
  * `srcdoc`, so no lock may reference anything outside its own body.
  *
@@ -41,9 +41,10 @@ type LockWindow = Window & {
 };
 
 /**
- * Whether the experimental options need the Trusted Types CSP directives.
+ * Whether resolved lock options need the Trusted Types CSP directives. This is a literal reader: pass the output of
+ * `resolveNappletRealmLocks`, which applies the on-by-default rule at the host boundary.
  *
- * @param experimental - The resolved experimental options for one napplet
+ * @param experimental - The resolved lock options for one napplet
  * @returns True when any realm lock is on
  * @example
  * ```ts
@@ -55,10 +56,11 @@ export function needsTrustedTypes(experimental: NappletExperimentalOptions | und
 }
 
 /**
- * Render the serialized realm-lock function the prelude calls with the napplet `window`. With no lock on, it is a
- * no-op, so the realm stays exactly as it was before these policies existed.
+ * Render the serialized realm-lock function the prelude calls with the napplet `window`. A literal renderer: it
+ * installs exactly the locks passed as `true`. `prepareNappletSrcdoc` and `admitBrowserDocument` resolve the
+ * on-by-default rule first (`resolveNappletRealmLocks`); with no lock on it is a no-op.
  *
- * @param experimental - The resolved experimental options for one napplet
+ * @param experimental - The resolved lock options for one napplet
  * @returns JavaScript source of a function taking the napplet `window`
  * @example
  * ```ts
