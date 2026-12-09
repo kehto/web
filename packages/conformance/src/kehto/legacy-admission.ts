@@ -15,6 +15,7 @@ import {
   buildNappletCsp,
   renderNappletCspMeta,
   renderNappletNamespacePrelude,
+  resolveNappletRealmLocks,
   type BrowserAdmissionRequest,
   type BrowserAdmissionResult,
 } from '@kehto/shell';
@@ -48,8 +49,14 @@ export async function admitLegacyDocument(request: BrowserAdmissionRequest): Pro
   if (!request.isCurrentSource()) return { status: 'cancelled', deniedRequired: [], omittedOptional: [] };
   const declared = new Set([...request.required, ...request.optional]);
   const domains = request.available.filter((domain) => domain === 'shell' || declared.has(domain));
-  const srcdoc = insertHead(request.verifiedHtml, renderNappletCspMeta() + renderNappletNamespacePrelude({ domains }));
-  const commit = { windowId: entry.windowId, domains, mode: 'isolated' as const, csp: buildNappletCsp(), omittedOptional: [] };
+  // Same default-on realm locks as canonical admission; the probe bytes carry no frame or hint markup.
+  const locks = resolveNappletRealmLocks(request.experimental);
+  const lockTrustedTypes = locks.nestedContextLock || locks.resourceHintLock;
+  const srcdoc = insertHead(request.verifiedHtml,
+    renderNappletCspMeta(undefined, lockTrustedTypes) + renderNappletNamespacePrelude({ domains, experimental: locks }));
+  const commit = {
+    windowId: entry.windowId, domains, mode: 'isolated' as const, csp: buildNappletCsp(undefined, lockTrustedTypes), omittedOptional: [],
+  };
   let retired = false;
   const retire = (): void => {
     if (retired) return;

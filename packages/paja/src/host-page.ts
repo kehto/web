@@ -259,6 +259,8 @@ export function renderPajaHtml(config: PajaHostConfig): string {
       .config-group { margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 4px; display: grid; gap: 10px; }
       .config-group legend { color: var(--accent); padding: 0 5px; }
       .config-error { min-height: 1.4em; color: #e6a5a5; }
+      .security-warning { margin: 6px 0; padding: 8px 10px; border: 1px solid #e05252; border-left-width: 4px; border-radius: 4px; background: rgba(224, 82, 82, 0.14); color: #ffd2d2; font-weight: 600; line-height: 1.35; }
+      .security-warning[hidden] { display: none; }
       .settings-dialog { width: min(860px, calc(100% - 48px)); }
       .settings-dialog .dialog { box-sizing: border-box; height: min(760px, calc(100vh - 48px)); }
       .settings-dialog .config-fields { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 14px; overflow: hidden; }
@@ -404,14 +406,15 @@ export function renderPajaHtml(config: PajaHostConfig): string {
         </div></details>
         <details class="section" id="paja-section-security" data-paja-section="security" open>
           <summary class="section-title">Security<span class="section-chevron" aria-hidden="true">›</span></summary><div class="section-body">
-          <label class="section-title" for="paja-nested-context-lock">Frame-creation lock (experimental)</label>
-          <select id="paja-nested-context-lock" aria-describedby="paja-nested-context-lock-help paja-nested-context-lock-status">
+          <label class="section-title" for="paja-nested-context-lock">Frame-creation lock</label>
+          <select id="paja-nested-context-lock" aria-describedby="paja-nested-context-lock-help paja-nested-context-lock-warning paja-nested-context-lock-status">
             <option value="">Host default</option>
-            <option value="auto">Auto (lock private-data napplets)</option>
-            <option value="on">On (lock every napplet)</option>
-            <option value="off">Off</option>
+            <option value="on">On (lock every napplet, recommended)</option>
+            <option value="auto">Auto (lock only private-data napplets, unsafe)</option>
+            <option value="off">Off (no lock, unsafe)</option>
           </select>
-          <small id="paja-nested-context-lock-help">Stops a napplet creating an iframe. Auto locks napplets granted a private domain (e.g. DM). Applies on the next napplet load. Turning it off for a private-data napplet lowers exfiltration protection.</small>
+          <small id="paja-nested-context-lock-help">On by default. Stops a napplet creating an iframe or a CSP-exempt resource hint, the ways it could escape its CSP. Applies on the next napplet load.</small>
+          <div class="security-warning" id="paja-nested-context-lock-warning" role="alert" hidden></div>
           <div id="paja-nested-context-lock-status" role="status" aria-live="polite"></div>
         </div></details>
         <details class="section" id="paja-section-llm" data-paja-section="llm" open>

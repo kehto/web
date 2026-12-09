@@ -20,7 +20,7 @@ import { hasNappletFramePolicy, NAPPLET_FRAME_POLICY } from './frame-policy.js';
 import { hasNappletReferrerPolicy, hasNappletReferrerPolicyMeta, NAPPLET_REFERRER_POLICY } from './napplet-url-privacy.js';
 import type { Runtime } from '@kehto/runtime';
 import type { NappletMessage } from '@napplet/core';
-import { hasNestedContext, isNestedContextLocked, setNestedContextLocked } from './nested-context-tripwire.js';
+import { hasNestedContext } from './nested-context-tripwire.js';
 import { originRegistry } from './origin-registry.js';
 import { handleShellReady, registerSourceSession, type ShellReadyState } from './shell-ready.js';
 import type { NappletMessageDecision, NappletRevocationReason, ShellAdapter, UnroutedMessageInfo } from './types.js';
@@ -41,9 +41,10 @@ export interface Nip5dTransportOptions {
 /** Options for `ShellBridge.observeFrame`. */
 export interface NappletFrameObservation {
   /**
-   * The frame runs under the experimental nested-context lock: revoke it when its Window holds a child browsing
-   * context. `admitBrowserDocument` sets this itself for locked admissions; hosts that call `prepareNappletSrcdoc`
-   * directly pass it here.
+   * Ignored. The nested-context tripwire runs for every observed frame, because NIP-5D requires a shell to treat a
+   * child browsing context as replacement. Passing `false` logs `[KEHTO_OBSERVE_FRAME_LOCK_IGNORED]` once per page.
+   *
+   * @deprecated Omit it. Kept so existing hosts still compile; see docs/compatibility.md.
    */
   readonly nestedContextLock?: boolean;
 }
@@ -165,11 +166,6 @@ function observeFrameLoads(
   return () => frame.removeEventListener('load', onLoad);
 }
 
-/** Tripwire backstop for the nested-context lock: a locked napplet Window that holds a child frame. */
-function tripsNestedContext(windowId: string, win: Window | null): boolean {
-  return isNestedContextLocked(windowId) && hasNestedContext(win);
-}
-
 /**
  * Why a window-level message must revoke instead of binding a port, or null for a valid first hello.
  * NIP-5D: `napplet.hello` is the only window-level message a napplet sends, once, with exactly one port.
@@ -205,6 +201,17 @@ function rejectWindowMessage(event: MessageEvent, alreadyBound: boolean): Napple
   return failure;
 }
 
+let observationOptOutWarned = false;
+
+/** Warn once when a host asks `observeFrame` to skip the tripwire, which NIP-5D does not allow. */
+function warnIgnoredObservationOptOut(observation: NappletFrameObservation): void {
+  if (observationOptOutWarned || observation.nestedContextLock !== false) return;
+  observationOptOutWarned = true;
+  console.warn(
+    '[KEHTO_OBSERVE_FRAME_LOCK_IGNORED] observeFrame({ nestedContextLock: false }) is ignored: NIP-5D requires the shell to revoke a napplet that holds a child browsing context, so the tripwire stays on. Drop the option; experimental.nestedContextLock: false still lifts the in-realm locks. Warned once per page.',
+  );
+}
+
 let revocationHookWarned = false;
 
 /** Warn once when the host cannot remove a revoked frame because it has no revocation hook. */
@@ -223,10 +230,10 @@ function observeNappletFrame(
   observation: NappletFrameObservation,
   revoke: (reason: NappletRevocationReason) => void,
 ): () => void {
-  if (observation.nestedContextLock === true) setNestedContextLocked(windowId, true);
+  warnIgnoredObservationOptOut(observation);
   const stopLoads = observeFrameLoads(frame, () => revoke('second-load'));
   const onLoad = (): void => {
-    if (tripsNestedContext(windowId, originRegistry.getIframeWindow(windowId))) revoke('nested-context');
+    if (hasNestedContext(originRegistry.getIframeWindow(windowId))) revoke('nested-context');
   };
   frame.addEventListener('load', onLoad);
   return () => {
@@ -290,7 +297,6 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     runtime.sessionRegistry.unregister(windowId);
     shellReadyState.environments.delete(windowId);
     shellReadyState.sessionRegistration.delete(windowId);
-    setNestedContextLocked(windowId, false);
     warnWithoutRevocationHook(hooks);
     try {
       hooks.onNappletRevoked?.({ windowId, reason, detail: REVOCATION_DETAIL[reason] });
@@ -373,7 +379,7 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     const isCurrent = (): boolean => currentBinding(windowId) === binding;
     port.onmessage = (portEvent: MessageEvent) => {
       if (!isCurrent()) return;
-      if (tripsNestedContext(windowId, binding.sourceWindow)) revokeNapplet(windowId, 'nested-context');
+      if (hasNestedContext(binding.sourceWindow)) revokeNapplet(windowId, 'nested-context');
       else dispatchEnvelope(windowId, binding, portEvent.data);
     };
     // A host that already unregistered the window closed this port itself;

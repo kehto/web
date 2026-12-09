@@ -21,16 +21,37 @@ export type PajaCommand =
 
 /** Raw, unnormalized options accepted from CLI arguments or config files. */
 /**
- * Dev-facing setting for the experimental nested-browsing-context lock
- * ([[EXPERIMENTAL]]): `on` always applies it, `off` never does, and `auto`
- * (the default) applies it only to napplets granted a privacy-sensitive NAP
- * domain, where exfiltration by an untrusted app has real consequences.
+ * Dev-facing setting for the frame-creation lock (the realm locks,
+ * [[EXPERIMENTAL]]): `on` (the default) always applies it, `off` never does,
+ * and `auto` applies it only to napplets granted a privacy-sensitive NAP
+ * domain. `off` and `auto` weaken napplet isolation and are warned about on the
+ * CLI, in the host console and in the Security sidebar.
  */
 export type PajaNestedContextLockSetting = 'on' | 'off' | 'auto';
 
+/** The setting Paja uses when neither the GUI nor the host config chooses one. */
+export const DEFAULT_NESTED_CONTEXT_LOCK_SETTING: PajaNestedContextLockSetting = 'on';
+
+/**
+ * The strong warning shown wherever an effective setting weakens the lock, or
+ * `null` when every napplet is locked. Shared by the host GUI and the CLI.
+ *
+ * @param setting - The effective setting after GUI and host-config precedence.
+ * @returns Warning text for `off` and `auto`, or `null` for `on`.
+ */
+export function describeNestedContextLockRisk(setting: PajaNestedContextLockSetting): string | null {
+  if (setting === 'off') {
+    return 'SECURITY WARNING: the frame-creation lock is OFF. Every napplet can create iframes and resource hints that escape its CSP and exfiltrate private data, DMs included. Use this only for napplets you fully trust, and turn the lock back on when you are done.';
+  }
+  if (setting === 'auto') {
+    return 'SECURITY WARNING: the frame-creation lock is limited to napplets granted a private domain (DM). Every other napplet can create iframes and resource hints that escape its CSP. Choose On unless a napplet you trust needs this.';
+  }
+  return null;
+}
+
 /** Dev-facing experimental host policies for Paja, resolved per napplet. */
 export interface PajaExperimentalConfig {
-  /** Nested-browsing-context lock policy. Default: `auto`. */
+  /** Nested-browsing-context lock policy. Default: `on`. */
   readonly nestedContextLock?: PajaNestedContextLockSetting;
 }
 
@@ -47,7 +68,7 @@ export interface PajaRawOptions {
   readonly readyTimeoutMs?: number | string;
   /** Optional JSON config file path. */
   readonly configPath?: string;
-  /** Opt-in experimental host policies (dev-facing). */
+  /** Experimental host policies (dev-facing); the frame-creation lock is on by default. */
   readonly experimental?: PajaExperimentalConfig;
   /** Simulation controls for injected shell domains. */
   readonly simulation?: PajaSimulationRawOptions;
@@ -100,7 +121,7 @@ export interface PajaOptions {
 export interface PajaHostConfig {
   /** Host CSP overrides for verified runtime-pointer documents, validated by shell. */
   readonly csp?: NappletCspOptions;
-  /** Opt-in experimental host policies (dev-facing, resolved per napplet). */
+  /** Experimental host policies (dev-facing, resolved per napplet); the frame-creation lock is on by default. */
   readonly experimental?: PajaExperimentalConfig;
   /** Browser-scope setting defaults from the config file; GUI overrides win. */
   readonly settings?: PajaSettingValues;
@@ -191,11 +212,11 @@ function browserSettings(settings: PajaSettingValues | undefined): PajaSettingVa
   return Object.keys(browser).length > 0 ? browser : undefined;
 }
 
-/** Normalize and validate the dev-facing experimental config. Default: auto. */
+/** Normalize and validate the dev-facing experimental config. Default: on. */
 export function normalizePajaExperimental(
   raw: PajaExperimentalConfig | undefined,
 ): PajaExperimentalConfig {
-  const setting = raw?.nestedContextLock ?? 'auto';
+  const setting = raw?.nestedContextLock ?? 'on';
   if (setting !== 'on' && setting !== 'off' && setting !== 'auto') {
     throw new Error(`experimental.nestedContextLock must be "on", "off", or "auto"; got ${String(setting)}`);
   }

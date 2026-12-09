@@ -131,18 +131,24 @@ CLI flags override config-file values at the same nested paths.
 
 ### Experimental policies
 
-Paja exposes Kehto's [experimental namespace](/policies/EXPERIMENTAL) of opt-in,
-opinionated host policies (off by default). The first is the nested-browsing-context
-lock, which prevents a napplet from creating an iframe:
+Paja exposes Kehto's [experimental namespace](/policies/EXPERIMENTAL) of
+opinionated host policies. The frame-creation lock (the nested-browsing-context
+lock, which prevents a napplet from creating an iframe) is **on by default**;
+turning it down is an explicit, warned opt-out:
 
 ```bash
-kehto paja --target-url http://127.0.0.1:5173 --nested-context-lock auto
+kehto paja --target-url http://127.0.0.1:5173 --nested-context-lock off  # unsafe: prints a security warning
 ```
 
 `--nested-context-lock` (config key `experimental.nestedContextLock`) takes
-`on`, `off`, or `auto` (default). `auto` applies the lock only to a napplet
-granted a privacy-sensitive NAP domain (`dm`), where exfiltration by an
-untrusted app has real consequences. Enabling the lock requires Trusted Types in
+`on` (default), `off`, or `auto`. `auto` applies the lock only to a napplet
+granted a privacy-sensitive NAP domain (`dm`). `off` and `auto` leave napplets
+able to create iframes and resource hints that escape their CSP, so Paja prints
+a `[KEHTO_PAJA_FRAME_LOCK_WEAKENED]` security warning on the CLI and in the host
+console, shows it as an alert in the Security sidebar, and the shell logs
+`[KEHTO_REALM_LOCK_OPT_OUT]` for each unlocked load. The lock applies to
+development targets (`--target-url`) too, so a napplet is developed under the
+policy it runs under. The lock requires Trusted Types in
 the napplet CSP. A napplet's own Trusted Types policy (Svelte 5 registers one)
 gets a string-returning stand-in, so it still loads; see
 [the experimental-namespace policy](/policies/EXPERIMENTAL) for the full cost.
@@ -150,7 +156,7 @@ gets a string-returning stand-in, so it still loads; see
 A deployed runtime (no CLI access) can set the same policy from the host-page
 **Security** sidebar's Frame-creation lock control; the choice persists in the
 host origin's `localStorage`, overrides the config, and applies on the next
-napplet load.
+napplet load. Choosing Off or Auto shows a strong security warning there.
 
 Whenever the lock resolves on, Paja also applies the resource-hint lock
 (`resourceHintLock`): it shares the Trusted Types policy and refuses napplets

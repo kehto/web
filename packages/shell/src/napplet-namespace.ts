@@ -29,8 +29,9 @@ export interface NappletNamespacePreludeOptions {
    */
   domains: readonly string[];
   /**
-   * Opt-in experimental host policies, off by default. See
-   * {@link NappletExperimentalOptions}.
+   * Experimental host policies, read literally here. `prepareNappletSrcdoc`
+   * and `admitBrowserDocument` turn the realm locks on unless set to `false`;
+   * see {@link NappletExperimentalOptions}.
    */
   readonly experimental?: NappletExperimentalOptions;
   /**
@@ -73,8 +74,9 @@ function scriptJson(value: unknown): string {
  */
 export function renderNappletNamespacePrelude(options: NappletNamespacePreludeOptions): string {
   const domains = uniqueBareDomains(options.domains);
-  // Realm locks are opt-in (experimental namespace). With none on, a no-op is
-  // injected, so the prelude installs no Trusted Types policy and pins nothing.
+  // A literal renderer: it installs the locks passed as `true`. The host entry
+  // points (prepareNappletSrcdoc, admitBrowserDocument) resolve the on-by-default
+  // rule first. With none on, a no-op is injected.
   const frameLock = renderNappletRealmLock(options.experimental);
   return `<script data-kehto-nip5d-injection>(${nappletNamespacePrelude.toString()})(${scriptJson(domains)}, (${createIntentUriNormalizer.toString()})(), ${frameLock}, ${scriptJson({ intentOverInc: options.compat?.intentOverInc !== false })});</script>`;
 }

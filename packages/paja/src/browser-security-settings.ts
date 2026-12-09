@@ -1,10 +1,12 @@
-import type { PajaNestedContextLockSetting } from './options.js';
+import {
+  DEFAULT_NESTED_CONTEXT_LOCK_SETTING, describeNestedContextLockRisk, type PajaNestedContextLockSetting,
+} from './options.js';
 
 /**
- * Per-origin runtime override for the experimental nested-browsing-context lock,
- * set from the Paja host GUI. It lets a deployed runtime toggle the policy
- * without a CLI flag, persisted in this host origin's `localStorage`. When unset,
- * the serialized host config (CLI / config file / `auto`) decides.
+ * Per-origin runtime override for the frame-creation lock (the realm locks, on
+ * by default), set from the Paja host GUI. It lets a deployed runtime toggle the
+ * policy without a CLI flag, persisted in this host origin's `localStorage`.
+ * When unset, the serialized host config (CLI / config file / `on`) decides.
  *
  * @see docs/policies/EXPERIMENTAL.md
  */
@@ -38,15 +40,21 @@ export function readStoredNestedContextLockSetting(
  * host default" and clears the override.
  *
  * @param getStorage - Storage accessor; defaults to `localStorage`.
+ * @param hostDefault - The serialized host config's setting; defaults to `on`.
  * @returns Getters and a `save` that persists the choice per host origin.
  */
-export function createPajaSecuritySettings(getStorage: () => Storage = () => localStorage) {
+export function createPajaSecuritySettings(
+  getStorage: () => Storage = () => localStorage,
+  hostDefault: PajaNestedContextLockSetting = DEFAULT_NESTED_CONTEXT_LOCK_SETTING,
+) {
   let setting = readStoredNestedContextLockSetting(getStorage);
   let status = setting
     ? `Frame-creation lock forced ${setting} for this host.`
     : 'Frame-creation lock follows the host default.';
   return {
     getSetting: (): PajaNestedContextLockSetting | null => setting,
+    getEffectiveSetting: (): PajaNestedContextLockSetting => setting ?? hostDefault,
+    getHostDefault: (): PajaNestedContextLockSetting => hostDefault,
     getStatus: () => status,
     save(next: string): { ok: boolean; message: string } {
       if (next !== '' && !isSetting(next)) {
@@ -75,25 +83,43 @@ export function createPajaSecuritySettings(getStorage: () => Storage = () => loc
 /**
  * Wire the host-page nested-context-lock control. Reads `#paja-nested-context-lock`
  * (a select whose value is `''` | `auto` | `on` | `off`) and persists changes.
+ * Whenever the effective setting weakens the lock, `#paja-nested-context-lock-warning`
+ * shows the strong warning and the host console logs it.
  *
+ * @param hostDefault - The serialized host config's setting; defaults to `on`.
  * @returns The current getter and a disposer, or a no-op disposer when the
  *   control is absent.
  */
-export function installPajaSecuritySettings(): {
+export function installPajaSecuritySettings(
+  hostDefault: PajaNestedContextLockSetting = DEFAULT_NESTED_CONTEXT_LOCK_SETTING,
+): {
   getSetting: () => PajaNestedContextLockSetting | null;
   dispose: () => void;
 } {
-  const settings = createPajaSecuritySettings();
+  const settings = createPajaSecuritySettings(undefined, hostDefault);
   const select = document.getElementById('paja-nested-context-lock') as HTMLSelectElement | null;
   const status = document.getElementById('paja-nested-context-lock-status');
+  const warning = document.getElementById('paja-nested-context-lock-warning');
   if (!select || !status) return { getSetting: settings.getSetting, dispose: () => {} };
+  const hostOption = select.querySelector<HTMLOptionElement>('option[value=""]');
+  if (hostOption) hostOption.textContent = `Host default (${hostDefault})`;
+  const showRisk = (): void => {
+    const risk = describeNestedContextLockRisk(settings.getEffectiveSetting());
+    if (warning) {
+      warning.textContent = risk ?? '';
+      warning.hidden = risk === null;
+    }
+    if (risk) console.warn(`[KEHTO_PAJA_FRAME_LOCK_WEAKENED] ${risk}`);
+  };
   select.value = settings.getSetting() ?? '';
   status.textContent = settings.getStatus();
+  showRisk();
   const onChange = (): void => {
     const result = settings.save(select.value);
     select.setAttribute('aria-invalid', String(!result.ok));
     status.textContent = result.message;
     if (!result.ok) select.value = settings.getSetting() ?? '';
+    showRisk();
   };
   select.addEventListener('change', onChange);
   return { getSetting: settings.getSetting, dispose: () => select.removeEventListener('change', onChange) };

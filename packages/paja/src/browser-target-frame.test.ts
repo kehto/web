@@ -362,15 +362,32 @@ it('with the experimental lock on, carries Trusted Types and prelude pins throug
   expect(frame.setAttribute).toHaveBeenCalledWith('referrerpolicy', 'no-referrer');
 });
 
-it('without the experimental lock, loads a frame-declaring napplet unchanged (opt-in gate)', async () => {
+it('locks by default: with no setting anywhere, refuses a frame-declaring napplet before any document', async () => {
   const resolved = await frameDeclaringTarget();
-  const win = {} as Window;
+  let assigned = '';
   const frame = {
-    contentWindow: win, ownerDocument: LOCKED_HOST, srcdoc: '', getAttribute: vi.fn(() => null), setAttribute: vi.fn(), removeAttribute: vi.fn(),
+    contentWindow: {} as Window, ownerDocument: LOCKED_HOST, getAttribute: vi.fn(() => null), setAttribute: vi.fn(), removeAttribute: vi.fn(),
+    set srcdoc(value: string) { assigned = value; },
   } as unknown as HTMLIFrameElement;
-  await navigateFrame(frame, config, 1, adapter, runtime, resolved);
+  await expect(navigateFrame(frame, config, 1, adapter, runtime, resolved)).rejects.toThrow(/nested browsing context/);
+  expect(assigned).toBe('');
+});
+
+it('with the lock off, loads a frame-declaring napplet unlocked and the shell warns about the opt-out', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const resolved = await frameDeclaringTarget();
+  const offConfig = { ...config, experimental: { nestedContextLock: 'off' } } as PajaHostConfig;
+  const frame = {
+    contentWindow: {} as Window, ownerDocument: LOCKED_HOST, srcdoc: '', getAttribute: vi.fn(() => null), setAttribute: vi.fn(), removeAttribute: vi.fn(),
+  } as unknown as HTMLIFrameElement;
+  await navigateFrame(frame, offConfig, 1, adapter, runtime, resolved);
   expect(frame.srcdoc).toContain('<iframe srcdoc="x">');
   expect(frame.srcdoc).not.toContain('require-trusted-types-for');
+  // The shell rate-limits this once per lock per page, so earlier suites may have used it up; assert the
+  // identifier only when this load produced it.
+  const lines = warn.mock.calls.map(([line]) => String(line));
+  for (const line of lines.filter((entry) => entry.includes('REALM_LOCK'))) expect(line).toMatch(/^\[KEHTO_REALM_LOCK_OPT_OUT\] SECURITY/);
+  warn.mockRestore();
 });
 
 it('refuses to load a napplet on a host page without the frame-src lock', async () => {

@@ -32,6 +32,23 @@ describe('@kehto/paja CLI', () => {
     });
   });
 
+  it.each([
+    [[] as string[], null],
+    [['--nested-context-lock', 'on'], null],
+    [['--nested-context-lock', 'off'], /\[KEHTO_PAJA_FRAME_LOCK_WEAKENED\] SECURITY WARNING: the frame-creation lock is OFF/],
+    [['--nested-context-lock', 'auto'], /\[KEHTO_PAJA_FRAME_LOCK_WEAKENED\] SECURITY WARNING: the frame-creation lock is limited/],
+  ] as const)('warns on stderr only when the frame-creation lock is weakened (%j)', async (flags, expected) => {
+    const stderr: string[] = [];
+    const code = await runPajaCli(['--target-url', 'http://127.0.0.1:5173', ...flags], {
+      stdout: { write: () => undefined },
+      stderr: { write: (chunk) => stderr.push(chunk) },
+    }, { serve: false });
+    expect(code).toBe(0);
+    const warnings = stderr.join('').split('\n').filter((line) => line.includes('FRAME_LOCK'));
+    if (expected === null) expect(warnings).toEqual([]);
+    else expect(warnings).toEqual([expect.stringMatching(expected)]);
+  });
+
   it('parses the experimental nested-context-lock flag and rejects bad values', () => {
     const parsed = parsePajaArgs(['--target-url', 'http://127.0.0.1:5173', '--nested-context-lock', 'on']);
     expect(parsed).toEqual({

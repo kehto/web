@@ -3,8 +3,9 @@ import { buildApprovedNappletCsp, classifyBrowserRemoteSources, TRUSTED_TYPES_DI
 import type { BrowserLaunchMode, BrowserRemoteSource } from './napplet-csp.js';
 import { insertNappletHead } from './napplet-head.js';
 import { renderNappletNamespacePrelude, type NappletNamespacePreludeOptions } from './napplet-namespace.js';
-import { needsTrustedTypes } from './napplet-realm-lock.js';
-import { setNestedContextLocked } from './nested-context-tripwire.js';
+import { nappletMarkupHasFrame } from './napplet-frame-scan.js';
+import { nappletMarkupHasResourceHint } from './napplet-hint-scan.js';
+import { resolveNappletRealmLocks, warnNappletRealmLockOptOut } from './napplet-realm-lock-defaults.js';
 
 /** A required interface conflicts with direct browser authority. */
 export interface BrowserAdmissionOmission {
@@ -29,9 +30,12 @@ export interface BrowserAdmissionRequest {
   /** Exact development origin for the host-injected base URL, if present. */
   readonly baseOrigin?: string;
   /**
-   * Opt-in experimental document policies. Scan the verified bytes with
-   * `assertNappletHasNoFrame` before requesting the nested-context lock, and
-   * with `assertNappletHasNoResourceHint` before the resource-hint lock.
+   * Realm locks (the napplet iframe security policy), on unless set to `false`.
+   * Admission scans the verified bytes for static frame and resource-hint
+   * markup under each lock that is on and fails as `invalid` when it finds any;
+   * hosts that want a readable error scan first with `assertNappletHasNoFrame`
+   * and `assertNappletHasNoResourceHint`. Setting a lock to `false` logs a
+   * `[KEHTO_REALM_LOCK_OPT_OUT]` warning once per lock per page.
    */
   readonly experimental?: NappletNamespacePreludeOptions['experimental'];
   /** Compatibility layers to keep for this napplet; each is on unless `false`. */
@@ -109,6 +113,10 @@ export async function admitBrowserDocument(request: BrowserAdmissionRequest): Pr
   // application privilege inferred from a manifest declaration or a grant.
   const offersShell = request.available.includes('shell');
   if (!offersShell && request.required.includes('shell')) return failed('denied', ['shell']);
+  const locks = resolveNappletRealmLocks(request.experimental);
+  warnNappletRealmLockOptOut(locks);
+  if ((locks.nestedContextLock && nappletMarkupHasFrame(request.verifiedHtml))
+    || (locks.resourceHintLock && nappletMarkupHasResourceHint(request.verifiedHtml))) return failed('invalid');
   if (request.signal?.aborted || !request.isCurrentSource()) return failed('cancelled');
 
   runtime.sessionRegistry.register(entry.windowId, entry);
@@ -147,12 +155,11 @@ export async function admitBrowserDocument(request: BrowserAdmissionRequest): Pr
     const mode: BrowserLaunchMode = direct ? 'direct-network'
       : domains.includes('resource') ? 'mediated-resource' : 'isolated';
     const approvedCsp = buildApprovedNappletCsp({ mode, remoteSources: remote.sources, baseOrigin: request.baseOrigin });
-    const lockRealm = needsTrustedTypes(request.experimental);
-    setNestedContextLocked(entry.windowId, request.experimental?.nestedContextLock === true);
+    const lockRealm = locks.nestedContextLock || locks.resourceHintLock;
     const csp = lockRealm ? `${approvedCsp}; ${TRUSTED_TYPES_DIRECTIVES}` : approvedCsp;
     const compat = request.compat ? { compat: request.compat } : {};
     const srcdoc = insertNappletHead(request.verifiedHtml,
-      cspMeta(csp) + renderNappletNamespacePrelude({ domains, ...(lockRealm ? { experimental: request.experimental } : {}), ...compat }));
+      cspMeta(csp) + renderNappletNamespacePrelude({ domains, experimental: locks, ...compat }));
     unsubscribe = permissions.subscribeInvalidation(() => {
       if (!permissions.isAdmissionCurrent(entry.windowId, admission) || !request.isCurrentSource()) retire();
     });

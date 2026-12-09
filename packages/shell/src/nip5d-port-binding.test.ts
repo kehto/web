@@ -326,9 +326,30 @@ describe('nested-context tripwire', () => {
     bridge.destroy();
   });
 
-  it.each([['no options', undefined], ['lock off', false]] as const)('never trips without the lock (%s)', async (_label, lock) => {
-    const { bridge, napplet, frame, revocations, setChildren } = lockedSetup(lock);
-    setChildren(1);
+  it.each([['no options', undefined], ['lock off (ignored)', false]] as const)(
+    'trips for every napplet that holds a child frame, whatever the option (%s): NIP-5D requires detection',
+    (_label, lock) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { bridge, windowId, frame, revocations, setChildren } = lockedSetup(lock);
+      setChildren(1);
+      frame.dispatchEvent(new Event('load'));
+      expect(revocations).toEqual([expect.objectContaining({ windowId, reason: 'nested-context' })]);
+      const ignored = (): string[] => warn.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('KEHTO_OBSERVE_FRAME_LOCK_IGNORED'));
+      if (lock === false) {
+        // The retired opt-out is named, actionable, and warned once per page.
+        bridge.observeFrame(new EventTarget() as unknown as HTMLIFrameElement, 'another', { nestedContextLock: false });
+        expect(ignored()).toEqual([expect.stringMatching(/^\[KEHTO_OBSERVE_FRAME_LOCK_IGNORED\] observeFrame\(\{ nestedContextLock: false \}\) is ignored: .*Drop the option/)]);
+      } else {
+        expect(ignored()).toEqual([]);
+      }
+      bridge.destroy();
+      warn.mockRestore();
+    },
+  );
+
+  it('does not trip a napplet without a child frame', async () => {
+    const { bridge, napplet, frame, revocations, setChildren } = lockedSetup(undefined);
+    setChildren(0);
     frame.dispatchEvent(new Event('load'));
     napplet.postMessage({ type: 'shell.ready' });
     await flush();
