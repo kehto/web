@@ -8,7 +8,8 @@
  */
 import { createServer } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
-import { prepareNappletSrcdoc, renderNappletFramePolicyMeta } from '../../packages/shell/dist/index.js';
+import { renderNappletFramePolicyMeta } from '../../packages/shell/dist/index.js';
+import { prepareFixtureSrcdoc } from './helpers/realm-lock-fixture.js';
 
 const hits: string[] = [];
 const server = createServer((request, response) => {
@@ -129,7 +130,7 @@ const policyBattery = (collector: string) => `<!doctype html><html><head></head>
 
 async function mount(page: Page, html: string, experimental?: { resourceHintLock?: boolean }): Promise<Record<string, unknown>> {
   await page.goto(origin);
-  const srcdoc = prepareNappletSrcdoc(html, { domains: ['shell'], experimental });
+  const srcdoc = prepareFixtureSrcdoc(html, { domains: ['shell'] }, experimental);
   await page.evaluate((documentHtml) => {
     const iframe = document.createElement('iframe');
     iframe.sandbox.value = 'allow-scripts';

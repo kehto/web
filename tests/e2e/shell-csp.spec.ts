@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createServer } from 'node:http';
-import { prepareNappletSrcdoc, type NappletCspOptions } from '../../packages/shell/dist/index.js';
+import type { NappletCspOptions } from '../../packages/shell/dist/index.js';
+import { prepareFixtureSrcdoc } from './helpers/realm-lock-fixture.js';
 
 const server = createServer((request, response) => {
   response.setHeader('Access-Control-Allow-Origin', '*');
@@ -54,7 +55,7 @@ const probe = `<body><pre id="result">pending</pre><script>
 
 async function mount(page: Page, html: string, csp?: NappletCspOptions, experimental?: { nestedContextLock?: boolean }): Promise<void> {
   await page.goto(origin);
-  const srcdoc = prepareNappletSrcdoc(html.replaceAll('https://network.example', origin), { domains: ['shell'], csp, experimental });
+  const srcdoc = prepareFixtureSrcdoc(html.replaceAll('https://network.example', origin), { domains: ['shell'], csp }, experimental);
   await page.evaluate((documentHtml) => {
     const iframe = document.createElement('iframe');
     iframe.sandbox.value = 'allow-scripts';
@@ -226,7 +227,7 @@ test('without the lock, the same policy-routed frame markup creates frames (sens
   ]));
 });
 
-test('without the experimental lock, a napplet can create a frame (opinion not imposed)', async ({ page }) => {
+test('with the lock opted out, a napplet can create a frame (sensitivity control)', async ({ page }) => {
   // A minimal, non-destructive probe: no document.write, which would reset the
   // document when not blocked. Proves the default behavior is unchanged.
   const body = `<body><pre id="result">pending</pre><div id="h"></div><script>
@@ -241,7 +242,7 @@ test('without the experimental lock, a napplet can create a frame (opinion not i
   </script></body>`;
   await mount(page, `<!doctype html><html><head></head>${body}</html>`);
   const probed = await result(page) as { created: number; windowLength: number };
-  // The lock is opt-in, so creation is not blocked by default.
+  // With the lock explicitly off (the host opted out), creation is not blocked.
   expect(probed.created).toBeGreaterThan(0);
   expect(probed.windowLength).toBeGreaterThan(0);
 });
