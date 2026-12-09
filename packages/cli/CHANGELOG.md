@@ -1,5 +1,14 @@
 # @kehto/cli
 
+## 0.8.6
+
+### Patch Changes
+
+- Updated dependencies [006a8dc]
+- Updated dependencies [006a8dc]
+  - @kehto/conformance@0.2.2
+  - @kehto/paja@0.42.0
+
 ## 0.8.5
 
 ### Patch Changes
