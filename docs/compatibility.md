@@ -773,16 +773,18 @@ remaining window-level exception, Paja's signed intent launcher host messages
 
 ## Required Trusted Types in the napplet CSP — shell / Paja
 
-Identifier: `NIP5D_TRUSTED_TYPES_REQUIRED`. **Opt-in**, off by default: applies
-only when a host sets the experimental flag `experimental.nestedContextLock` or
-`experimental.resourceHintLock` (kehto/web#381; Paja sets both together)
+Identifier: `NIP5D_TRUSTED_TYPES_REQUIRED`. **On by default**: applies unless a
+host sets both `experimental.nestedContextLock` and
+`experimental.resourceHintLock` to `false` (kehto/web#381; Paja sets both
+together; opting out is tracked as `KEHTO_REALM_LOCK_OPT_OUT` below)
 (see [Experimental namespace](https://github.com/kehto/web/blob/main/docs/policies/EXPERIMENTAL.md)).
-When enabled, to lock nested-browsing-context creation the napplet CSP carries
+To lock nested-browsing-context creation the napplet CSP carries
 `require-trusted-types-for 'script'; trusted-types default`, and the injected
 prelude registers the single admitted `default` Trusted Types policy before any
 napplet script (see [NIP-5D conformance policy](https://github.com/kehto/web/blob/main/docs/policies/NIP-5D-CONFORMANCE.md#nested-browsing-contexts)).
-When enabled, this changes the napplet execution contract: all DOM HTML-string
-sinks pass through that policy. Hosts that do not opt in are unaffected.
+This changes the napplet execution contract: all DOM HTML-string sinks pass
+through that policy. Until the realm-lock default changed, it applied only to
+hosts that opted in; it now applies to every host that does not opt out.
 
 Retained behavior: canonical use is unaffected. A napplet that assigns plain
 HTML strings to a sink gets the policy's pass-through result, so existing
@@ -823,7 +825,9 @@ fire on every Svelte 5 napplet.
 Sources: `packages/shell/src/napplet-csp.ts` (directive), `napplet-realm-lock.ts`
 (shared prelude policy, `createPolicy` stand-in, factory and `rel` pins, XSLT removal),
 `napplet-frame-scan.ts` and `napplet-hint-scan.ts` (host byte scans),
-`packages/paja/src/browser-target-frame.ts` (scan on the verified load path).
+`packages/paja/src/browser-target-frame.ts` (scan on the verified and
+development-target load paths), and `napplet-srcdoc.ts` / `browser-admission.ts`
+(scan whenever a lock is on).
 Regression coverage: `napplet-csp.test.ts` (directive present, not overridable),
 `napplet-frame-scan.test.ts`, `napplet-namespace.test.ts`,
 `packages/paja/src/browser-target-frame.test.ts` (frame-declaring napplet
@@ -843,6 +847,58 @@ and framework-registered policies working while the frame-tag rejection and
 factory pins close creation. Removal condition: none planned; the
 lock is permanent. Revisit only if a shipped `webrtc` CSP directive makes the
 nested-realm egress moot (see NIP-5D conformance policy, "Direct WebRTC egress").
+
+## KEHTO_REALM_LOCK_OPT_OUT — turning the realm locks off — shell / Paja
+
+Owner: `@kehto/shell` (warning `KEHTO_REALM_LOCK_OPT_OUT`), `@kehto/paja`
+(warning `KEHTO_PAJA_FRAME_LOCK_WEAKENED`). The realm locks,
+`experimental.nestedContextLock` and `experimental.resourceHintLock` (the napplet
+iframe security policy), used to be opt-in and off by default. They are now on
+by default in `prepareNappletSrcdoc`, `admitBrowserDocument`, `observeFrame` and
+Paja (`--nested-context-lock` defaults to `on`, not `auto`). The old unlocked
+behavior is retained as an explicit opt-out:
+
+- `@kehto/shell`: a flag set to `false`. Old behavior: an omitted flag meant
+  off. Replacement: omit the flag (or pass `true`). `observeFrame` without an
+  option now counts the frame as locked unless admission recorded an opt-out;
+  hosts that prepare an opted-out `srcdoc` themselves pass
+  `{ nestedContextLock: false }` there too.
+- Paja: `off` or `auto` from the CLI, the config file or the Security sidebar.
+
+Warning sites: `packages/shell/src/napplet-realm-lock-defaults.ts`
+(`warnNappletRealmLockOptOut`, called from `napplet-srcdoc.ts` and
+`browser-admission.ts`) logs `[KEHTO_REALM_LOCK_OPT_OUT] SECURITY: …` once per
+lock per page, naming the lost protection and how to restore it, never napplet
+content. `packages/paja/src/cli.ts` writes
+`[KEHTO_PAJA_FRAME_LOCK_WEAKENED] SECURITY WARNING: …` to stderr once per run;
+`packages/paja/src/browser-security-settings.ts` logs the same text to the host
+console on load and on each change to a weakening choice, and shows it as a
+`role="alert"` banner under the control. The default path is quiet.
+
+Regression tests: `packages/shell/src/napplet-realm-lock-defaults.test.ts`
+(resolver, default-on srcdoc, byte scans, identifier, actionable text,
+once-per-lock frequency, no napplet content), `browser-admission.test.ts`
+(default lock, quiet default, warned opt-out, static markup refused),
+`nip5d-port-binding.test.ts` (observeFrame default, explicit opt-out, admission
+opt-out kept), `packages/paja/src/options.test.ts` and `cli.test.ts` (default
+`on`, stderr warning only for `off`/`auto`), `browser-security-settings.test.ts`
+(effective setting), `browser-target-frame.test.ts` (locked by default, opt-out
+loads unlocked), `tests/unit/nip5d-conformance-guard.test.ts` (static guard) and
+`tests/e2e/paja-frame-lock-default.spec.ts` (sidebar default, alert banner,
+console warning).
+
+Behavior change for existing hosts: a host that relied on the old default now
+gets the Trusted Types CSP and the byte scans; a napplet whose markup ships a
+frame or a `dns-prefetch` / `preconnect` / `prerender` link is refused, and one
+that registers its own `default` Trusted Types policy collides (see
+`NIP5D_TRUSTED_TYPES_REQUIRED`). Breaking 0.x minor for `@kehto/shell` and
+`@kehto/paja`.
+
+Reason for retention: some napplets cannot run under Trusted Types (Angular, or
+a napplet that legitimately ships a hint link), and a host that fully trusts one
+needs a way to run it. Removal prerequisites: none planned; the opt-out stays as
+a deliberate escape hatch. Revisit if Trusted Types becomes unnecessary for the
+lock (see "Direct WebRTC egress" in the NIP-5D conformance policy).
 
 ## KEHTO_UNRECOGNIZED_MESSAGE_TYPE — unknown-type replies retired
 

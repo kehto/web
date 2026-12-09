@@ -429,8 +429,15 @@ page `<head>` (WebKit ignores the iframe attribute for `srcdoc`; only a host-pag
 `hasNappletReferrerPolicyMeta(document)` report the two controls, and
 `ShellBridge.observeFrame` warns once when either is missing.
 
-The experimental namespace adds `resourceHintLock` next to `nestedContextLock`.
-It rejects `<link rel="dns-prefetch" | "preconnect" | "prerender">`, which
+The realm locks, `nestedContextLock` and `resourceHintLock` (the napplet iframe
+security policy), are **on by default** in `prepareNappletSrcdoc`,
+`admitBrowserDocument` and `observeFrame`: an omitted flag never weakens a
+napplet, and both entry points scan the verified bytes for static frame and hint
+markup themselves. Only an explicit `false` lifts a lock, and that logs a
+`[KEHTO_REALM_LOCK_OPT_OUT]` security warning once per lock per page; use it
+only for a napplet you fully trust (`resolveNappletRealmLocks` exposes the
+decision, see [compatibility](https://github.com/kehto/web/blob/main/docs/compatibility.md)).
+`resourceHintLock` rejects `<link rel="dns-prefetch" | "preconnect" | "prerender">`, which
 browsers act on outside the napplet CSP, on every string sink and attribute
 writer; scan the bytes first with `assertNappletHasNoResourceHint` (or
 `nappletMarkupHasResourceHint`). Both locks remove `XSLTProcessor`, reject
@@ -438,8 +445,9 @@ namespace-prefixed frame and link tags, and inspect `DOMParser` results, which
 otherwise mint frames past the nested-context lock through XSLT or XML parsing
 (prefixes, DTD entities). Under the nested-context
 lock the bridge revokes a napplet whose Window holds a child frame
-(`nested-context`); hosts that prepare the `srcdoc` themselves opt in with
-`observeFrame(frame, windowId, { nestedContextLock: true })`
+(`nested-context`). An observed frame counts as locked unless admission
+recorded an opt-out; hosts that prepare an opted-out `srcdoc` themselves pass
+`observeFrame(frame, windowId, { nestedContextLock: false })`
 (`NappletFrameObservation`). See the
 [NIP-5D conformance policy](https://github.com/kehto/web/blob/main/docs/policies/NIP-5D-CONFORMANCE.md#resource-hints).
 

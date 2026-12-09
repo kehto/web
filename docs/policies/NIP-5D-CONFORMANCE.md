@@ -187,7 +187,7 @@ reliably reclaimable.
 
 Kehto-side mitigation: prevent the nested context in the first place, so no
 fresh realm (and no un-swept `RTCPeerConnection`) ever exists, available as the
-opt-in `experimental.nestedContextLock`. See "Nested browsing contexts" below. The `webrtc` CSP directive remains the portable
+on-by-default `experimental.nestedContextLock`. See "Nested browsing contexts" below. The `webrtc` CSP directive remains the portable
 end state for the day a shipped directive can reach descendant realms directly;
 until then the nested-context lock denies the realm that would carry the egress.
 
@@ -198,11 +198,14 @@ iframe) and the prelude unit tests in
 ### Nested browsing contexts
 
 Spec-gap decision (defense-in-depth beyond the current NIP-5D text).
-**Opt-in and off by default**, via the experimental namespace flag
+**On by default** in `prepareNappletSrcdoc`, `admitBrowserDocument`,
+`observeFrame` and Paja, via the experimental namespace flag
 `experimental.nestedContextLock` (see [Experimental namespace](./EXPERIMENTAL.md)).
-It is opinionated — it requires Trusted Types in the napplet CSP, which changes
-the napplet execution contract — so it is never imposed on downstream hosts. The rest of this section describes what
-the lock does when a host enables it.
+It requires Trusted Types in the napplet CSP, which changes the napplet execution
+contract, so a host may opt out by setting the flag to `false`; that logs a
+`[KEHTO_REALM_LOCK_OPT_OUT]` security warning once per page
+(`KEHTO_REALM_LOCK_OPT_OUT` in [compatibility](../compatibility.md)). The rest of
+this section describes what the lock does while it is on.
 
 A napplet is untrusted and has no legitimate use for a child frame. The CSP already denies
 every *fetched* child frame (`child-src 'none'`, `frame-src 'none'`), but
@@ -267,32 +270,33 @@ named*, which is why the tripwire below exists.
 so the shell revokes the binding (`NappletRevocationReason` `nested-context`)
 when the napplet Window reports `length > 0`. The check runs on events the
 transport already handles, the frame's `load` and each envelope from the bound
-port, so there is no polling, and it never runs for unlocked napplets (no false
-positive for a canonical napplet that uses a child frame).
-`admitBrowserDocument` marks locked admissions itself; hosts that call
-`prepareNappletSrcdoc` directly pass
-`bridge.observeFrame(frame, windowId, { nestedContextLock: true })`. Detection,
+port, so there is no polling, and it never runs for napplets a host opted out.
+`admitBrowserDocument` records its decision itself; `observeFrame` treats a frame
+as locked unless admission recorded an opt-out, so hosts that call
+`prepareNappletSrcdoc` with the lock off also pass
+`bridge.observeFrame(frame, windowId, { nestedContextLock: false })`. Detection,
 not prevention: a child created and removed between two of those events goes
 unseen, and one that is seen has already run once.
 
 A napplet's own *static* `<iframe>` is instantiated by the HTML parser, which is
 not a Trusted Types sink, so the shell scans the verified bytes and refuses any
 that declare a frame element (`nappletMarkupHasFrame` / `assertNappletHasNoFrame`
-in `@kehto/shell`; Paja runs it on the verified runtime-pointer path before the
-bytes become a document). The scan parses with the host's own `DOMParser`, a
+in `@kehto/shell`; `prepareNappletSrcdoc` and `admitBrowserDocument` run it
+whenever the lock is on, and Paja runs it on the runtime-pointer and
+development-target paths before the bytes become a document). The scan parses with the host's own `DOMParser`, a
 superset of what the live sandboxed parser instantiates (zero misses across 22
 parser-differential evasions in all three engines), with a conservative lexical
 backstop for non-browser hosts.
 
-Compatibility: when enabled, requiring Trusted Types changes the napplet
+Compatibility: requiring Trusted Types changes the napplet
 execution contract. A napplet that assigns plain strings to HTML sinks is
 unaffected (the `default` policy passes them through), and so is one that
 registers its own policy under another name (it gets the string-returning
 stand-in, so `trustedTypes.isHTML` reports `false` for its output). Only a
 napplet that registers its own `default` policy collides; tracked as
 `NIP5D_TRUSTED_TYPES_REQUIRED` in [docs/compatibility.md](../compatibility.md).
-Because the lock is opt-in, this contract change applies only to hosts that set
-`experimental.nestedContextLock`.
+Because the lock is on by default, this contract change applies to every host
+that does not set `experimental.nestedContextLock: false`.
 
 Regression: `tests/e2e/shell-csp.spec.ts` (real opaque iframe, scripted bypass
 battery including XSLT, the same frame markup routed through a
@@ -309,7 +313,8 @@ under the lock; the native `createPolicy` stays out of reach), the prelude unit 
 
 Spec-gap decision (defense-in-depth beyond the current NIP-5D text, which says
 nothing about resource hints; checked against nostr-protocol/nips#2303 at
-`f60550c`). **Opt-in and off by default**, via `experimental.resourceHintLock`.
+`f60550c`). **On by default**, via `experimental.resourceHintLock`; setting it
+to `false` logs the same `[KEHTO_REALM_LOCK_OPT_OUT]` warning.
 
 CSP3 (w3c/webappsec-csp editor's draft at `e3461f7`) gives `prefetch` and
 `prerender` initiators the `default-src` directive and governs `preconnect` by
