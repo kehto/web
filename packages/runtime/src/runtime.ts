@@ -1,6 +1,6 @@
 
 import { createDispatch, type NappletMessage, type NostrEvent, type NapHandler, type NapDomain } from '@napplet/core';
-import { ALL_CAPABILITIES, type Capability } from '@kehto/acl/capabilities';
+import type { Capability } from '@kehto/acl/capabilities';
 import { permissionLimits } from '@kehto/firewall';
 import type { PermissionRequirement } from '@kehto/firewall';
 
@@ -12,7 +12,7 @@ import { createServiceExtensionRouter } from './service-extensions.js';
 import { createServiceRuntimeContext } from './service-context.js';
 import { createWindowDestroyTracker, notifyServicePermissionRevoked, type WindowDestroyTracker } from './service-dispatch.js';
 import { createSessionRegistry, type SessionRegistry } from './session-registry.js';
-import { createAclState, type AclStateContainer } from './acl-state.js';
+import { createAclState, type AclCapability, type AclStateContainer } from './acl-state.js';
 import type { LegacyFirewallAdapter } from './legacy-firewall-adapter.js';
 import { createFirewallGate, createDenialResponse, createLegacyIgnoredWarning } from './legacy-firewall-gate.js';
 import { createPermissionRuntime, type RuntimePermissions } from './permission-runtime.js';
@@ -512,6 +512,14 @@ function createRuntimePermissions(
   });
 }
 
+/** Tell services a capability (or, with `null`, everything) was revoked; x- services hear only blocks and their own capabilities. */
+function notifyCapabilityRevoked(serviceRegistry: ServiceRegistry, windowId: string, capability: AclCapability | null): void {
+  for (const [serviceName, service] of Object.entries(serviceRegistry)) {
+    if (serviceName.startsWith('x-') && capability !== null && !capability.startsWith(`${serviceName}:`)) continue;
+    service.onCapabilityRevoked?.(windowId, capability);
+  }
+}
+
 /**
  * Create a runtime instance with dependency injection via hooks.
  *
@@ -554,12 +562,7 @@ export function createRuntime(hooks: RuntimeAdapter): Runtime {
     for (const entry of sessionRegistry.getAllEntries()) {
       if (entry.dTag === mutation.dTag && entry.aggregateHash === mutation.aggregateHash) {
         permissions?.cancelWindow(entry.windowId);
-        for (const [serviceName, service] of Object.entries(serviceRegistry)) {
-          const capability = mutation.type === 'block' ? null : mutation.capability;
-          // x- services hear only blocks and their own capabilities.
-          if (serviceName.startsWith('x-') && capability !== null && !capability.startsWith(`${serviceName}:`)) continue;
-          service.onCapabilityRevoked?.(entry.windowId, capability);
-        }
+        notifyCapabilityRevoked(serviceRegistry, entry.windowId, mutation.type === 'block' ? null : mutation.capability);
         if (mutation.type === 'block' || mutation.capability === 'relay:read') {
           revokeRelaySubscriptions({ hooks, serviceRegistry, subscriptions }, entry.windowId);
           incRuntime?.revokeWindow(entry.windowId);
