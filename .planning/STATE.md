@@ -165,6 +165,7 @@ Authoritative: `nostr-protocol/nips` PR #2303 (`5D.md`) + `napplet/naps` registr
 
 | # | Description | Date | Commit | Status | Directory |
 |---|-------------|------|--------|--------|-----------|
+| 261209-fra | Realm locks (iframe security policy) on by default in shell + Paja; warned opt-out; NIP-5D tripwire always on | 2026-12-09 | feat/realm-locks-default-on | passed; 4667 unit tests; docs:check; aislop 100; e2e 195 passed, 1 skipped | [261209-fra](./quick/261209-fra-realm-locks-default-on-with-opt-out-warn/) |
 | 261207-kq0 | Realm locks tolerate napplet-registered Trusted Types policies (pinned createPolicy stand-in; Svelte 5 mounts) | 2026-12-07 | fix/nested-lock-napplet-tt-policies | passed; 4651 unit tests; docs:check; aislop 100; e2e 190 passed (2 Paja WebRTC fail on main too) | [261207-kq0](./quick/261207-kq0-nested-lock-napplet-trusted-types-polici/) |
 | 261206-inc | Chase NAP-INC to napplet/naps 005a70f (#162): close undeliverable channels with a reason, intent-over-INC opt-out, retire shell: topic fixture | 2026-12-06 | feat/nap-inc-162 | passed; 4645 unit tests; docs:check; aislop 100; host line on core 0.46.0 / nap 0.45.1 | [261206-inc](./quick/261206-inc-chase-nap-inc-162/) |
 | 261203-hjy | Stop charging established NAP-INC channel traffic (#547, NAP-INC 377bf93 auth-on-open) | 2026-12-03 | fix/547-inc-channel-budget | passed; 4629 unit tests; docs:check; aislop 100 | [261203-hjy](./quick/261203-hjy-exempt-established-inc-channel-traffic-f/) |
