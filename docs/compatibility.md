@@ -13,7 +13,7 @@ the only way to expose a custom domain to a browser frame was to call
 `originRegistry.setEnvironment(win, environment)` with domains outside the live
 shell environment. That path still works unchanged, but it is superseded for
 experimental domains: declare an `x-` domain with `ShellAdapter.extensions`
-instead (see [Build an experimental NAP](./how-tos/experimental-nap.md)).
+instead (see [Build an experimental NAP](https://kehto.github.io/web/docs/how-tos/experimental-nap.html)).
 
 Warning site: `packages/shell/src/shell-ready.ts` (`warnOnEnvironmentWidening`)
 emits one `console.warn` per page lifetime, prefixed
