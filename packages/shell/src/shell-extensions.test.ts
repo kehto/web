@@ -8,6 +8,7 @@ import {
 import type { ServiceHandler, ServiceRuntimeContext, ShellAdapter, ShellExtension } from './index.js';
 import { resetShellEnvironmentOverrideWarning } from './shell-ready.js';
 import { deliverFromNapplet } from './test-utils.js';
+import { createLegacyShellBridge } from './legacy-test-utils.js';
 import { validateExtensionCapability } from '@kehto/acl';
 
 // Kehto spec-gap policy for experimental x- NAPs, bounded by napplet/naps master
@@ -67,7 +68,6 @@ function frame() {
 
 function bridgeWith(hooks: ShellAdapter) {
   const bridge = createShellBridge(hooks);
-  bridge.runtime.firewallState.setPolicy(identity.dTag, 'allow');
   const target = frame();
   originRegistry.register(target.win, windowId, identity);
   const dispatch = (data: Record<string, unknown>) => deliverFromNapplet(bridge, { source: target.win, origin: 'null', data });
@@ -246,8 +246,14 @@ describe('extension routing through the shell bridge', () => {
   });
 
   it('denies on ACL revoke and firewall block without inventing envelopes', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     const extension = echoExtension();
-    const { bridge, target, dispatch } = bridgeWith(baseHooks({ extensions: [extension] }));
+    // The legacy firewall gate is a host-installed adapter on main; install it
+    // explicitly so a deny policy can block the request.
+    const bridge = createLegacyShellBridge(baseHooks({ extensions: [extension] }));
+    const target = frame();
+    originRegistry.register(target.win, windowId, identity);
+    const dispatch = (data: Record<string, unknown>) => deliverFromNapplet(bridge, { source: target.win, origin: 'null', data });
     bridge.runtime.aclState.revoke('', identity.dTag, identity.aggregateHash, 'x-echo:send');
     dispatch({ type: 'x-echo.say', id: 'denied' });
     bridge.runtime.aclState.grant('', identity.dTag, identity.aggregateHash, 'x-echo:send');
@@ -369,7 +375,6 @@ describe('originRegistry.setEnvironment compatibility (KEHTO_COMPAT_SHELL_ENV_OV
     const hooks = baseHooks({ services: { example: { descriptor: { name: 'example', version: '1' }, messageCapabilities: { 'example.read': null }, handleMessage: handler } } });
     for (const run of [1, 2]) {
       const bridge = createShellBridge(hooks);
-      bridge.runtime.firewallState.setPolicy(identity.dTag, 'allow');
       const target = frame();
       originRegistry.register(target.win, `${windowId}-${run}`, identity);
       const live = resolveShellEnvironment(hooks, identity);
@@ -378,8 +383,10 @@ describe('originRegistry.setEnvironment compatibility (KEHTO_COMPAT_SHELL_ENV_OV
       expect(target.postMessage).toHaveBeenCalledWith({ type: 'example.result', id: `r${run}` }, '*');
       bridge.destroy();
     }
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toMatch(/^\[KEHTO_COMPAT_SHELL_ENV_OVERRIDE\].*ShellAdapter\.extensions.*once per page/);
+    // Other subsystems may warn too (e.g. the legacy firewall gate); count only this identifier.
+    const compat = warn.mock.calls.filter(([text]) => String(text).startsWith('[KEHTO_COMPAT_SHELL_ENV_OVERRIDE]'));
+    expect(compat).toHaveLength(1);
+    expect(compat[0][0]).toMatch(/^\[KEHTO_COMPAT_SHELL_ENV_OVERRIDE\].*ShellAdapter\.extensions.*once per page/);
   });
 
   it('stays quiet for narrowing overrides and for ShellAdapter.extensions', () => {

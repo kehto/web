@@ -107,7 +107,7 @@ export function renderNappletNamespacePrelude(options: NappletNamespacePreludeOp
   // injected, so the prelude installs no Trusted Types policy and pins nothing.
   const frameLock = renderNappletRealmLock(options.experimental);
   const extensionScripts = renderExtensionScripts(domains, options.extensions);
-  return `${extensionScripts}<script data-kehto-nip5d-injection>(${nappletNamespacePrelude.toString()})(${scriptJson(domains)}, (${createIntentUriNormalizer.toString()})(), ${frameLock}, ${scriptJson({ intentOverInc: options.compat?.intentOverInc !== false })}, ${scriptJson(EXTENSION_HANDOFF)});</script>`;
+  return `${extensionScripts}<script data-kehto-nip5d-injection>(${nappletNamespacePrelude.toString()})(${scriptJson(domains)}, (${createIntentUriNormalizer.toString()})(), ${frameLock}, ${scriptJson(EXTENSION_HANDOFF)}, ${scriptJson({ intentOverInc: options.compat?.intentOverInc !== false })});</script>`;
 }
 
 /**
@@ -146,8 +146,8 @@ function nappletNamespacePrelude(
   domains: string[],
   normalizeIntentUri: (uri: unknown, options?: unknown) => Record<string, unknown>,
   frameLock: (win: Window) => void,
+  extensionHandoff: string,
   compat: { intentOverInc: boolean },
-  extensionHandoff = '',
 ): void {
   const target = window as Window & { napplet?: Record<string, unknown>; MessageChannel: typeof MessageChannel };
   type ExtensionFactory = (kit: Record<string, unknown>) => Record<string, unknown>;

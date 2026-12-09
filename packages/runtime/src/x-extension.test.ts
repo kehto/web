@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { NappletMessage } from '@napplet/core';
-import { createRuntime } from './runtime.js';
+import { createLegacyRuntime as createRuntime } from './legacy-test-utils.js';
 import { createMockRuntimeAdapter, createNip5dSessionEntry } from './test-utils.js';
 import type { ServiceHandler, ServiceRuntimeContext } from './types.js';
 
@@ -100,7 +100,7 @@ describe('x- extension push through sendToEligibleNapplet', () => {
 
   it.each([
     'undeclared type', 'other domain', 'unknown window', 'domain not granted', 'blocked identity',
-    'capability revoked', 'firewall deny', 'unregistered handler', 'non-owner handler',
+    'capability revoked', 'unregistered handler', 'non-owner handler',
   ])('drops a push for %s without an invented envelope', (reason) => {
     const handler = echoService();
     const { runtime, sent, allowed } = setup(handler);
@@ -113,7 +113,6 @@ describe('x- extension push through sendToEligibleNapplet', () => {
     if (reason === 'domain not granted') allowed.mockReturnValue(false);
     if (reason === 'blocked identity') runtime.aclState.block('', dTag, hash);
     if (reason === 'capability revoked') runtime.aclState.revoke('', dTag, hash, 'x-echo:receive');
-    if (reason === 'firewall deny') runtime.firewallState.setPolicy(dTag, 'deny');
     if (reason === 'unregistered handler') runtime.unregisterService('x-echo');
     if (reason === 'non-owner handler') {
       const other = echoService({ descriptor: { name: 'x-other', version: '0.1.0' } });

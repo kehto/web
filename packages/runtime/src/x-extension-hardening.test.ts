@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { NappletMessage } from '@napplet/core';
-import { createRuntime } from './runtime.js';
+import { createLegacyRuntime as createRuntime } from './legacy-test-utils.js';
 import { createMockRuntimeAdapter, createNip5dSessionEntry } from './test-utils.js';
 import type { ServiceHandler, ServiceRuntimeContext } from './types.js';
 import type { AclCapability } from './acl-state.js';
@@ -117,17 +117,24 @@ describe('x- pushes and the firewall (WR-04)', () => {
     expect(sent.at(-1)).toEqual({ windowId, message: { type: 'x-echo.say.result', id: 'req' } });
   });
 
-  it('drops pushes under deny or ask policy without raising consent', () => {
+  // Pushes are host-initiated, like every custom-domain push on the runtime:
+  // the legacy firewall adapter is never evaluated for them and no consent is
+  // raised. Admission is the live session, domain grant, block and own-domain
+  // ACL; a revoked permission invalidates the source instead.
+  it('runs no legacy firewall evaluation or consent for pushes', () => {
     const { echo, context } = pusher();
     const { runtime, sent } = setup({ 'x-echo': echo });
     const consent = vi.fn();
     runtime.registerConsentHandler(consent);
     for (const policy of ['deny', 'ask'] as const) {
       runtime.firewallState.setPolicy(dTag, policy);
-      expect(context().sendToEligibleNapplet(windowId, { type: 'x-echo.heard' } as NappletMessage)).toBe(false);
+      expect(context().sendToEligibleNapplet(windowId, { type: 'x-echo.heard' } as NappletMessage)).toBe(true);
     }
     expect(consent).not.toHaveBeenCalled();
-    expect(sent).toEqual([]);
+    expect(sent).toHaveLength(2);
+    runtime.aclState.block('', dTag, hash);
+    expect(context().sendToEligibleNapplet(windowId, { type: 'x-echo.heard' } as NappletMessage)).toBe(false);
+    expect(sent).toHaveLength(2);
   });
 });
 

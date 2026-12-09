@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createFirewallState } from '@kehto/rate-limit/legacy';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -63,10 +64,9 @@ function connect(bridge: { handleMessage(event: MessageEvent): void }, win: Wind
   return (data: Record<string, unknown>) => onmessage?.({ data } as MessageEvent);
 }
 
-function host(prefix: { value?: string }, extra: Partial<ShellAdapter> = {}, firewallAllow = true) {
+function host(prefix: { value?: string }, extra: Partial<ShellAdapter> = {}) {
   const adapter = hooks({ extensions: [createEchoExtension({ getPrefix: () => prefix.value })], ...extra });
   const bridge = createShellBridge(adapter);
-  if (firewallAllow) bridge.runtime.firewallState.setPolicy(identity.dTag, 'allow');
   const postMessage = vi.fn();
   const win = {} as Window;
   originRegistry.register(win, windowId, identity);
@@ -115,8 +115,12 @@ describe('x-echo experimental NAP on the shell', () => {
   });
 
   it('is dropped by a firewall block without an invented envelope', () => {
-    const { bridge, send, replies } = host({ value: '> ' }, {}, false);
-    bridge.runtime.firewallState.addMatcher({ id: 'no-echo', opClass: 'x-echo:send', action: 'block' });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // The legacy firewall is a host-installed adapter on the runtime; the x-
+    // capability is its opClass, so a matcher on it blocks the request.
+    const legacyFirewall = createFirewallState();
+    legacyFirewall.addMatcher({ id: 'no-echo', opClass: 'x-echo:send', action: 'block' });
+    const { bridge, send, replies } = host({ value: '> ' }, { legacyFirewall });
     send({ type: 'x-echo.say', id: 'r1', text: 'a' });
     expect(replies()).toEqual([]);
     bridge.destroy();

@@ -43,7 +43,6 @@ function connect(bridge: { handleMessage(event: MessageEvent): void }, win: Wind
 function frame(hooks: ShellAdapter) {
   originRegistry.clear();
   const bridge = createShellBridge(hooks);
-  bridge.runtime.firewallState.setPolicy(identity.dTag, 'allow');
   const postMessage = vi.fn();
   const win = {} as Window;
   originRegistry.register(win, 'echo-window', identity);
