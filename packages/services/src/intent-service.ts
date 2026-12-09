@@ -1,8 +1,9 @@
 /** NAP-INTENT wire service using canonical Kehto contracts. */
 
 import type { NappletMessage } from '@napplet/core';
-import type { ServiceDescriptor, ServiceHandler, ServiceRuntimeContext } from '@kehto/runtime';
+import type { ApprovalSignal, ServiceDescriptor, ServiceHandler, ServiceRuntimeContext } from '@kehto/runtime';
 import type { IntentAvailability, IntentHandlerHint, IntentRequest, IntentResult } from './intent-types.js';
+import { APPROVAL_BUSY, APPROVAL_CAPACITY, APPROVAL_UNAVAILABLE, approvalFailure } from './approval-failure.js';
 
 const INTENT_DESCRIPTOR: ServiceDescriptor = {
   name: 'intent', version: '1.0.0', description: 'NAP-INTENT convention dispatch',
@@ -15,6 +16,8 @@ export interface IntentResolverContext {
   readonly sender: string;
   /** Authenticated runtime source, internal to host policy and never wire data. */
   readonly sourceWindowId?: string;
+  /** Approval lifetime for host-retained work; never placed on the wire. */
+  readonly signal?: ApprovalSignal;
 }
 
 /** Installed-catalog resolver and lifecycle policy. */
@@ -47,10 +50,16 @@ function hint(value: unknown): IntentHandlerHint | undefined {
   if (!source || !own(source, 'address') || typeof source.address !== 'string' || !HINT_ADDRESS.test(source.address)) return undefined;
   if (Object.keys(source).some((key) => key !== 'address' && key !== 'relays')) return undefined;
   if (source.relays !== undefined && (!Array.isArray(source.relays) || source.relays.some((relay) => typeof relay !== 'string'))) return undefined;
+  // Core's IntentHandlerHint is mutable; the parsed value stays frozen at runtime.
   return Object.freeze({
     address: source.address,
-    ...(source.relays === undefined ? {} : { relays: Object.freeze([...source.relays] as string[]) }),
-  });
+    ...(source.relays === undefined ? {} : { relays: Object.freeze([...source.relays]) as string[] }),
+  }) as IntentHandlerHint;
+}
+
+/** Empty availability sent with an `intent.available.result` error; a non-text archetype echoes as `''`. */
+function unavailableIntent(archetype: unknown): IntentAvailability {
+  return { archetype: typeof archetype === 'string' ? archetype : '', available: false, candidates: [], hasDefault: false };
 }
 
 function validateRequest(value: unknown): IntentRequest | undefined {
@@ -81,6 +90,12 @@ function validateRequest(value: unknown): IntentRequest | undefined {
   });
 }
 
+/** Keep a host approval reason; every other rejection stays `invoke rejected`. */
+function approvalReason(error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  return message === APPROVAL_CAPACITY || message === APPROVAL_BUSY || message === APPROVAL_UNAVAILABLE ? message : 'invoke rejected';
+}
+
 function reject(send: Send, id: string, error = 'invoke rejected'): void {
   send({ type: 'intent.invoke.result', id, result: { ok: false, error } } as NappletMessage);
 }
@@ -106,7 +121,15 @@ export function createIntentService(options: IntentServiceOptions): ServiceHandl
   }
   let runtimeContext: ServiceRuntimeContext | undefined;
   let unsubscribe: (() => void) | undefined;
+  const generations = new Map<string, symbol>();
   const { resolver, resolveSender } = options;
+  const generationFor = (windowId: string): symbol => {
+    let generation = generations.get(windowId);
+    if (!generation) { generation = Symbol(windowId); generations.set(windowId, generation); }
+    return generation;
+  };
+  const current = (windowId: string, generation: symbol, sender: string): boolean =>
+    generations.get(windowId) === generation && resolveSender(windowId) === sender;
 
   function invoke(windowId: string, message: NappletMessage, send: Send): void {
     const envelope = message as NappletMessage & { id?: unknown; request?: unknown };
@@ -119,23 +142,47 @@ export function createIntentService(options: IntentServiceOptions): ServiceHandl
       return reject(send, id);
     }
     if (!request || !sender) return reject(send, id, request ? 'invoke rejected' : 'invalid convention');
-    void Promise.resolve().then(() => resolver.invoke(request, { sender, sourceWindowId: windowId })).then(
-      (result) => send({ type: 'intent.invoke.result', id, result } as NappletMessage),
-      () => reject(send, id),
+    const generation = generationFor(windowId);
+    const invokeCurrent = async (signal?: ApprovalSignal) => {
+      if (!current(windowId, generation, sender!)) throw new Error('source replaced');
+      const result = await resolver.invoke(request, { sender: sender!, sourceWindowId: windowId, signal });
+      if (signal?.aborted || !current(windowId, generation, sender!)) throw new Error('source replaced');
+      return result;
+    };
+    const requirements = [
+      { category: 'interface' as const, domain: 'intent', operation: 'access', scope: { kind: 'exact' as const, value: 'intent' } },
+      { category: 'resource' as const, domain: 'intent', operation: 'intent.invoke', scope: { kind: 'exact' as const, value: `intent:target:${request.handler ?? request.archetype}:action:${request.action}` } },
+    ];
+    const pending = runtimeContext?.authorizeOperation
+      ? runtimeContext.authorizeOperation(windowId, 'intent.invoke', requirements, async (signal) => {
+        if (signal.aborted) throw new Error('cancelled');
+        return invokeCurrent(signal);
+      }).then((outcome) => {
+        // NAP-INTENT master @ 377bf939 has no approval code; host conditions use `approval …` (spec gap, kehto/web#513).
+        if (outcome.status !== 'executed') throw new Error(approvalFailure(outcome.status, { denied: 'invoke rejected' }));
+        return outcome.value;
+      })
+      : Promise.resolve().then(() => invokeCurrent());
+    void pending.then(
+      (result) => { if (current(windowId, generation, sender!)) send({ type: 'intent.invoke.result', id, result } as NappletMessage); },
+      (error: unknown) => { if (current(windowId, generation, sender!)) reject(send, id, approvalReason(error)); },
     ).catch(() => {});
   }
 
+  // NAP-INTENT master @ 377bf939 requires `availability` / `handlers` beside
+  // `error?`, so a failure carries an empty record, never a bare `error`.
   function availability(message: NappletMessage, send: Send): void {
     const envelope = message as NappletMessage & { id?: unknown; archetype?: unknown };
     const id = typeof envelope.id === 'string' ? envelope.id : '';
+    const fail = (error: string) => send({ type: 'intent.available.result', id, availability: unavailableIntent(envelope.archetype), error } as NappletMessage);
     if (typeof envelope.archetype !== 'string' || envelope.archetype.length === 0) {
-      send({ type: 'intent.available.result', id, error: 'invalid archetype' } as NappletMessage);
+      fail('invalid archetype');
       return;
     }
     const archetype = envelope.archetype;
     void Promise.resolve().then(() => resolver.available(archetype)).then(
       (value) => send({ type: 'intent.available.result', id, availability: value } as NappletMessage),
-      () => send({ type: 'intent.available.result', id, error: 'catalog unavailable' } as NappletMessage),
+      () => fail('catalog unavailable'),
     ).catch(() => {});
   }
 
@@ -144,7 +191,7 @@ export function createIntentService(options: IntentServiceOptions): ServiceHandl
     const id = typeof envelope.id === 'string' ? envelope.id : '';
     void Promise.resolve().then(() => resolver.handlers()).then(
       (value) => send({ type: 'intent.handlers.result', id, handlers: value } as NappletMessage),
-      () => send({ type: 'intent.handlers.result', id, error: 'catalog unavailable' } as NappletMessage),
+      () => send({ type: 'intent.handlers.result', id, handlers: [], error: 'catalog unavailable' } as NappletMessage),
     ).catch(() => {});
   }
 
@@ -161,11 +208,13 @@ export function createIntentService(options: IntentServiceOptions): ServiceHandl
         }
       });
     },
-    onUnregistered() { unsubscribe?.(); unsubscribe = undefined; runtimeContext = undefined; },
+    onUnregistered() { unsubscribe?.(); unsubscribe = undefined; runtimeContext = undefined; generations.clear(); },
+    onPermissionRevoked(windowId) { generations.delete(windowId); },
     handleMessage(windowId, message, send) {
       if (message.type === 'intent.invoke') return invoke(windowId, message, send);
       if (message.type === 'intent.available') return availability(message, send);
       if (message.type === 'intent.handlers') return handlers(message, send);
     },
+    onWindowDestroyed(windowId) { generations.delete(windowId); },
   };
 }

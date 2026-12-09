@@ -6,42 +6,17 @@
  * plus real navigator.mediaSession integration tests added in Phase 27 Plan 01.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createMediaService, createBrowserMediaBridge } from './media-service.js';
 import type { HostMediaBridge } from './media-service.js';
 import type { NappletMessage } from '@napplet/core';
 import type { MediaAction, MediaMetadata } from '@napplet/nap/media/types';
+import type { ServiceRuntimeContext } from '@kehto/runtime';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 const WINDOW_ID = 'win-media-1';
 
-/**
- * Compose the runtime-level ACL gate in front of the media service.
- * Mirrors the shape of packages/runtime/src/runtime.ts: when the enforce
- * gate denies, the runtime emits a `<type>.error` envelope and never
- * invokes the service. We reproduce that here so the test asserts the
- * exact envelope the napplet will see.
- */
-function dispatchWithEnforcer(
-  enforcer: { check: () => { allowed: boolean; reason?: string } },
-  service: ReturnType<typeof createMediaService>,
-  windowId: string,
-  message: NappletMessage,
-  send: (msg: NappletMessage) => void,
-): void {
-  const decision = enforcer.check();
-  if (!decision.allowed) {
-    const id = (message as NappletMessage & { id?: string }).id ?? '';
-    send({
-      type: `${message.type}.error`,
-      id,
-      error: decision.reason ?? 'denied',
-    } as NappletMessage);
-    return;
-  }
-  service.handleMessage(windowId, message, send);
-}
 
 // Helper: MockMediaSession records every setActionHandler call and lets tests
 // invoke the stored handlers directly to simulate OS media-control clicks.
@@ -101,6 +76,54 @@ function createMockDocument() {
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe('createMediaService', () => {
+  it('approves an exact source-owned session before mutating the media bridge', async () => {
+    const bridge = {
+      setMetadata: vi.fn(), setPlaybackState: vi.fn(), onAction: () => () => {}, setActiveSession: vi.fn(), destroySession: vi.fn(),
+    } satisfies HostMediaBridge;
+    const authorizeOperation = vi.fn(async (_windowId, _operation, _requirements, execute) => ({
+      status: 'executed' as const,
+      value: await execute({ aborted: false, addEventListener() {}, removeEventListener() {} }),
+    }));
+    const service = createMediaService({ hostBridge: bridge });
+    service.onRegistered?.({ authorizeOperation } as unknown as ServiceRuntimeContext);
+
+    service.handleMessage(WINDOW_ID, { type: 'media.session.create', id: 'approved', owner: 'napplet', sessionId: 'owned-media' } as NappletMessage, () => {});
+    await vi.waitFor(() => expect(authorizeOperation).toHaveBeenCalledTimes(1));
+
+    expect(authorizeOperation.mock.calls[0]?.slice(0, 2)).toEqual([WINDOW_ID, 'media.session.create']);
+    expect(authorizeOperation.mock.calls[0]?.[2]).toEqual(expect.arrayContaining([
+      expect.objectContaining({ category: 'interface', domain: 'media' }),
+      expect.objectContaining({ category: 'resource', scope: { kind: 'exact', value: 'owned-media' } }),
+    ]));
+    expect(bridge.setActiveSession).toHaveBeenCalledWith('owned-media', expect.any(Array));
+  });
+
+  it('does not mutate the media bridge after denial and suppresses actions after revocation', async () => {
+    let action: ((sessionId: string, action: MediaAction, value?: number) => void) | undefined;
+    const bridge = {
+      setMetadata: vi.fn(), setPlaybackState: vi.fn(), onAction: (callback: typeof action extends undefined ? never : NonNullable<typeof action>) => { action = callback; return () => {}; }, setActiveSession: vi.fn(), destroySession: vi.fn(),
+    } satisfies HostMediaBridge;
+    const denied = createMediaService({ hostBridge: bridge });
+    denied.onRegistered?.({ authorizeOperation: async () => ({ status: 'denied' }) } as unknown as ServiceRuntimeContext);
+    const deniedMessages: NappletMessage[] = [];
+    denied.handleMessage(WINDOW_ID, { type: 'media.session.create', id: 'denied', owner: 'napplet', sessionId: 'no-mutation' } as NappletMessage, (message) => deniedMessages.push(message));
+    await vi.waitFor(() => expect(deniedMessages).toHaveLength(1));
+    expect(deniedMessages[0]).toMatchObject({ type: 'media.session.create.result', error: 'user-denied' });
+    expect(bridge.setActiveSession).not.toHaveBeenCalled();
+
+    const approved = createMediaService({ hostBridge: bridge });
+    const approve: NonNullable<ServiceRuntimeContext['authorizeOperation']> = async (_windowId, _operation, _requirements, execute) => ({ status: 'executed', value: await execute({ aborted: false, addEventListener() {}, removeEventListener() {} }) });
+    approved.onRegistered?.({ authorizeOperation: approve } as unknown as ServiceRuntimeContext);
+    const sent: NappletMessage[] = [];
+    approved.handleMessage(WINDOW_ID, { type: 'media.session.create', id: 'live', owner: 'napplet', sessionId: 'revoked-media' } as NappletMessage, (message) => sent.push(message));
+    await vi.waitFor(() => expect(sent.map((message) => message.type)).toContain('media.session.create.result'));
+    approved.onPermissionRevoked?.(WINDOW_ID);
+    action?.('revoked-media', 'play');
+    expect(bridge.destroySession).toHaveBeenCalledWith('revoked-media');
+    const delivered = sent.map(message => message.type);
+    expect(delivered).toContain('media.session.ended');
+    expect(sent.at(-1)).toMatchObject({ type: 'media.session.ended', sessionId: 'revoked-media', reason: 'policy' });
+  });
   it('keeps the OS media prime until the last registered session retires', () => {
     const { doc, appended } = createMockDocument();
     const service = createMediaService({ documentTarget: doc });
@@ -123,6 +146,29 @@ describe('createMediaService', () => {
   });
 
   describe('media.session.create', () => {
+    it('ignores cross-window session mutation and destruction', () => {
+      const onSessionUpdate = vi.fn();
+      const onSessionDestroy = vi.fn();
+      const onState = vi.fn();
+      const onCapabilities = vi.fn();
+      const service = createMediaService({ onSessionUpdate, onSessionDestroy, onState, onCapabilities });
+      const owner = vi.fn();
+      service.handleMessage('owner', { type: 'media.session.create', id: 'c1', owner: 'napplet',
+        sessionId: 'owned' } as NappletMessage, owner);
+      service.handleMessage('attacker', { type: 'media.session.update', sessionId: 'owned',
+        metadata: { title: 'stolen' } } as NappletMessage, vi.fn());
+      service.handleMessage('attacker', { type: 'media.state', sessionId: 'owned', status: 'playing' } as NappletMessage, vi.fn());
+      service.handleMessage('attacker', { type: 'media.capabilities', sessionId: 'owned', actions: [] } as NappletMessage, vi.fn());
+      service.handleMessage('attacker', { type: 'media.session.destroy', sessionId: 'owned' } as NappletMessage, vi.fn());
+      expect(onSessionUpdate).not.toHaveBeenCalled();
+      expect(onState).not.toHaveBeenCalled();
+      expect(onCapabilities).not.toHaveBeenCalled();
+      expect(onSessionDestroy).not.toHaveBeenCalled();
+      service.handleMessage('owner', { type: 'media.session.update', sessionId: 'owned',
+        metadata: { title: 'still owned' } } as NappletMessage, owner);
+      expect(onSessionUpdate).toHaveBeenCalledWith('owner', 'owned', { title: 'still owned' });
+    });
+
     it('emits media.session.create.result with matching sessionId', () => {
       const service = createMediaService();
       const sent: NappletMessage[] = [];
@@ -331,6 +377,9 @@ describe('createMediaService', () => {
           states.push({ windowId, sessionId, state });
         },
       });
+      service.handleMessage(WINDOW_ID, {
+        type: 'media.session.create', id: 'create-s1', owner: 'napplet', sessionId: 's1',
+      } as NappletMessage, () => {});
 
       service.handleMessage(WINDOW_ID, { type: 'media.session.create', owner: 'napplet', capabilities: ['play', 'pause', 'next', 'prev', 'seek'], sessionId: 's1', id: 'create' } as NappletMessage, () => {});
 
@@ -365,33 +414,8 @@ describe('createMediaService', () => {
     });
   });
 
-  describe('ACL denial envelope shape (runtime-composed)', () => {
-    it('media.session.create denied by ACL emits media.session.create.error', () => {
-      const service = createMediaService();
-      const sent: NappletMessage[] = [];
-      const denyingEnforcer = {
-        check: () => ({ allowed: false, reason: 'capability_missing: media:control' }),
-      };
-
-      dispatchWithEnforcer(
-        denyingEnforcer,
-        service,
-        WINDOW_ID,
-        {
-          type: 'media.session.create',
-          owner: 'napplet', capabilities: ['play', 'pause', 'next', 'prev', 'seek'],
-          id: 'm-deny',
-          sessionId: 's-deny',
-        } as NappletMessage,
-        (msg) => sent.push(msg),
-      );
-
-      expect(sent).toHaveLength(1);
-      expect((sent[0] as any).type).toBe('media.session.create.error');
-      expect((sent[0] as any).id).toBe('m-deny');
-      expect((sent[0] as any).error).toMatch(/capability_missing|denied|media:control/);
-    });
-  });
+  // ACL denial never reaches this service: the runtime answers on NAP-MEDIA's
+  // own wire. The real path is covered by packages/runtime/src/policy-denials.test.ts.
 });
 
 describe('navigator.mediaSession integration (real mirror path)', () => {
@@ -483,6 +507,19 @@ describe('media.command emission on setActionHandler fire (real push path)', () 
       expect(cmd.action).toBe(napAction);
       if (napAction === 'seek') expect(cmd.value).toBe(42);
     }
+  });
+
+  it('does not pass remote artwork URLs to the browser media metadata surface', () => {
+    const mock = createMockMediaSession();
+    const service = createMediaService({ mediaSessionTarget: mock.target, documentTarget: null });
+
+    service.handleMessage(WINDOW_ID, {
+      type: 'media.session.create', owner: 'napplet', id: 'artwork', sessionId: 'artwork-session',
+      metadata: { title: 'Track', artwork: { url: 'https://untrusted.example/cover.png' } },
+    } as NappletMessage, () => {});
+
+    expect(mock.target.metadata).toMatchObject({ title: 'Track' });
+    expect(mock.target.metadata).not.toHaveProperty('artwork');
   });
 });
 

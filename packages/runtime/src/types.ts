@@ -1,3 +1,4 @@
+import type { LegacyFirewallAdapter } from './legacy-firewall-adapter.js';
 /**
  * types.ts — Runtime adapter interfaces and supporting types.
  *
@@ -7,9 +8,13 @@
 
 import type { EventTemplate, NostrEvent, NostrFilter, NappletMessage } from '@napplet/core';
 import type { Capability } from '@kehto/acl/capabilities';
+import type { PermissionPrincipal } from '@kehto/firewall';
+import type { ServiceHandler } from './service-types.js';
+export type { ServiceHandler, ServiceRuntimeContext } from './service-types.js';
+import type { PermissionAdapter } from './permission-runtime.js';
 // Persistence + cache data types live in a sibling module (file-size budget);
 // imported here for internal use by RuntimeAdapter and re-exported below.
-import type { AclPersistence, FirewallPersistence, FirewallEvent, ManifestPersistence, ShellSecretPersistence, GuidPersistence, StatePersistence } from './persistence-types.js';
+import type { AclPersistence, FirewallEvent, ManifestPersistence, ShellSecretPersistence, GuidPersistence, StatePersistence } from './persistence-types.js';
 
 /**
  * Event emitted on every ACL enforcement check.
@@ -50,10 +55,17 @@ export interface AclCheckEvent {
  *
  * Accepts both NIP-01 array format (legacy) and NIP-5D NappletMessage envelope format.
  *
+ * A transport that knows it could not hand the message over (no bound port,
+ * a closed carrier) MAY return `false` or throw. The runtime uses that signal
+ * only where a NAP forbids silent loss: an undeliverable NAP-INC channel
+ * message closes that channel with a `reason` (NAP-INC, Channel management).
+ * Returning nothing keeps the historical fire-and-forget behavior.
+ *
  * @param windowId - Target napplet's identifier
  * @param msg - NIP-01 message array (e.g., ['EVENT', subId, event]) or NIP-5D envelope
+ * @returns `false` when the message was not handed to the napplet; otherwise `true` or nothing
  */
-export type SendToNapplet = (windowId: string, msg: unknown[] | NappletMessage) => void;
+export type SendToNapplet = (windowId: string, msg: unknown[] | NappletMessage) => boolean | void;
 
 /** Handle returned by relay pool subscriptions. */
 export interface RelaySubscriptionHandle {
@@ -66,10 +78,28 @@ export interface RelaySubscriptionHandle {
  */
 export interface RelayPoolAdapter {
   /**
+   * Execute a subscription against the already-approved relay destination
+   * snapshot. New adapters must implement this method; `subscribe` remains
+   * only for source compatibility with adapters awaiting migration.
+   */
+  subscribeToRelays?(
+    relayUrls: readonly string[],
+    filters: NostrFilter[],
+    callback: (item: NostrEvent | 'EOSE') => void,
+  ): RelaySubscriptionHandle;
+
+  /**
+   * Publish only to an already-approved relay destination snapshot. New
+   * adapters must implement this method; `publish` remains compatibility-only.
+   */
+  publishToRelays?(relayUrls: readonly string[], event: NostrEvent): void | Promise<void>;
+
+  /**
    * Subscribe to events from relays matching the given filters.
    * The callback receives either 'EOSE' (end of stored events) or a NostrEvent.
    * Returns a handle that can cancel the subscription.
    */
+  /** @deprecated Implement subscribeToRelays so the runtime can preserve approved targets. */
   subscribe(
     filters: NostrFilter[],
     callback: (item: NostrEvent | 'EOSE') => void,
@@ -82,6 +112,7 @@ export interface RelayPoolAdapter {
    * Async adapters return a promise that settles only after the transport has
    * accepted or rejected the publish.
    */
+  /** @deprecated Implement publishToRelays so the runtime can preserve approved targets. */
   publish(event: NostrEvent): void | Promise<void>;
 
   /** Select relay URLs appropriate for the given filters. */
@@ -377,6 +408,8 @@ export interface CompatibilityReport {
  * Created after a successful identity establishment (AUTH handshake or NIP-5D origin registration).
  */
 export interface SessionEntry {
+  /** Host-verified catalog/artifact identity; wire identity claims are never accepted. */
+  readonly permissionPrincipal?: PermissionPrincipal;
   /**
    * @deprecated NIP-5D: AUTH keypair no longer exists. Empty string for NIP-5D sessions.
    * Kept for backward compatibility during legacy support period.
@@ -417,7 +450,7 @@ export interface PendingUpdate {
 /** Callback invoked when a pending update is set or cleared. */
 export type PendingUpdateNotifier = (windowId: string) => void;
 
-/** External ACL entry — used in shell commands (shell:acl-get etc.). */
+/** External ACL entry, as host ACL tooling reads it. */
 export interface AclEntryExternal {
   pubkey: string;
   /** Verified napplet identifier. */
@@ -434,9 +467,20 @@ export interface AclEntryExternal {
   extensions?: Record<string, boolean>;
 }
 
-// Service attachment contracts live in service-types.ts (kept separate for size).
-export type { ServiceHandler, ServiceRegistry, ServiceRuntimeContext } from './service-types.js';
-import type { ServiceRegistry } from './service-types.js';
+/**
+ * Registry of services available to napplets.
+ * Keys select exact wire domains for direct routing (e.g., 'notify').
+ * Metadata/attachment alone does not expose a domain. Custom domains require
+ * ServiceHandler.messageCapabilities and explicit host domain authorization.
+ *
+ * @example
+ * ```ts
+ * const services: ServiceRegistry = {
+ *   notify: notificationHandler,
+ * };
+ * ```
+ */
+export type ServiceRegistry = Record<string, ServiceHandler>;
 
 /**
  * Optional runtime configuration overrides. When provided via
@@ -493,6 +537,8 @@ export interface RuntimeConfigOverrides {
  * ```
  */
 export interface RuntimeAdapter {
+  /** Scoped approval adapters. Hosts migrate together with source principal registration. */
+  permissions?: PermissionAdapter;
   /** Send a NIP-01 message to a napplet by windowId. */
   sendToNapplet: SendToNapplet;
 
@@ -579,20 +625,23 @@ export interface RuntimeAdapter {
   /**
    * ACL policy for identities with no stored entry. When omitted, `'permissive'`
    * unless persisted state stores another. When set, it replaces the persisted
-   * policy on load and keeps stored entries.
+   * policy on load and keeps stored entries. With `permissions` set it's a ceiling:
+   * an approval can't exceed what the ACL denies, and no prompt is shown for it.
    */
   aclDefaultPolicy?: 'permissive' | 'restrictive';
 
   /**
-   * Firewall config persistence (save/load firewall config).
-   * When absent, firewall config is in-memory only and resets on reload.
+   * Explicit legacy behavioral adapter from @kehto/rate-limit/legacy.
+   * When absent, no legacy temporal controls are installed.
    * Only the config is persisted; ephemeral counters are never stored.
+   * Legacy gate only: with `permissions` set, use `permissions.persistence`.
    */
-  firewallPersistence?: FirewallPersistence;
+  legacyFirewall?: LegacyFirewallAdapter;
 
   /**
    * Called on every firewall evaluation that results in an audit-level decision
    * (flag, block, or prompt). When absent, firewall decisions are not audited.
+   * Legacy gate only: with `permissions` set, use `permissions.onRateLimit`.
    */
   onFirewallEvent?: (event: FirewallEvent) => void;
 
@@ -626,8 +675,10 @@ export interface RuntimeAdapter {
 
   /**
    * Optional service extensions. Shell/host registers service handlers here
-   * for static initialization. Services can also be added dynamically via
-   * runtime.registerService(). Keys select exact domains (e.g., 'notify').
+   * for static initialization. The runtime copies this object once at
+   * creation; a handler added to it later is not routed. Add or remove
+   * services afterwards with runtime.registerService() and
+   * runtime.unregisterService(). Keys select exact domains (e.g., 'notify').
    * Outside built-in domains, handlers also need messageCapabilities and an
    * explicit isDomainAllowed grant. Hosts own each extension's NAP contract,
    * payload validation, and pre-execution browser namespace binding.

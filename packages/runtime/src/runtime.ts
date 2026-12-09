@@ -1,18 +1,22 @@
 
 import { createDispatch, type NappletMessage, type NostrEvent, type NapHandler, type NapDomain } from '@napplet/core';
-import type { Capability } from '@kehto/acl/capabilities';
-import type { Observation } from '@kehto/firewall';
+import { ALL_CAPABILITIES, type Capability } from '@kehto/acl/capabilities';
+import { permissionLimits } from '@kehto/firewall';
+import type { PermissionRequirement } from '@kehto/firewall';
 
 import type {
-  RuntimeAdapter, ConsentHandler, FirewallEvent,
-  ServiceHandler, ServiceRegistry, ServiceInfo,
+  RuntimeAdapter, ConsentHandler,
+  ServiceHandler, ServiceRegistry, ServiceInfo, ServiceRuntimeContext,
 } from './types.js';
 import { createServiceExtensionRouter } from './service-extensions.js';
 import { createServiceRuntimeContext } from './service-context.js';
-import { notifyServiceWindowDestroyed } from './service-dispatch.js';
+import { createWindowDestroyTracker, notifyServicePermissionRevoked, type WindowDestroyTracker } from './service-dispatch.js';
 import { createSessionRegistry, type SessionRegistry } from './session-registry.js';
 import { createAclState, type AclStateContainer } from './acl-state.js';
-import { createFirewallState, type FirewallStateContainer } from './firewall-state.js';
+import type { LegacyFirewallAdapter } from './legacy-firewall-adapter.js';
+import { createFirewallGate, createDenialResponse, createLegacyIgnoredWarning } from './legacy-firewall-gate.js';
+import { createPermissionRuntime, type RuntimePermissions } from './permission-runtime.js';
+import type { ApprovalOutcome, ApprovalSignal } from './approval-coordinator.js';
 import { createManifestCache, type ManifestCache } from './manifest-cache.js';
 import { createReplayDetector, type ReplayDetector } from './replay.js';
 import { createEventBuffer, RING_BUFFER_SIZE, type EventBuffer, type SubscriptionEntry } from './event-buffer.js';
@@ -25,7 +29,6 @@ import { createRuntimeDomainHandlers, type RuntimeDomainHandlers } from './domai
 import {
   createCanonicalDomainResult,
   createIntentPolicyDenial,
-  createLlmErrorResult,
   isIdentityOrThemeMessage,
 } from './domain-results.js';
 
@@ -42,6 +45,8 @@ import {
  * ```
  */
 export interface Runtime {
+  /** Scoped permission management when the host supplies approval adapters. */
+  readonly permissions?: RuntimePermissions;
   /**
    * Handle an incoming NIP-5D NappletMessage envelope from a napplet.
    * The caller is responsible for identifying the source (windowId).
@@ -87,12 +92,53 @@ export interface Runtime {
   unregisterService(name: string): void;
 
   /**
+   * Report whether this runtime currently routes an exact service domain.
+   *
+   * The runtime copies `RuntimeAdapter.services` once at creation, so a handler
+   * added to that object later is not routed until `registerService()` runs.
+   * Hosts read this before exposing a domain so advertisement cannot outrun
+   * routing.
+   *
+   * @param name - Exact domain name (e.g., 'webrtc')
+   * @returns true while a handler is registered for the name
+   * @example
+   * ```ts
+   * runtime.registerService('webrtc', handler);
+   * runtime.hasService('webrtc'); // true
+   * ```
+   */
+  hasService(name: string): boolean;
+
+  /**
    * Clean up all state associated with a napplet window.
    * Removes subscriptions, pending state, and notifies service handlers.
+   * Services hear `onWindowDestroyed` at most once per session registration,
+   * even when `sessionRegistry.unregister` or a repeated call retires it too.
+   * With the permission runtime the source is retired; without it, a source
+   * that keeps dispatching is live again and its next destroy notifies.
    *
    * @param windowId - The window to clean up
    */
   destroyWindow(windowId: string): void;
+
+  /**
+   * Return the NAP-INC endpoint identifier of a live registered window.
+   *
+   * The identifier is opaque, runtime-assigned on first use, stable until that
+   * registration is replaced or unregistered, and never reused. It is the
+   * `sender`/`peer` other napplets see and the only valid `inc.channel.open`
+   * target. Handing it to another napplet is a host peer selection: do that
+   * only for a peer the host means to make addressable.
+   *
+   * @param windowId - Internal window identity of the registered napplet
+   * @returns The endpoint identifier, or undefined without a live endpoint
+   *
+   * @example
+   * ```ts
+   * const target = runtime.getIncEndpointId('window-2');
+   * ```
+   */
+  getIncEndpointId(windowId: string): string | undefined;
 
   /** Access the identity registry (for shell adapter to read napplet session state). */
   readonly sessionRegistry: SessionRegistry;
@@ -100,8 +146,8 @@ export interface Runtime {
   /** Access the ACL state container. */
   readonly aclState: AclStateContainer;
 
-  /** Access the firewall state container, so hosts can set policy, rate budgets and the burst guard. */
-  readonly firewallState: FirewallStateContainer;
+  /** Explicit legacy policy adapter, absent unless supplied by the host. */
+  readonly legacyFirewall: LegacyFirewallAdapter | undefined;
 
   /** Access the manifest cache. */
   readonly manifestCache: ManifestCache;
@@ -115,6 +161,7 @@ type RuntimeNapHandlers = RuntimeDomainHandlers & {
 };
 
 type RuntimeInstanceContext = {
+  permissions?: ReturnType<typeof createPermissionRuntime>;
   hooks: RuntimeAdapter;
   serviceRegistry: ServiceRegistry;
   registeredServices: Map<string, ServiceInfo>;
@@ -124,9 +171,10 @@ type RuntimeInstanceContext = {
   incRuntime: IncRuntime;
   sessionRegistry: SessionRegistry;
   aclState: AclStateContainer;
-  firewallState: FirewallStateContainer;
+  firewallState: LegacyFirewallAdapter | undefined;
   manifestCache: ManifestCache;
   consentHandlerRef: { current: ConsentHandler | null };
+  windowDestroys: WindowDestroyTracker;
   handleMessage: Runtime['handleMessage'];
   extensions: ReturnType<typeof createServiceExtensionRouter>;
   builtInDomains: ReadonlySet<string>;
@@ -189,189 +237,6 @@ function createNapEnvelopeDispatcher(handlers: RuntimeNapHandlers): (windowId: s
   };
 }
 
-/**
- * Compute the UTF-8 byte length of a string without TextEncoder (ES2022-safe).
- * Mirrors the same helper in state-handler.ts to avoid cross-file import.
- */
-function utf8ByteLength(str: string): number {
-  let bytes = 0;
-  for (let i = 0; i < str.length; i++) {
-    const c = str.charCodeAt(i);
-    if (c < 0x80) bytes += 1;
-    else if (c < 0x800) bytes += 2;
-    else if (c < 0xd800 || c >= 0xe000) bytes += 3;
-    else { i++; bytes += 4; } // surrogate pair
-  }
-  return bytes;
-}
-
-/**
- * Extract kind and byte-size from a message envelope (publish-style ops only).
- * Guards against malformed envelopes — returns undefined fields on any failure.
- *
- * @param envelope - Incoming NappletMessage envelope.
- * @returns `{ kind?, size? }` — both optional; undefined when not a publish-style op.
- */
-function extractKindSize(envelope: NappletMessage): { kind?: number; size?: number } {
-  const ev = (envelope as NappletMessage & { event?: unknown }).event;
-  if (typeof ev !== 'object' || ev === null) return {};
-  const kind = typeof (ev as { kind?: unknown }).kind === 'number'
-    ? (ev as { kind: number }).kind
-    : undefined;
-  let size: number | undefined;
-  try {
-    size = utf8ByteLength(JSON.stringify(ev));
-  } catch { /* malformed event — size stays undefined */ }
-  return { kind, size };
-}
-
-/**
- * Build a normalized Observation from a message envelope and runtime context.
- * The runtime owns the clock (Date.now()); the pure engine never reads it.
- * Focus is sourced exclusively via getFocusContext (FOCUS-01) — never napplet-self-reported.
- * When getFocusContext is absent, defaults to `{ focused: true }` (safe relax-only default).
- *
- * @param envelope        - Incoming NappletMessage envelope.
- * @param windowId        - Source napplet window identifier.
- * @param senderCap       - Resolved sender capability string (or null).
- * @param sessionRegistry - Used to resolve dTag and registeredAt for the window.
- * @param getFocusContext  - Optional shell-supplied focus query hook.
- * @returns A complete Observation ready for evaluate().
- */
-function buildObservation(
-  envelope: NappletMessage,
-  windowId: string,
-  senderCap: string | null,
-  sessionRegistry: SessionRegistry,
-  getFocusContext?: RuntimeAdapter['getFocusContext'],
-): Observation {
-  const now = Date.now();
-  const entry = sessionRegistry.getEntryByWindowId(windowId);
-  const napplet = entry?.dTag ?? '';
-  const initElapsedMs = now - (entry?.registeredAt ?? now);
-  const focus = getFocusContext?.(windowId) ?? { focused: true };
-  const opClass = senderCap ?? envelope.type;
-  const { kind, size } = extractKindSize(envelope);
-  return {
-    napplet,
-    opClass,
-    kind,
-    size,
-    initElapsedMs,
-    // `windowId` comes from the host's source-bound session lookup, never the
-    // napplet message envelope. Trusted register() calls retire this key's
-    // previous startup budget; ordinary messages cannot reset it.
-    initKey: windowId,
-    focused: focus.focused,
-    msSinceFocusGain: focus.msSinceFocusGain,
-    now,
-  };
-}
-
-/** Configuration for createFirewallGate. */
-interface FirewallGateConfig {
-  firewallState: FirewallStateContainer;
-  sessionRegistry: SessionRegistry;
-  hooks: RuntimeAdapter;
-  fireConsent: (windowId: string, napplet: string) => void;
-}
-
-/**
- * Create the firewall gate closure to inject into createMessageHandler.
- * Returns 'dispatch' to allow the message through or 'drop' to reject it.
- *
- * Decision→action mapping (RUNTIME-01, RUNTIME-04, POLICY-02):
- *   - reject → error envelope + drop (no dispatch)
- *   - prompt → error envelope + fireConsent + drop (ask path)
- *   - pass + flag → onFirewallEvent audit + dispatch
- *   - pass (ignore/allow) → dispatch (no audit)
- *
- * @param config - Gate configuration (firewallState, sessionRegistry, hooks, fireConsent).
- * @returns A gate function `(windowId, envelope, senderCap) => 'dispatch' | 'drop'`.
- */
-function createFirewallGate(config: FirewallGateConfig): (windowId: string, envelope: NappletMessage, senderCap: string | null, respond?: boolean) => 'dispatch' | 'drop' {
-  const { firewallState, sessionRegistry, hooks, fireConsent } = config;
-
-  return function firewallGate(windowId: string, envelope: NappletMessage, senderCap: string | null, respond = true): 'dispatch' | 'drop' {
-    const obs = buildObservation(envelope, windowId, senderCap, sessionRegistry, hooks.getFocusContext);
-    const result = firewallState.evaluate(obs);
-    const { decision, action, ruleId, reason } = result;
-    const napplet = obs.napplet;
-    const opClass = obs.opClass;
-
-    if (decision === 'reject' || decision === 'prompt') {
-      if (!respond) {
-        // Extension error contracts are host-owned; do not invent wire replies.
-        hooks.onFirewallEvent?.({ windowId, napplet, opClass, decision, action, ruleId, reason, message: envelope } as FirewallEvent);
-        if (decision === 'prompt') fireConsent(windowId, napplet);
-        return 'drop';
-      }
-      const intentDenial = createIntentPolicyDenial(envelope);
-      if (intentDenial) {
-        hooks.sendToNapplet(windowId, intentDenial);
-        hooks.onFirewallEvent?.({ windowId, napplet, opClass, decision, action, ruleId, reason, message: envelope } as FirewallEvent);
-        if (decision === 'prompt') fireConsent(windowId, napplet);
-        return 'drop';
-      }
-
-      const canonicalResult = createCanonicalDomainResult(envelope);
-      if (canonicalResult) {
-        hooks.sendToNapplet(windowId, canonicalResult);
-        hooks.onFirewallEvent?.({ windowId, napplet, opClass, decision, action, ruleId, reason, message: envelope } as FirewallEvent);
-        if (decision === 'prompt') fireConsent(windowId, napplet);
-        return 'drop';
-      }
-
-      const denial = createDenialResponse(envelope, `firewall: ${reason}`);
-      if (denial) hooks.sendToNapplet(windowId, denial);
-
-      hooks.onFirewallEvent?.({ windowId, napplet, opClass, decision, action, ruleId, reason, message: envelope } as FirewallEvent);
-
-      if (decision === 'prompt') {
-        // POLICY-02: reject current message AND fire async consent prompt
-        fireConsent(windowId, napplet);
-      }
-      return 'drop';
-    }
-
-    // decision === 'pass'
-    if (action === 'flag') {
-      // RUNTIME-04: flag → audit + dispatch (message is NOT dropped)
-      hooks.onFirewallEvent?.({ windowId, napplet, opClass, decision, action, ruleId, reason, message: envelope } as FirewallEvent);
-    }
-    return 'dispatch';
-  };
-}
-
-function denialResponseType(envelope: NappletMessage): string | null {
-  if (envelope.type.startsWith('intent.')) return null;
-  if (envelope.type.startsWith('storage.')) return `${envelope.type}.result`;
-  if (envelope.type === 'inc.subscribe' || envelope.type === 'inc.channel.open') {
-    return `${envelope.type}.result`;
-  }
-  if (envelope.type.startsWith('inc.')) return null;
-  return `${envelope.type}.error`;
-}
-
-function createDenialResponse(envelope: NappletMessage, error: string): NappletMessage | null {
-  const id = (envelope as NappletMessage & { id?: string }).id ?? '';
-  if (envelope.type.startsWith('llm.')) {
-    // NAP-LLM: a declared capability does not guarantee authorization; the
-    // shaped failure is `unsupported`, never a bare string on an `.error` wire.
-    return createLlmErrorResult(envelope, 'unsupported', `Request denied: ${error}`) ?? null;
-  }
-  if (envelope.type === 'outbox.query') {
-    return {
-      type: 'outbox.query.result',
-      id,
-      events: [],
-      error,
-    } as NappletMessage;
-  }
-  const type = denialResponseType(envelope);
-  return type ? { type, id, error } as NappletMessage : null;
-}
-
 function createMessageHandler(
   hooks: RuntimeAdapter,
   sessionRegistry: SessionRegistry,
@@ -379,6 +244,8 @@ function createMessageHandler(
   dispatchNapEnvelope: (windowId: string, envelope: NappletMessage) => void,
   serviceRouting: { builtInDomains: ReadonlySet<string>; extensions: ReturnType<typeof createServiceExtensionRouter> },
   firewallGate: (windowId: string, envelope: NappletMessage, senderCap: string | null) => 'dispatch' | 'drop',
+  windowDestroys: WindowDestroyTracker,
+  permissions?: ReturnType<typeof createPermissionRuntime>,
 ): Runtime['handleMessage'] {
   return (windowId: string, msg: unknown): void => {
     if (typeof msg !== 'object' || msg === null || Array.isArray(msg) || !('type' in msg) || typeof msg.type !== 'string') return;
@@ -388,12 +255,24 @@ function createMessageHandler(
     // Only source-bound sessions may dispatch. The browser adapter registers
     // trusted creation identity independently of the optional NAP-SHELL exchange.
     if (!sessionRegistry.getEntryByWindowId(windowId)) return;
+    if (permissions && !permissions.isSourceActive(windowId)) return;
+    // A source still dispatching after a cleanup destroy gets its next destroy too (#498).
+    windowDestroys.dispatching(windowId);
     const domain = envelope.type.slice(0, dotIdx);
     if (!serviceRouting.builtInDomains.has(domain)) {
       serviceRouting.extensions.handleMessage(windowId, envelope);
       return;
     }
     if (hooks.isDomainAllowed && !hooks.isDomainAllowed(windowId, domain)) return;
+    // The migrated LINK service validates its exact destination before invoking
+    // shared approval/rate coordination. Unknown methods cannot trigger prompts.
+    if (hooks.permissions && domain === 'link') {
+      if (envelope.type === 'link.open') dispatchNapEnvelope(windowId, envelope);
+      return;
+    }
+    // Configured hosts cannot expose a built-in interface merely by setting an
+    // environment flag. Startup admission supplies the corresponding grant.
+    if (permissions && !permissions.hasInterface(windowId, domain)) return;
     if (isIdentityOrThemeMessage(envelope) && !createCanonicalDomainResult(envelope)) return;
 
     const caps = resolveCapabilitiesNap(envelope);
@@ -419,11 +298,57 @@ function createMessageHandler(
       }
     }
 
-    const verdict = firewallGate(windowId, envelope, caps.senderCap);
-    if (verdict === 'drop') return;
+    // Storage and INC are runtime-owned; CONFIG's service has no operation
+    // authorizer. Charge their shared temporal budget here. Coordinated services
+    // charge at their validated execution boundary, never twice at dispatch.
+    const cleanup = envelope.type === 'inc.unsubscribe' || envelope.type === 'inc.channel.close' || envelope.type === 'config.unsubscribe';
+    // NAP-INC 005a70f Channel management: "After open, the runtime MUST NOT
+    // re-authorize individual channel messages", and a limit "MUST NOT silently
+    // drop a channel message". Established traffic is unbudgeted here (#547);
+    // `inc.channel.open` stays charged.
+    const establishedChannel = isEstablishedIncChannelTraffic(envelope.type);
+    if (permissions && !cleanup && !establishedChannel && (domain === 'storage' || domain === 'inc' || domain === 'config')) {
+      // NAP-INC 005a70f requires actual channel lists; NAP-CONFIG bed9cb5b
+      // requires snapshots/schema ACKs but defines no budget-denial wire.
+      // Observe those reads/registrations until the specs define one;
+      // do not invent errors or replace a mandatory snapshot with empty data.
+      const observe = envelope.type === 'inc.channel.list' || envelope.type === 'config.get'
+        || envelope.type === 'config.subscribe' || envelope.type === 'config.registerSchema';
+      const source = sessionRegistry.getEntryByWindowId(windowId);
+      const failure = permissions.charge(windowId, envelope.type, observe ? 'observe' : 'enforce');
+      // A host diagnostic may synchronously retire or replace the source.
+      if (sessionRegistry.getEntryByWindowId(windowId) !== source || !permissions.isSourceActive(windowId)) return;
+      if (failure) {
+        // NAP-STORAGE 4f4cf0ca and NAP-INC 005a70f permit correlated
+        // error results for exactly these requests. Fire-and-forget stays silent.
+        if (envelope.type === 'storage.get' || envelope.type === 'storage.set'
+          || envelope.type === 'storage.remove' || envelope.type === 'storage.keys'
+          || envelope.type === 'inc.subscribe' || envelope.type === 'inc.channel.open') {
+          const error = failure === 'busy' ? 'rate limit exceeded' : 'permission budget unavailable';
+          const denial = createDenialResponse(envelope, error);
+          if (denial) hooks.sendToNapplet(windowId, denial);
+        }
+        return;
+      }
+    }
+
+    // The legacy Firewall gate remains only for hosts without the coordinator;
+    // it cannot become a second approver for configured hosts.
+    if (!permissions && !establishedChannel) {
+      const verdict = firewallGate(windowId, envelope, caps.senderCap);
+      if (verdict === 'drop') return;
+    }
 
     dispatchNapEnvelope(windowId, envelope);
   };
+}
+
+/**
+ * Report whether a message is traffic on an already-open NAP-INC channel.
+ * Membership established at `inc.channel.open` is its only authorization.
+ */
+function isEstablishedIncChannelTraffic(type: string): boolean {
+  return type === 'inc.channel.emit' || type === 'inc.channel.broadcast';
 }
 
 function createInjectedEvent(hooks: RuntimeAdapter, topic: string, payload: unknown): NostrEvent {
@@ -442,15 +367,33 @@ function createInjectedEvent(hooks: RuntimeAdapter, topic: string, payload: unkn
 function createRuntimeInstance(context: RuntimeInstanceContext): Runtime {
   const {
     aclState, firewallState, eventBuffer, hooks, incRuntime, manifestCache, registeredServices,
-    replayDetector, serviceRegistry, sessionRegistry, subscriptions, consentHandlerRef, extensions,
+    replayDetector, serviceRegistry, sessionRegistry, subscriptions, consentHandlerRef, extensions, windowDestroys,
   } = context;
   const undeclaredServiceConsents = new Set<string>();
   const attachedServices = new Map<string, ServiceHandler>();
+  const serviceLifetimes = new Map<string, object>();
 
   function attachService(name: string, handler: ServiceHandler): void {
     attachedServices.set(name, handler);
+    const lifetime = {};
+    serviceLifetimes.set(name, lifetime);
+    const serviceContext = createServiceRuntimeContext(context, name, handler);
+    // An x- handler authorizes only on windows its context can see, and only for
+    // its own domain; it cannot ask for another domain's grants.
+    const scoped = name.startsWith('x-');
+    const boundContext: ServiceRuntimeContext = context.permissions ? Object.freeze({ ...serviceContext,
+      maxPermissionRequirements: permissionLimits(hooks.permissions).maxRequirements,
+      authorizeOperation<T>(windowId: string, operation: string, requirements: readonly PermissionRequirement[],
+        execute: (signal: ApprovalSignal) => T | Promise<T>, signal?: ApprovalSignal): Promise<ApprovalOutcome<T>> {
+        if (scoped && (serviceContext.resolveDTag(windowId) === undefined
+          || !Array.isArray(requirements) || requirements.some((item) => item?.domain !== name))) {
+          return Promise.resolve({ status: 'denied' });
+        }
+        return context.permissions!.run(windowId, operation, requirements, () => serviceLifetimes.get(name) === lifetime, execute, 'operation', signal);
+      },
+    }) : serviceContext;
     try {
-      handler.onRegistered?.(createServiceRuntimeContext(context, name, handler));
+      handler.onRegistered?.(boundContext);
     } catch {
       // A failed optional attachment leaves the service safely context-free.
     }
@@ -460,6 +403,7 @@ function createRuntimeInstance(context: RuntimeInstanceContext): Runtime {
     const handler = attachedServices.get(name);
     if (!handler) return;
     attachedServices.delete(name);
+    serviceLifetimes.delete(name);
     try {
       handler.onUnregistered?.();
     } catch {
@@ -477,12 +421,13 @@ function createRuntimeInstance(context: RuntimeInstanceContext): Runtime {
       eventBuffer.bufferAndDeliver(createInjectedEvent(hooks, topic, payload), null);
     },
     destroy(): void {
+      context.permissions?.destroy();
       extensions.destroy();
       registeredServices.clear();
       for (const name of attachedServices.keys()) detachService(name);
       manifestCache.persist();
       aclState.persist();
-      firewallState.persist();
+      firewallState?.persist();
       replayDetector.clear();
       subscriptions.clear();
       incRuntime.clear();
@@ -493,6 +438,7 @@ function createRuntimeInstance(context: RuntimeInstanceContext): Runtime {
       consentHandlerRef.current = handler;
     },
     registerService(name: string, handler: ServiceHandler): void {
+      context.permissions?.cancelPending();
       registeredServices.delete(name);
       detachService(name);
       serviceRegistry[name] = handler;
@@ -504,11 +450,14 @@ function createRuntimeInstance(context: RuntimeInstanceContext): Runtime {
       attachService(name, handler);
     },
     unregisterService(name: string): void {
+      context.permissions?.cancelPending();
       registeredServices.delete(name);
       detachService(name);
       delete serviceRegistry[name];
     },
+    hasService: (name: string): boolean => registeredServices.has(name) && Object.hasOwn(serviceRegistry, name),
     destroyWindow(windowId: string): void {
+      context.permissions?.close(windowId);
       extensions.destroyWindow(windowId);
       for (const [key] of subscriptions) {
         if (key.startsWith(`${windowId}:`)) {
@@ -517,13 +466,50 @@ function createRuntimeInstance(context: RuntimeInstanceContext): Runtime {
         }
       }
       incRuntime.destroyWindow(windowId);
-      notifyServiceWindowDestroyed(windowId, serviceRegistry);
+      windowDestroys.destroyed(windowId);
+    },
+    getIncEndpointId(windowId: string): string | undefined {
+      return incRuntime.endpointId(windowId);
     },
     get sessionRegistry() { return sessionRegistry; },
     get aclState() { return aclState; },
-    get firewallState() { return firewallState; },
+    get legacyFirewall() { return firewallState; },
+    get permissions() { return context.permissions?.management; },
     get manifestCache() { return manifestCache; },
   };
+}
+
+function createRuntimePermissions(
+  hooks: RuntimeAdapter, sessionRegistry: SessionRegistry, aclState: AclStateContainer,
+  subscriptions: Map<string, SubscriptionEntry>, serviceRegistry: ServiceRegistry, getIncRuntime: () => IncRuntime | null,
+  revokeExtension: (windowId: string) => void,
+) {
+  return createPermissionRuntime({
+    adapter: hooks.permissions!,
+    createId: () => hooks.crypto.randomUUID(),
+    getSession: (windowId) => sessionRegistry.getEntryByWindowId(windowId),
+    focused: (windowId) => hooks.getFocusContext?.(windowId).focused ?? true,
+    allowed(windowId, requirements, phase) {
+      const entry = sessionRegistry.getEntryByWindowId(windowId);
+      if (!entry || aclState.isBlocked('', entry.dTag, entry.aggregateHash)) return false;
+      return requirements.every((requirement) => {
+        if (phase === 'operation' && requirement.category === 'interface'
+          && hooks.isDomainAllowed && !hooks.isDomainAllowed(windowId, requirement.domain)) return false;
+        if (requirement.category === 'interface') return true;
+        const capability = resolveCapabilitiesNap({ type: requirement.operation }).senderCap;
+        return !capability || aclState.check('', entry.dTag, entry.aggregateHash, capability as Capability);
+      });
+    },
+    invalidate(windowId) {
+      const windows = windowId === undefined ? sessionRegistry.getAllEntries().map((entry) => entry.windowId) : [windowId];
+      for (const id of windows) {
+        revokeExtension(id);
+        revokeRelaySubscriptions({ hooks, serviceRegistry, subscriptions }, id);
+        getIncRuntime()?.revokeWindow(id);
+        notifyServicePermissionRevoked(id, serviceRegistry);
+      }
+    },
+  });
 }
 
 /**
@@ -543,16 +529,31 @@ export function createRuntime(hooks: RuntimeAdapter): Runtime {
   const subscriptions = new Map<string, SubscriptionEntry>();
   const serviceRegistry: ServiceRegistry = { ...hooks.services };
   const registeredServices = createRegisteredServices(serviceRegistry);
-  const firewallState = createFirewallState(hooks.firewallPersistence);
+  const warnLegacyIgnored = hooks.permissions ? createLegacyIgnoredWarning() : undefined;
+  if (hooks.onFirewallEvent || hooks.legacyFirewall) warnLegacyIgnored?.();
+  const firewallState = hooks.permissions ? undefined : hooks.legacyFirewall;
   let extensions: ReturnType<typeof createServiceExtensionRouter> | undefined;
-  const sessionRegistry = createSessionRegistry(hooks.onPendingUpdate, (windowId) => {
-    firewallState.resetInitBudget(windowId);
-    extensions?.destroyWindow(windowId);
-  });
+  let permissions: ReturnType<typeof createPermissionRuntime> | undefined;
   let incRuntime: IncRuntime | null = null;
+  // NAP-INC: a replacement or removed registration is a different endpoint.
+  // Its identifier, channels, and subscriptions end with it.
+  // kehto/web#498: services hear one destroy per registration, whichever teardown path runs.
+  const windowDestroys = createWindowDestroyTracker(serviceRegistry, !!hooks.permissions);
+  const sessionRegistry = createSessionRegistry(hooks.onPendingUpdate, (windowId) => {
+    incRuntime?.retireEndpoint(windowId);
+    firewallState?.resetInitBudget(windowId);
+    extensions?.destroyWindow(windowId);
+    permissions?.retire(windowId);
+    windowDestroys.registered(windowId);
+  }, (windowId) => {
+    incRuntime?.retireEndpoint(windowId);
+    permissions?.retire(windowId);
+    if (hooks.permissions) windowDestroys.destroyed(windowId);
+  });
   const aclState = createAclState(hooks.aclPersistence, hooks.aclDefaultPolicy ?? 'permissive', (mutation) => {
     for (const entry of sessionRegistry.getAllEntries()) {
       if (entry.dTag === mutation.dTag && entry.aggregateHash === mutation.aggregateHash) {
+        permissions?.cancelWindow(entry.windowId);
         for (const [serviceName, service] of Object.entries(serviceRegistry)) {
           const capability = mutation.type === 'block' ? null : mutation.capability;
           // x- services hear only blocks and their own capabilities.
@@ -590,8 +591,8 @@ export function createRuntime(hooks: RuntimeAdapter): Runtime {
       napplet,
       pubkey: '',
       resolve: (allowed: boolean): void => {
-        firewallState.setPolicy(napplet, allowed ? 'allow' : 'deny');
-        firewallState.persist();
+        firewallState?.setPolicy(napplet, allowed ? 'allow' : 'deny');
+        firewallState?.persist();
       },
     });
   };
@@ -618,6 +619,11 @@ export function createRuntime(hooks: RuntimeAdapter): Runtime {
     onAclCheck: hooks.onAclCheck,
   });
 
+  if (hooks.permissions) {
+    permissions = createRuntimePermissions(hooks, sessionRegistry, aclState, subscriptions, serviceRegistry, () => incRuntime,
+      (windowId) => extensions?.revokeWindow(windowId));
+  }
+
   incRuntime = createIncRuntime(
     hooks,
     sessionRegistry,
@@ -637,16 +643,21 @@ export function createRuntime(hooks: RuntimeAdapter): Runtime {
   );
 
   aclState.load();
-  firewallState.load();
+  firewallState?.load();
   manifestCache.load();
 
   const domainHandlers = createRuntimeDomainHandlers({ hooks, serviceRegistry, sessionRegistry, aclState });
   const napHandlers: RuntimeNapHandlers = {
     relay: createRelayHandler({ hooks, serviceRegistry, subscriptions, eventBuffer, replayDetector,
+      getSource: (windowId) => permissions && !permissions.isSourceActive(windowId) ? undefined : sessionRegistry.getEntryByWindowId(windowId),
       canReadRelay(windowId) {
         const entry = sessionRegistry.getEntryByWindowId(windowId);
         return !!entry && aclState.check('', entry.dTag, entry.aggregateHash, 'relay:read');
       },
+      ...(permissions ? { maxPermissionRequirements: permissionLimits(hooks.permissions).maxRequirements } : {}),
+      authorizeOperation: permissions ? (windowId, operation, requirements, execute, signal) =>
+        permissions.run(windowId, operation, requirements,
+          () => !!sessionRegistry.getEntryByWindowId(windowId), execute, 'operation', signal) : undefined,
     }),
     identity: createIdentityHandler({ hooks, serviceRegistry }),
     count: createCountHandler({ hooks, serviceRegistry }),
@@ -658,14 +669,9 @@ export function createRuntime(hooks: RuntimeAdapter): Runtime {
   const builtInDomains = new Set([...Object.keys(napHandlers), 'shell', 'signer']);
   extensions = createServiceExtensionRouter({
     hooks, services: serviceRegistry, registrations: registeredServices,
-    sessions: sessionRegistry, acl: aclState, enforce: enforceNap, firewall: firewallGate,
-    pushAdmitted(windowId) {
-      const entry = sessionRegistry.getEntryByWindowId(windowId);
-      const policy = entry ? firewallState.getConfig().napplets[entry.dTag]?.policy : undefined;
-      return !!entry && policy !== 'deny' && policy !== 'ask';
-    },
+    sessions: sessionRegistry, acl: aclState, enforce: enforceNap, firewall: firewallGate, permissions,
   });
-  const handleMessage = createMessageHandler(hooks, sessionRegistry, enforceNap, dispatchNapEnvelope, { builtInDomains, extensions }, firewallGate);
+  const handleMessage = createMessageHandler(hooks, sessionRegistry, enforceNap, dispatchNapEnvelope, { builtInDomains, extensions }, firewallGate, windowDestroys, permissions);
 
   return createRuntimeInstance({
     hooks,
@@ -680,8 +686,10 @@ export function createRuntime(hooks: RuntimeAdapter): Runtime {
     firewallState,
     manifestCache,
     consentHandlerRef,
+    windowDestroys,
     handleMessage,
     extensions,
+    permissions,
     builtInDomains,
   });
 }

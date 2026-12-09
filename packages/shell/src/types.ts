@@ -16,7 +16,7 @@ export type { SessionEntry, NappKeyEntry } from '@kehto/runtime';
 // Import Capability type locally for use in this file's shell-specific types
 import type { ShellExtension } from './shell-extensions.js';
 import type { NostrEvent, NostrFilter, NappletMessage } from '@napplet/core';
-import type { Capability, FirewallEvent, FirewallPersistence, RuntimeConfigOverrides, ServiceHandler, ServiceRegistry } from '@kehto/runtime';
+import type { Capability, FirewallEvent, LegacyFirewallAdapter, PermissionAdapter, RuntimeConfigOverrides, ServiceHandler, ServiceRegistry } from '@kehto/runtime';
 import type { NappletMessageTarget, OriginIdentity } from './origin-registry.js';
 
 // Re-export service types so shell consumers can still import from @kehto/shell
@@ -24,7 +24,7 @@ import type { NappletMessageTarget, OriginIdentity } from './origin-registry.js'
 export type { ServiceHandler, ServiceRegistry };
 
 // Re-export the firewall hook payloads named by ShellAdapter.
-export type { FirewallEvent, FirewallPersistence };
+export type { FirewallEvent, LegacyFirewallAdapter };
 
 /**
  * ACL entry controlling what a napplet pubkey is permitted to do.
@@ -352,6 +352,7 @@ export interface UnroutedMessageInfo {
  * - `second-load` — the iframe loaded a second document (navigation or reload).
  * - `port-closed` — the bound port closed or failed to deserialize a message.
  * - `deferred-overflow` — too many envelopes were waiting on `filterNappletMessage` deferral.
+ * - `nested-context` — a napplet running under the experimental nested-context lock held a child browsing context.
  * - `host` — the host revoked the binding itself.
  */
 export type NappletRevocationReason =
@@ -361,6 +362,7 @@ export type NappletRevocationReason =
   | 'second-load'
   | 'port-closed'
   | 'deferred-overflow'
+  | 'nested-context'
   | 'host';
 
 /**
@@ -427,6 +429,8 @@ export interface ShellEnvironment {
  * ```
  */
 export interface ShellAdapter {
+  /** Shared runtime approval UI/storage and temporal adapters. */
+  permissions?: PermissionAdapter;
   relayPool: RelayPoolHooks;
   relayConfig: RelayConfigHooks;
   windowManager: WindowManagerHooks;
@@ -498,20 +502,23 @@ export interface ShellAdapter {
   /** Called on every ACL enforcement check. Both allows and denials are reported. */
   onAclCheck?: (event: AclCheckEvent) => void;
   /**
-   * Stores firewall config across reloads. Without it, firewall config stays in
-   * memory and resets when the bridge is recreated. Counters are never stored.
+   * Supplies optional legacy behavioral controls. Its config persistence belongs to
+   * the supplied adapter. Without an adapter no temporal limits are installed.
+   * Legacy gate only: with `permissions` set, grants use `permissions.persistence`.
    */
-  firewallPersistence?: FirewallPersistence;
+  legacyFirewall?: LegacyFirewallAdapter;
   /**
    * Called when the runtime firewall flags, rejects or prompts for a message, so
    * a host can show the user what was refused. Passing messages without a flag
-   * are not reported.
+   * are not reported. Legacy gate only: with `permissions` set, the approval UI
+   * sees refusals and `permissions.onRateLimit` reports budget events.
    */
   onFirewallEvent?: (event: FirewallEvent) => void;
   /**
    * Reports whether a napplet window has focus. Without it, every window counts
    * as focused, so `unfocusedMultiplier` never applies. Focus only scales rate
-   * budgets and never blocks a message by itself.
+   * budgets and never blocks a message by itself. The legacy gate and the
+   * `permissions` budgets both use it.
    *
    * @param windowId - The napplet window to query
    * @returns Current focus state and optional milliseconds since focus was gained
@@ -556,6 +563,14 @@ export interface ShellAdapter {
    * Spec gap: NAP docs don't define a request that a host holds or drops. A
    * dropped request gets no reply, and a deferred one gets its reply on release.
    *
+   * One exception is defined: NAP-INC (napplet/naps `005a70f`, Channel
+   * management) says a runtime "MUST NOT silently drop a channel message", and
+   * that a limit closes the channel with a `reason` for both endpoints. A
+   * filter that returns `drop` for `inc.channel.emit` or `inc.channel.broadcast`
+   * is such a silent drop, and Kehto does not close the channel for it. To
+   * stop a napplet's channel traffic, `defer` it or end its channels with
+   * `ShellBridge.revokeNapplet`.
+   *
    * @param windowId - The napplet window that sent the envelope
    * @param message - The envelope received on the bound port
    * @returns The decision for this envelope
@@ -568,11 +583,15 @@ export interface ShellAdapter {
    * Returns identity metadata for originRegistry.register(). Returning null
    * means "not NIP-5D / skip registration".
    */
-  onNip5dIframeCreate?: (windowId: string) => { dTag: string; aggregateHash: string } | null;
+  onNip5dIframeCreate?: (windowId: string) => OriginIdentity | null;
   /**
    * Optional service extensions. Each key is a service name (e.g., 'audio',
    * 'notifications'). Napplets discover available services via kind 29010
    * service discovery events.
+   *
+   * The runtime copies this object when `createShellBridge()` runs. A handler
+   * added later is neither routed nor advertised until it is also registered
+   * with `bridge.runtime.registerService()`.
    *
    * @example
    * ```ts
@@ -612,7 +631,9 @@ export interface ShellAdapter {
    * with nothing granted. When omitted, the policy is `'permissive'` unless
    * persisted ACL state stores another one. When set, it replaces the policy in
    * persisted state on load. Stored entries are kept as they are, so a host
-   * moving to `'restrictive'` should clear entries it no longer trusts.
+   * moving to `'restrictive'` should clear entries it no longer trusts. With
+   * `permissions` set it's a ceiling: an approval can't exceed what the ACL denies,
+   * and no prompt is shown for it.
    */
   aclDefaultPolicy?: 'permissive' | 'restrictive';
 }

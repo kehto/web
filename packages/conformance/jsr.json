@@ -1,0 +1,33 @@
+{
+  "name": "@kehto/conformance",
+  "version": "0.2.1",
+  "license": "MIT",
+  "nodeModulesDir": "auto",
+  "exports": {
+    ".": "./src/index.ts",
+    "./kehto-target": "./src/kehto-target.ts",
+    "./mutations": "./src/mutations.ts",
+    "./cli": "./src/cli.ts"
+  },
+  "imports": {
+    "@kehto/nip": "jsr:@kehto/nip@^0.8.1",
+    "@kehto/runtime": "jsr:@kehto/runtime@^0.32.0",
+    "@kehto/shell": "jsr:@kehto/shell@^0.37.1",
+    "@napplet/core": "jsr:@napplet/core@^0.46.0",
+    "@napplet/nap": "jsr:@napplet/nap@^0.45.1",
+    "nostr-tools": "npm:nostr-tools@^2.23.3",
+    "@kehto/services": "jsr:@kehto/services@^0.36.1"
+  },
+  "publish": {
+    "include": [
+      "src/**/*.ts",
+      "README.md",
+      "jsr.json"
+    ],
+    "exclude": [
+      "src/**/*.test.ts",
+      "src/**/*.spec.ts",
+      "src/catalog/nap-type-fields.ts"
+    ]
+  }
+}

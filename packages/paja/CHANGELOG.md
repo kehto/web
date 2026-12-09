@@ -1,5 +1,480 @@
 # @kehto/paja
 
+## 0.41.3
+
+### Patch Changes
+
+- fd2d435: The realm locks (`experimental.nestedContextLock` / `resourceHintLock`) no longer crash napplets that register their own Trusted Types policy. The locked CSP admits only `trusted-types default`, so Svelte 5's unguarded `trustedTypes.createPolicy('svelte-trusted-html', …)` threw at module load and the napplet never mounted. After registering `default`, the prelude now pins a stand-in `createPolicy` on `TrustedTypePolicyFactory.prototype` and the `trustedTypes` instance: for any name but `default` it returns a frozen policy whose `createHTML` / `createScript` / `createScriptURL` run the napplet's callback and return a plain string, so every sink write still passes through Kehto's `default` policy. The CSP directive is unchanged. A napplet policy's output is now a string (`trustedTypes.isHTML` is `false` for it), and a napplet policy named `default` is still refused. Paja picks this up through its bundled shell.
+- Updated dependencies [fd2d435]
+  - @kehto/shell@0.37.1
+
+## 0.41.2
+
+### Patch Changes
+
+- 1beab37: Move the host line to `@napplet/core` 0.46.0 / `@napplet/nap` 0.45.1 (napplet/web#372, the NAP-INC chase to napplet/naps#162 @ `005a70f`). Every `@napplet/core` peer range now ends at `<0.47.0`; `@napplet/nap` ranges and all peer floors are unchanged. Core 0.46.0 removes the shell command keys (`STREAM_*`, `KEYBINDS_*`, `WM_FOCUSED_WINDOW_CHANGED`) from `TOPICS`, which `@kehto/shell` re-exports, so those keys are gone for hosts that install core 0.46 (`KEHTO_INC_SHELL_TOPICS_RETIRED`). No Kehto code read them and the INC wire is unchanged.
+- Updated dependencies [1beab37]
+- Updated dependencies [1beab37]
+- Updated dependencies [1beab37]
+  - @kehto/runtime@0.32.0
+  - @kehto/shell@0.37.0
+  - @kehto/services@0.36.1
+  - @kehto/acl@0.20.8
+  - @kehto/firewall@0.11.1
+
+## 0.41.1
+
+### Patch Changes
+
+- 03fb0dc: Treat a verified launcher's `paja.intent.launcher.*` message that arrives before its NIP-5D handoff as a bootstrap fault. The frame is now revoked and removed. Before, the message was dropped while Paja kept waiting for a hello.
+- Updated dependencies [03fb0dc]
+  - @kehto/shell@0.36.1
+
+## 0.41.0
+
+### Minor Changes
+
+- 4df71f7: Split the sidebar's "Multiplayer providers" panel into **ContextVM providers** (CVM discovery and saved families) and **Multiplayer signaling** (`soy-rtc/1` profile, relays, STUN/TURN). Add `simulation.cvm.registry` so config files can pin CVM families without a signaling profile. `simulation.multiplayer.registry` still works but is deprecated and warns `[PAJA_MULTIPLAYER_REGISTRY]` once per page load; an empty `registry: []` is ignored quietly.
+
+  Type change: `PajaMultiplayerConfig.registry` is now optional (and `@deprecated`), and `normalizePajaMultiplayer` omits it when empty. Hosts that read `config.registry` directly need a `?? []` fallback.
+
+### Patch Changes
+
+- a478f5d: The message log now gives NAP-INTENT's `invoke rejected` its own badge: `rejected (policy or handler)`. NAP-INTENT (napplet/naps master @ 377bf939) uses that one code for a firewall denial and for other rejections, such as an unauthorized explicit handler or a target that refuses delivery. Paja used to badge it `failed, not a denial`, which was wrong whenever the firewall had in fact denied the invoke. The text alone can't tell the two cases apart, so the badge names both instead of claiming either (kehto/web#523).
+
+## 0.40.0
+
+### Minor Changes
+
+- 3181ac1: Static Paja can now use an optional resource proxy that you run yourself. Without one it reads resources directly and drops private destinations it can see in the URL. A proxy adds DNS-time private-IP checks, hop-by-hop redirect approval, and reads from hosts that don't send CORS headers. `kehto paja resource-proxy --allow-origin <origin> --port <port>` (or `startPajaResourceProxy`) starts a standalone NAP-RESOURCE proxy that reuses Paja's DNS-pinned transport, so the mandatory DNS-time private-IP checks from napplet/naps#80 @ ae5b9c6 still apply.
+
+  - **What the proxy enforces:** the existing size and time caps, and handing each redirect hop back to the browser.
+  - **Who can use it:** only allowlisted origins over CORS, including the preflight. It refuses to start without an allowlist.
+  - **Pointing static Paja at it:** set `PAJA_RESOURCE_PROXY_URL` when building the Pages artifact (or pass `resourceProxyUrl` to `createPajaRuntimeHostConfig`), or enter the URL in the new **Resource proxy (optional)** sidebar field. Napplets can't set it.
+  - **Browser behaviour:** it sends no cookies to a remote proxy, and it treats a 404 as `not-found` only when the proxy marks it as the upstream reply.
+  - **New setting:** `server.resourceProxyPreflightMaxAgeSeconds` controls the preflight cache.
+
+  An origin allowlist isn't authentication. Treat the proxy as an open fetch proxy limited to public addresses, and rate-limit it if you expose it.
+
+### Patch Changes
+
+- 3181ac1: Images load again in the static Paja build (`/web/paja/`). It used to send every `https` and `blossom` read to a `/__kehto/resource` server proxy that a static host doesn't have, so every image came back `not-found`. Without a proxy, static Paja now fetches resources directly from the browser, with no cookies and no referrer, and drops destinations it can tell are private from the URL. That covers `localhost`, `.local` and similar names, names without a dot, private or reserved IP literals, and redirects that end on one. Blossom bytes are still hash-checked. NAP-RESOURCE (napplet/naps#80 @ ae5b9c6) asks for DNS-time private-IP checks, which a browser can't make for its own fetches, so a public-looking name that resolves to a private address isn't caught. That is a recorded spec gap. The Paja server and its proxy now share one public-address check.
+
+## 0.39.1
+
+### Patch Changes
+
+- 1624a3b: Paja no longer freezes when a napplet reads from hundreds of relays. The message log and the Events panel used to re-render for every message and every relay receipt. Each message-log render rebuilt up to 120 rows and forced a layout, and each Events render rebuilt every relay row and author chip. A feed following many authors produces thousands of those within seconds, and that froze the host for close to a minute. Logged data still updates immediately, but each panel now re-renders at most once per animation frame. On a synthetic load of 700 authors across 128 relays, half the notes now reach the napplet in 2.8 s instead of 26 s.
+
+## 0.39.0
+
+### Minor Changes
+
+- 8095c0b: Paja can now find NAP-INTENT handlers that you haven't opened yet. When no installed app handles an invoke (for example Feed's `napplet:note/open`), Paja shows **No installed app opens this** instead of rejecting straight away. **Search for apps** asks your configured relays for manifests whose `i` tag is the exact convention, and it also looks up the request's `handlerHint` coordinate. The results are listed under **Not installed yet**. Picking one runs the ordinary verified pointer load, installs it, and delivers the intent. Nothing is searched until you click, and nothing is installed until you pick. Search results are never shown to napplets. A new **App handlers** sidebar section lists the installed handlers for each archetype, with **Make default**, **Forget default**, and **Uninstall**. The new `intent.discoveryLimit` setting (20 by default, 1–200) caps how many results are offered per search (kehto/web#523).
+
+### Patch Changes
+
+- Updated dependencies [8095c0b]
+  - @kehto/services@0.36.0
+  - @kehto/shell@0.36.0
+
+## 0.38.0
+
+### Minor Changes
+
+- 5a5aefb: Bound NAP-CVM work per authenticated endpoint. `createCvmService` takes a new
+  `concurrency: { maxInFlight, maxQueued }` option (defaults: 8 running, 32 queued
+  per endpoint) covering `cvm.discover`, `cvm.request`, and `cvm.registry.*`.
+  Queued time counts against the request deadline (`relay timeout`), work past
+  both limits is refused with `policy denied`, and one endpoint's backlog never
+  delays another's. Slots return on result, error, timeout, `cvm.close`,
+  revocation, window destroy, and disposal.
+
+  Behavior changes for `@kehto/services` hosts: `cvm.close` now completes that
+  endpoint's pending and queued operations for the server with `session closed`
+  before acknowledging; `cvm.request` validates `timeoutMs` before admission; the
+  transport always receives the remaining `timeoutMs` and an abort signal; and a
+  session is recorded when a request is handed to the transport, so failed
+  requests no longer strand a transport session and relay hold.
+
+  Paja reads the limits from `simulation.cvm.concurrency`.
+
+- affae5e: Take the NAP-CVM registry types from `@napplet/core` 0.42.0 and retire Kehto's local copies (kehto/web#441). Checked against NAP-CVM PR #31 at `28cf1bdb5c6412bfbfcecb79a5a5121e18376f2f`.
+
+  - `@kehto/services` re-exports `CvmRegistrySelector`, `CvmRegistryEntry`, `CvmRegistryTool` and `CvmRegistryCallOptions` from core under the same names, and adds `CvmRegistryOptions` and `CvmRegistryQuery`. `CvmRegistrySelector` is now core's union, so an empty `{}` selector no longer type-checks (the runtime already rejected it). `CvmRegistryFamily` stays Kehto's host configuration type.
+  - `@kehto/mocks`: `MockCvmRegistryEntry` extends core's `CvmRegistryEntry`.
+  - Breaking peer change: `@kehto/services`, `@kehto/mocks`, `@kehto/paja` and `@kehto/cli` now need `@napplet/core` `>=0.42.0 <0.43.0`. Install `@napplet/core@^0.42.0` (and `@napplet/nap@^0.41.0` if you want the matching bindings) when upgrading.
+  - All host packages admit `@napplet/core` 0.42.x and `@napplet/nap` 0.41.x; `@kehto/acl`, `@kehto/firewall`, `@kehto/runtime` and `@kehto/shell` keep their existing floors.
+  - The injected string-family adapter and its `KEHTO_CVM_FAMILY_SELECTOR` warning are unchanged. `@napplet/nap` 0.41.0 does not translate string-family calls, so napplets built against older bindings still rely on it.
+
+- c1a0f12: Keep the shell URL away from napplets and close CSP-exempt resource hints (kehto/web#381).
+
+  - `@kehto/shell` adds `denyNappletReferrer`, `renderNappletReferrerPolicyMeta`, `renderNappletHostBase`, `hasNappletReferrerPolicy` and `hasNappletReferrerPolicyMeta`. A `srcdoc` napplet otherwise reads the host URL from `document.referrer` and, query and fragment included, from `document.baseURI`. `ShellBridge.observeFrame` warns once when a frame has no `referrerpolicy="no-referrer"` or its host page has no referrer meta.
+  - New opt-in experimental flag `resourceHintLock`: rejects `<link rel="dns-prefetch" | "preconnect" | "prerender">` on every string sink and attribute writer (browsers act on these outside the napplet CSP), with `assertNappletHasNoResourceHint` / `nappletMarkupHasResourceHint` for static markup. It shares the Trusted Types `default` policy with `nestedContextLock`.
+  - `nestedContextLock` now removes `XSLTProcessor`, rejects namespace-prefixed frame tags and inspects `DOMParser.parseFromString` results; XSLT, prefixed XML and DTD-entity XML all minted child frames past the lock in Chromium, Firefox and WebKit, and the bridge revokes a locked napplet whose Window holds a child frame (new `NappletRevocationReason` `nested-context`; `observeFrame` takes `{ nestedContextLock }` for hosts that prepare the srcdoc themselves).
+  - `@kehto/paja` sets the referrer meta, a `<base href="./">` and per-frame `referrerpolicy`, and applies the resource-hint lock whenever its nested-context lock resolves on, refusing napplets that ship a static hint link.
+
+- c182b29: Add an OpenAI Responses dialect (`protocol: 'openai-responses'`, `POST <baseUrl>/responses`) to the HTTP LLM provider, with streaming, tool calls, reasoning summaries, an `openai-responses` preset and an opt-in `responses.profile: 'chatgpt-sign-in'` endpoint option for subscription-backed access tokens. The dialect is stateless (`store: false`, full history each turn). Paja accepts connections saved with the new protocol.
+- dee1aeb: Report a pointer whose manifest is gone as "not found (N answered, M failed)" instead of a relay connection failure when some relays answered EOSE, with a new `PajaPointerNotFoundError`. For an addressable `nevent` whose event was replaced, Paja now offers the author's current `naddr` coordinates as a user choice (`findPajaPointerReplacements`); nothing loads until the user picks one, and that load is fully re-verified.
+- 93fcaa4: Every Paja timeout, interval, cap and abuse bound is now a user-changeable default. A
+  top-bar **Settings** dialog with one tab per group, generated from the new settings registry (the single file holding every default), edits them and
+  persists overrides per host origin (`kehto:paja:settings.v1`). Config files accept a
+  validated `settings` block: server-scope keys apply to the CLI/server process and
+  browser-scope keys seed the host page. Bounds keep abuse guards on and security floors
+  raise-only. New exports: `PAJA_SETTING_DEFINITIONS`, `getPajaSetting`,
+  `setActivePajaSettings`, `normalizePajaSettings`, `normalizePajaConfigSettings`,
+  `createPajaSettingsStore` and related types. The LLM vault now persists the iterations
+  its unlocked key was derived with.
+- ffa9726: Load a `--target-url` napplet that requires `resource` as a network-isolated snapshot instead of refusing it. The frame gets the fetched `index.html` under the closed CSP with no dev origin, so `window.napplet.resource` is exposed with direct network denied, as NAP-RESOURCE requires. The CLI, `GET /__kehto/target-network.json`, and the message log say which mode a target runs in and which references will not load. Adds `planTargetNetwork`, `findExternalAssetReferences`, `PAJA_TARGET_RESOURCE_HINT`, and `PajaServer.inspectTargetNetwork()`.
+- 8d8c27c: Carry NAP-WEBRTC byte payloads. `createWebrtcService` gains a `sendBytes` hook that receives the decoded bytes; the service rejects non-canonical base64 with `invalid request`, answers `payload too large` above the session's `maxPayloadBytes` (now enforced for `webrtc.send` too, on the serialized payload), drops non-canonical peer `bytes` events, and still answers `unsupported` without the hook. `encodeWebrtcBytes` / `decodeWebrtcBytes` are exported. Paja's default WebRTC controller sends `sendBytes` as one binary data-channel message, delivers incoming binary as `bytes` events, and reports `maxPayloadBytes`; the `soy-rtc/1` multiplayer profile stays JSON-only. The conformance Kehto target now supports `sendBytes`, and the WebRTC fixture checks that non-canonical bytes are rejected.
+
+### Patch Changes
+
+- d9e4118: Make the Firewall's requirement and grant caps host policy (kehto/web#514).
+
+  - `PermissionPolicyOptions` gains `maxRequirements` (default
+    `MAX_PERMISSION_REQUIREMENTS`, 128) and `maxGrants` (default
+    `MAX_PERMISSION_GRANTS`, 2048). `permissionLimits()` validates them against
+    `MAX_PERMISSION_REQUIREMENTS_CEILING` (1024) and
+    `MAX_PERMISSION_GRANTS_CEILING` (16384) and throws a `RangeError` otherwise.
+  - `PermissionAdapter` accepts both; the approval coordinator validates them when
+    it is built, and services see the first as
+    `ServiceRuntimeContext.maxPermissionRequirements`.
+  - `ApprovalFailure` gains `capacity`: a full grant table is reported as host
+    capacity, not a denial. OUTBOX and runtime `relay.*` answer it with
+    `approval capacity reached` (kehto/web#513).
+  - OUTBOX plans and COUNT size themselves to the configured `maxRequirements`;
+    `createRelayPoolOutboxRouter` takes `maxRelayOrigins` for its coverage selection.
+  - Paja exposes `firewall.maxRequirements` (2–1024) and `firewall.maxGrants`
+    (64–16384) in its Firewall settings group; they apply on reload.
+
+- 63d0254: Keep the Firewall grant table bounded and fair (kehto/web#513). A default-rule `allow` no longer writes a session grant: the rule is consulted on every check, `RuntimePermissions.rulesChanged()` closes live work admitted under old rules, and `DEFAULT_RULE_GRANT_PREFIX` / `isRuleGrant` are deprecated. Each napplet holds at most `maxGrantsPerPrincipal` grants (default 512, new Paja setting `firewall.maxGrantsPerNapplet`), and `admitPermissionGrants` makes room by evicting the oldest session grants before refusing; persistent and once grants are never evicted.
+- 8b72f3b: Stop assuming `crypto.randomUUID()` exists outside the shell's own call sites. Browsers omit it on non-localhost plain HTTP while still exposing `crypto.getRandomValues()`.
+
+  - `@kehto/shell` exports `randomUUID`, the secure host UUID helper: native `crypto.randomUUID()` when present, otherwise a UUID v4 from 16 `crypto.getRandomValues()` bytes, and an explicit error when neither exists.
+  - `@kehto/services` uses the same policy for default upload ids, browser media resource-read ids, and CVM registry JSON-RPC ids. The uncaught `crypto.randomUUID is not a function` is gone.
+  - `@kehto/paja` uses the shell helper for frame-admission `instanceId`, intent-launcher window ids and correlations, and NIP-46 request ids.
+
+  No wire change. `crypto.subtle` is still unavailable on non-localhost HTTP, so upload, CVM, and other digest paths do not start working there.
+
+- 5146f60: Move the host line to `@napplet/core` 0.44.0 / `@napplet/nap` 0.43.0 (kehto/web#496). Checked NAP-MEDIA PR #10 at `7806f438530251fce5129f8e6239d6b642278759`, NAP-WEBRTC PR #59 at `fb4dd6f0e6294e1837733d2af61931e3e114bd97` and NAP-RESOURCE PR #80 at `ae5b9c64ab8a4d8909f288829a01e99d6bd713bc`.
+
+  - All host packages admit `@napplet/core` up to 0.44.x and `@napplet/nap` up to 0.43.x, and develop and build on that line. Other peer floors are unchanged.
+  - Breaking peer change for `@kehto/mocks`: it now needs `@napplet/core` `>=0.44.0 <0.45.0` and `@napplet/nap` `>=0.43.0 <0.44.0`. The NAP-WEBRTC mock uses the packaged `WebrtcSession` (delivery fields, `maxPayloadBytes`) and `WebrtcEvent` (`bytes`, `stats`) directly, and `MockMediaPlaybackState` is now the packaged `MediaState`, which carries `reason`.
+  - `@kehto/shell`: the injected `window.napplet.webrtc` gains `sendBytes(sessionId, bytes)`, which sends `webrtc.sendBytes` and settles on `webrtc.sendBytes.result` (rejecting with the shell's error, such as `unsupported`). Before this, `@napplet/nap` 0.43's `webrtcSendBytes` hit a missing method. The deprecated positional `media.sendCommand(id, action, value, reason)` and `media.onCommand(id, (action, value, reason) => ...)` now carry `reason`, as nap 0.43 passes it; their `KEHTO-MEDIA-*` warnings are unchanged.
+  - `@kehto/services`: the media and WebRTC handlers type `media.session.ended` and `webrtc.sendBytes` with the packaged messages. Wire behavior is unchanged; `webrtc.sendBytes` still answers `unsupported`.
+  - `@kehto/conformance`: the operation inventory is regenerated from `@napplet/nap` 0.43.0, so `catalog/package-drift` passes for the pinned media and WebRTC drafts.
+
+- 7d3f35d: Move the host line to `@napplet/core` 0.45.0 / `@napplet/nap` 0.45.0 (kehto/web#518). Checked NAP-CVM PR #31 at `28cf1bdb5c6412bfbfcecb79a5a5121e18376f2f`, NAP-INTENT at master `377bf939c6c906817084b43dd21d424de646dbc2`, NAP-RESOURCE PR #80 at `ae5b9c64ab8a4d8909f288829a01e99d6bd713bc` and NAP-UPLOAD PR #33 at `f5cc981e527e2cc1572793a7a6e5082e5271ac49`.
+
+  - All host packages admit `@napplet/core` and `@napplet/nap` up to 0.45.x, and develop and build on that line. No peer floor moves.
+  - Breaking type change for `@kehto/services`: `CvmDiscoverResultMessage` is now a union of `CvmDiscoverSuccessResultMessage` (`servers` required) and `CvmDiscoverErrorResultMessage` (`error` only), both exported, matching NAP-CVM's Error Handling and nap 0.45. A value with both `servers` and `error` no longer type-checks. The wire is unchanged.
+  - `@kehto/services`, `@kehto/runtime`, `@kehto/mocks`: `intent.available.result` and `intent.handlers.result` failures (invalid archetype, catalog unavailable, policy denial) now carry an empty `availability` (`available: false`, no candidates) or `handlers: []` beside `error`, as the NAP-INTENT wire table requires.
+  - `@kehto/shell`: the injected `cvm.discover` rejects a success reply without a `servers` list (`cvm.discover.result missing servers`) instead of resolving `[]`.
+  - `@kehto/conformance`: the inventory is regenerated from nap 0.45.0, which clears the CVM and INTENT rows of `catalog/package-field-drift`. `upload.upload.result` `result` is recorded as a NAP-UPLOAD table-versus-Error-Handling contradiction (napplet/naps#33) and reports `spec-gap`. `upload.info.result` / `upload.status.result` still fail as package drift.
+
+- acdb7c5: Stop reporting relay failures as denials. Relays fail from time to time on
+  Nostr, and NAP-OUTBOX has codes for that.
+
+  - `@kehto/services`: an approved `outbox.subscribe`, `outbox.query`, or
+    `outbox.getEvent` whose relay planning fails now answers
+    `relay list unavailable` (or the network reason the router names) instead of
+    `policy denied`, and asks for no approval. A transport throw inside an approved
+    operation is a network reason too. `policy denied` is kept for an approval that
+    did not execute, a revoked approval, a relay-gate refusal, and a router that
+    cannot plan. A failing NIP-65 loader now falls back to `fallbackRelays` in
+    `planRead`/`resolveRelays`/`planPublish` instead of rejecting. Planned reads
+    settle once every relay sends EOSE, skip a relay whose subscribe throws, and
+    mark partial results `incomplete: true` (`relay timeout` when none answers).
+    Planned subscriptions keep running on the relays that attached. A publish no
+    relay accepts is `relay timeout` instead of `publish denied`; a declined
+    signer stays `publish denied`; an empty publish plan is
+    `relay list unavailable`. A subscription cancelled after it opened is now
+    released.
+  - `@kehto/runtime`: a relay that throws while an approved `relay.*` operation
+    runs reports `relay subscription failed` / `publish failed` /
+    `relay query failed` instead of `relay authorization unavailable or denied`.
+    A subscription that fails after it opened is now retired, so no late event
+    or EOSE follows its `relay.closed`.
+  - `@kehto/paja`: `publishToRelays` rejects with `publish denied` when the user
+    declines, so a declined OUTBOX publish is no longer indistinguishable from a
+    relay failure.
+    Paja's message log now highlights every failed shell reply (`*.error`,
+    results with `error` or `ok: false`, and `*.closed` with a `reason`), and
+    badges a refusal as `denied` and anything else as `failed, not a denial`.
+
+- 2d646ed: Keep large relay plans approvable within one Firewall request (kehto/web#455).
+  An `outbox.subscribe` for a 709-follow timeline used to close with
+  `policy denied` even under a default allow, because its plan named more relay
+  origins than a request may carry.
+
+  - `@kehto/firewall` exports `MAX_PERMISSION_REQUIREMENTS` (128), re-exported by
+    `@kehto/runtime`. The cap itself is unchanged.
+  - OUTBOX read plans contact at most 127 relay origins. The reference router
+    picks a larger plan's relays by author coverage, deterministically and with
+    napplet hints last, and the service bounds any router's plan before approval.
+    Approval names each origin once. Unusable relay URLs are skipped instead of
+    failing the plan, and a read that left an author without relays is
+    `incomplete: true` (NAP-OUTBOX napplet/naps#32 at `8865f73d`).
+  - An OUTBOX publish keeps every required own/inbox relay. When those cannot fit
+    one approval it fails before signing with `too many relays`, never a denial;
+    only explicit `options.relays` extras are trimmed.
+  - Runtime `relay.*` approval names each origin once, and a host plan over the
+    cap fails with `too many relays` instead of a denial. COUNT does the same with
+    `too-expensive` (NAP-COUNT napplet/naps#69 at `9353a0c6`).
+  - The browser approval prompt shows the origins of one mediated operation as a
+    single "contact N origins" row listing the exact origins. Groups up to
+    `openOriginLimit` (a new `createBrowserApprovalUi` option, default
+    `DEFAULT_PROMPT_OPEN_ORIGINS` = 5) start open; Paja exposes it as the
+    `firewall.promptOpenOrigins` setting.
+
+- b796f2f: Signer connect, switch and disconnect no longer reload the napplet frame. Paja pushes NAP-IDENTITY `identity.changed` to loaded napplets (`pubkey: ""` when the identity is cleared), once per real pubkey change. A frame is reloaded only when the signer change adds a domain it declared (for example `webrtc`) or removes one it was admitted, since NIP-5D needs a fresh injection for that.
+- 30a019c: An admitted frame Paja retires (revoked grant, tightened rule, closed tab, launch superseded by a reload) now goes through `ShellBridge.revokeNapplet(windowId, 'host')` instead of only unregistering its origin. The bridge drops the port binding, cached shell environment and nested-context lock for that window along with the runtime session, services get `onWindowDestroyed`, and the retire is logged as `paja.napplet.retired` so `paja.napplet.revoked` keeps meaning a revoke the shell found NIP-5D evidence for.
+- 261eacf: Require destination operation authority before napplet-supplied relay hints open
+  network connections. Runtime scoped subscriptions and its existing query hint
+  extension now reject unapproved legacy hint execution, validate WebSocket URLs,
+  and detach filters and destination plans before approval waits. Revocation and
+  source replacement prevent stale subscription execution and delivery.
+
+  Standalone OUTBOX requests with explicit relay hints now require a permission-enabled
+  runtime and immutable planning. Its default router rejects unconfigured local/private
+  destinations and malformed or credential-bearing URLs. Host-configured development
+  relays remain supported. Paja rejects trailing-dot private hostnames too.
+  Planned OUTBOX publishing carries its operation cancellation signal through
+  signing and rechecks it before transport, preventing a revoked hinted fanout.
+  It plans the complete own-outbox/inbox/hint union and preserves required targets
+  in host-only metadata, so explicit hint success cannot mask a required inbox failure
+  (reported as `relay timeout`, a relay outcome rather than a denial). Planned publishes
+  now resolve `toInboxes` recipients into the approved destinations instead of
+  publishing only to the signer's own relays.
+  Custom planners must include required destinations for requested own/inbox fanout.
+
+  Unhinted legacy host routing remains temporarily available with documented,
+  bounded migration warnings. Relay network approval does not authorize NIP-42
+  signing; hosts must keep automatic-authentication pools out of napplet-directed
+  traffic.
+
+  The retained noncanonical query relay field warns once per runtime on authorized
+  use with `KEHTO_COMPAT_RELAY_QUERY_HINT`, naming scoped subscribe as its replacement.
+
+- 9033fe8: Stop answering message types the owning NAP does not define. NIP-5D
+  (nostr-protocol/nips#2303) says they "MUST be silently ignored", which also
+  prevents capability probing.
+
+  - `@kehto/services`: `notify`, `keys`, `serial`, `ble`, `common`, `lists` and
+    `webrtc` no longer reply `<type>.error` / `Unknown <domain> method`. `notify`
+    no longer sends `notify.controls` for an unknown type. A `webrtc.stats`
+    request gets no reply, because NAP-WEBRTC defines `stats` only as a pushed
+    event. `webrtc.sendBytes` still returns `unsupported`.
+  - `@kehto/runtime`: `storage.clear` and other unknown `storage.*` types no
+    longer get an error result, and an ACL or firewall denial of an unknown type
+    sends nothing in any domain (only `cvm.*` was silent before). New
+    `createUnrecognizedTypeDiagnostic()` warns the host once per domain/type as
+    `[KEHTO_UNRECOGNIZED_MESSAGE_TYPE]`, at most 16 types per instance, without
+    payloads.
+  - `@kehto/paja`: the multiplayer `cvm` stub no longer answers unknown types
+    with `unsupported`.
+
+  Known types with malformed payloads keep their NAP's failure results.
+
+- Updated dependencies [99353c6]
+- Updated dependencies [63d0254]
+- Updated dependencies [639f193]
+- Updated dependencies [d9e4118]
+- Updated dependencies [55f6633]
+- Updated dependencies [707904c]
+- Updated dependencies [5a5aefb]
+- Updated dependencies [477f51d]
+- Updated dependencies [b68a4bd]
+- Updated dependencies [affae5e]
+- Updated dependencies [ac84db4]
+- Updated dependencies [985b474]
+- Updated dependencies [63d0254]
+- Updated dependencies [8b72f3b]
+- Updated dependencies [54035cf]
+- Updated dependencies [dccda68]
+- Updated dependencies [91ca6af]
+- Updated dependencies [73207d1]
+- Updated dependencies [c45f223]
+- Updated dependencies [7ab22de]
+- Updated dependencies [0c5f6f8]
+- Updated dependencies [8023fbe]
+- Updated dependencies [5146f60]
+- Updated dependencies [7d3f35d]
+- Updated dependencies [c1a0f12]
+- Updated dependencies [c182b29]
+- Updated dependencies [acdb7c5]
+- Updated dependencies [2d646ed]
+- Updated dependencies [412aeb8]
+- Updated dependencies [261eacf]
+- Updated dependencies [76c4ae2]
+- Updated dependencies [9033fe8]
+- Updated dependencies [5999f03]
+- Updated dependencies [4d8e1a8]
+- Updated dependencies [1233911]
+- Updated dependencies [8d8c27c]
+  - @kehto/runtime@0.31.0
+  - @kehto/services@0.35.0
+  - @kehto/firewall@0.11.0
+  - @kehto/acl@0.20.7
+  - @kehto/shell@0.36.0
+  - @kehto/nip@0.8.1
+
+## 0.37.0
+
+### Minor Changes
+
+- cc8fcd7: Discover CVM providers from nevent references, tool schema hashes, and website discovery documents. Review source-labelled JSON and persist multiple local families alongside the configured registry.
+
+## 0.36.0
+
+### Minor Changes
+
+- e989352: Add explicit multiplayer provider settings, isolated shared CVM/WebRTC transport keys, soy-rtc/1 signaling, and separately approved STUN/TURN endpoint scopes.
+
+### Patch Changes
+
+- e989352: Register newly available host services before reloading napplets after signer changes. WebRTC room requests now reach the handler when a signer is connected after Paja starts.
+- Updated dependencies [e989352]
+- Updated dependencies [e989352]
+  - @kehto/firewall@0.10.0
+  - @kehto/services@0.34.0
+  - @kehto/shell@0.35.0
+  - @kehto/runtime@0.30.1
+
+## 0.35.3
+
+### Patch Changes
+
+- Updated dependencies [90d4703]
+  - @kehto/services@0.33.0
+  - @kehto/shell@0.34.0
+
+## 0.35.2
+
+### Patch Changes
+
+- 071cef0: Remove obsolete NIP-07 extension relay discovery and its signer-lifecycle cache.
+  Use host-configured bootstrap relays for contact, NIP-65 and Blossom discovery.
+  Keep NAP identity.getRelays available with an empty map for unsupported external-user metadata rather than forwarding the obsolete extension hook.
+
+## 0.35.1
+
+### Patch Changes
+
+- 226b4ad: Default Paja to no signer without prompting browser extensions. Remember explicit signer methods across reloads, provide a None disconnect control, and ignore stale connection results. Bunker credentials are never persisted.
+
+## 0.35.0
+
+### Minor Changes
+
+- b573414: Stop the Paja Firewall from asking about every exact scope, and make its decisions readable.
+
+  - **Paja** allows every interface and operation by default and asks before each `link.open`. The Firewall panel edits those default rules: change the default, or add an exception per interface or operation, for every napplet or one. Rules persist in the browser. An approved link opens from the approving click instead of raising a second confirmation, and a revoked single-target napplet starts again through admission instead of leaving an empty stage.
+  - **Shell** rebuilds `createBrowserApprovalUi`. The prompt asks a plain-language question, lists each exact scope, preselects the narrowest lifetime so one click answers, counts queued requests, and can turn an answer into a standing rule. Grants are a compact tree of single-line rows (napplet, interface, grant) with status dots and icon buttons, expanding for identity and the full scope; scopes allowed by a rule collapse to one counted row. The prompt no longer has a Cancel button or a lifetime select; Escape still cancels. New `rules` and `onAnswer` options, `BrowserApprovalRules` type and `BROWSER_APPROVAL_UI_STYLES` stylesheet.
+  - **Runtime** adds `PermissionAdapter.defaultDecision`, consulted before the prompt budget and the prompt. `allow` commits session grants whose ids start with `DEFAULT_RULE_GRANT_PREFIX`. Hosts that set no hook still ask for every scope.
+  - **Firewall** adds the pure rule model: `createPermissionRules`, `resolvePermissionRule`, `setPermissionRule`, `permissionRuleSubject`, `serializePermissionRules`, `deserializePermissionRules`.
+
+### Patch Changes
+
+- e291825: Restore voluntary temporal protection with the independent `@kehto/rate-limit` package.
+  Runtime no longer constructs operation or prompt limiters implicitly. Hosts opt in
+  with `permissions.rateLimiter` and `permissions.promptRateLimiter`; Paja explicitly
+  installs both. Limiter configuration is managed on the host-owned instance.
+
+  Move the old behavioral Firewall APIs and runtime `createFirewallState` into the
+  explicit `@kehto/rate-limit/legacy` migration subpath. Legacy hosts supply the
+  constructed state through `legacyFirewall`; runtime `firewallState` and
+  `firewallPersistence` are removed. Legacy allow policies no longer bypass installed
+  temporal controls. Firewall now exports only scoped approval/access policy.
+
+- 25311db: Keep Paja Firewall permission prompts visible when the development console or Firewall section is collapsed. Mount prompts separately from grant management so an invisible modal cannot block napplet admission and freeze the host. The shared browser approval UI accepts an optional prompt mount and removes both surfaces on teardown.
+- Updated dependencies [b573414]
+- Updated dependencies [e291825]
+- Updated dependencies [25311db]
+  - @kehto/firewall@0.9.0
+  - @kehto/runtime@0.30.0
+  - @kehto/shell@0.34.0
+  - @kehto/rate-limit@0.2.0
+  - @kehto/services@0.32.1
+
+## 0.34.0
+
+### Minor Changes
+
+- 11ae71c: Adopt @napplet/core 0.41.x and @napplet/nap 0.40.x, which export the current NAP-INTENT no-ID, string-sender delivery. `@kehto/services` now re-exports its intent types from `@napplet/core` instead of keeping a local copy. Because core releases before 0.41.0 carry the withdrawn delivery ID and nullable sender, `@kehto/services`, `@kehto/paja` and `@kehto/cli` now require `@napplet/core` >=0.41.0. Other packages widen their peer windows to core <0.42.0 and nap <0.41.0 and move development builds and JSR maps to the new line. The shell's injected intent receiver now drops deliveries with an empty sender, matching the nap 0.40 binding.
+
+### Patch Changes
+
+- Updated dependencies [11ae71c]
+  - @kehto/services@0.32.0
+  - @kehto/shell@0.33.2
+  - @kehto/acl@0.20.5
+  - @kehto/firewall@0.8.2
+  - @kehto/runtime@0.29.2
+
+## 0.33.1
+
+### Patch Changes
+
+- f4e7e8a: Accept @napplet/core 0.40.x and @napplet/nap 0.39.x throughout the Paja host dependency graph and update host development dependencies and JSR maps to that line. Keep existing peer floors. Account for the newly packaged blossom, catalog, navigation, soulseek and torrent domains without advertising unimplemented host backends.
+- Updated dependencies [f4e7e8a]
+  - @kehto/acl@0.20.4
+  - @kehto/firewall@0.8.1
+  - @kehto/runtime@0.29.1
+  - @kehto/services@0.31.1
+  - @kehto/shell@0.33.1
+
+## 0.33.0
+
+### Minor Changes
+
+- 249fe8c: Admit verified and development iframe bytes through shared Firewall approvals before execution. Add exact directive-scoped browser network decisions, a closed CSP, shared prompt and grant management, and source-bound retirement on revocation. Paja now rejects its ineffective firewall simulation mode and resolves development assets only through an approved origin.
+- 249fe8c: Require scoped Firewall approval for mediated service operations, with immutable
+  resource, device, file, and relay plans, source-owned cancellation, and revocation
+  cleanup. Wire Paja's supported backends to the same operation contracts and
+  remove the retired NAP-RESOURCE wire inputs.
+- 249fe8c: Require shared Firewall approval before gamepad input and notification effects in permission-enabled runtimes. Bind Paja notification permissions to verified app identity, suppress late effects after revocation, and document the retained legacy notification paths.
+- 249fe8c: Require relay operations to plan immutable destinations before approval and
+  execute only those approved targets across runtime, reference services, shell,
+  and Paja integrations.
+- 249fe8c: Route resource fetches through a protected one-hop transport with public-address
+  pinning, bounded bodies and deadlines, disconnect cancellation, and redirect
+  metadata for per-destination authorization. Reject direct proxy access from
+  untrusted frames before DNS or network activity.
+
+  Authorize Paja BUD-03 discovery relay sockets individually, preserve NIP-65 author routing, and scope discovery caches to a live source-window generation so cancellation or source replacement cannot deliver stale server lists. Refresh signer-derived bootstrap relays at host signer lifecycle boundaries, then use that cache during resource requests instead of invoking external signer hooks.
+
+- 249fe8c: Require prepared, signer-bound upload plans for runtime approval, authorize exact
+  upload resources and selected network origins before signing or egress, and
+  cancel progress on revocation. Paja prepares its Blossom destination before
+  approval and the reference HTTP uploader rejects unapproved redirects.
+  Window teardown invalidates all callbacks before cancellation and continues
+  cleaning up sibling uploads when a backend cancellation throws.
+- 249fe8c: Require runtime-approved WebRTC signaling plans, reject opaque peer factories,
+  and fail closed for configured ICE/TURN endpoints until typed Firewall support exists.
+
+### Patch Changes
+
+- Updated dependencies [249fe8c]
+- Updated dependencies [249fe8c]
+- Updated dependencies [249fe8c]
+- Updated dependencies [249fe8c]
+- Updated dependencies [249fe8c]
+- Updated dependencies [249fe8c]
+- Updated dependencies [249fe8c]
+- Updated dependencies [249fe8c]
+- Updated dependencies [249fe8c]
+- Updated dependencies [249fe8c]
+- Updated dependencies [249fe8c]
+- Updated dependencies [249fe8c]
+- Updated dependencies [249fe8c]
+- Updated dependencies [249fe8c]
+  - @kehto/firewall@0.8.0
+  - @kehto/runtime@0.29.0
+  - @kehto/shell@0.33.0
+  - @kehto/services@0.31.0
+
 ## 0.32.1
 
 ### Patch Changes

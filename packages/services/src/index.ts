@@ -97,6 +97,8 @@ export type {
 } from './config-service.js';
 
 export { createResourceService, ResourceServiceError } from './resource-service.js';
+export { ResourceAuthorizationError } from './resource-authorization.js';
+export type { AuthorizeNetwork } from './resource-authorization.js';
 export type {
   ResourceErrorCode,
   ResourceBytesRequest,
@@ -146,6 +148,7 @@ export type {
   UploadRailInfo,
   Uploader,
   UploaderContext,
+  UploadExecutionPlan,
   UploadRequest,
   UploadResult,
   UploadStatus,
@@ -195,10 +198,19 @@ export { manifestToIntentCatalogEntry } from './manifest-intent-catalog.js';
 export type { ManifestArchetypeInput } from './manifest-intent-catalog.js';
 
 export { createCvmService } from './cvm-service.js';
+export { computeCvmToolSchemaHash } from './cvm-schema-hash.js';
+export { DEFAULT_CVM_MAX_IN_FLIGHT, DEFAULT_CVM_MAX_QUEUED } from './cvm-admission.js';
+export type { CvmConcurrencyOptions } from './cvm-admission.js';
 export type {
+  CvmRegistrySelector, CvmRegistryFamily, CvmRegistryTool, CvmRegistryEntry, CvmRegistryCallOptions,
+  CvmRegistryOptions, CvmRegistryQuery,
+} from './cvm-registry-types.js';
+export type {
+  CvmRequestHandle,
   CvmService,
   CvmServiceOptions,
   CvmTransport,
+  CvmTransportExecution,
 } from './cvm-service.js';
 export type {
   McpMessage,
@@ -211,6 +223,8 @@ export type {
   CvmRequestOptions,
   CvmDiscoverMessage,
   CvmDiscoverResultMessage,
+  CvmDiscoverSuccessResultMessage,
+  CvmDiscoverErrorResultMessage,
   CvmRequestMessage,
   CvmRequestResultMessage,
   CvmCloseMessage,
@@ -231,6 +245,7 @@ export { createListsService } from './lists-service.js';
 export type {
   ListsServiceContext,
   ListsServiceOptions,
+  ListsMutationPlan,
 } from './lists-service.js';
 
 export { createSerialService } from './serial-service.js';
@@ -246,15 +261,18 @@ export type {
 } from './ble-service.js';
 
 export { createWebrtcService } from './webrtc-service.js';
+export { decodeWebrtcBytes, encodeWebrtcBytes } from './webrtc-bytes.js';
 export type {
   WebrtcServiceContext,
   WebrtcServiceOptions,
+  WebrtcOpenPlan,
 } from './webrtc-service.js';
 
 export { createCommonService } from './common-service.js';
 export type {
   CommonServiceContext,
   CommonServiceOptions,
+  CommonRelayOperation,
 } from './common-service.js';
 
 export { createDmService } from './dm-service.js';
@@ -389,6 +407,7 @@ export type {
   LlmProviderEndpoint,
   LlmProviderProtocol,
   LlmProviderRequestOptions,
+  LlmResponsesOptions,
 } from './llm-providers.js';
 export { createLlmStreamAccumulator, readLlmSseData } from './llm-provider-stream.js';
 export type { LlmStreamAccumulator } from './llm-provider-stream.js';

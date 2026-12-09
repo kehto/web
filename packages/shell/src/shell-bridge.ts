@@ -10,7 +10,8 @@ import type { NappletRevocationReason, ShellAdapter } from './types.js';
 import type { NappletMessage } from '@napplet/core';
 import type { Theme } from '@napplet/nap/theme/types';
 import { createShellReadyState } from './shell-ready.js';
-import { createNip5dTransport } from './nip5d-transport.js';
+import { bindShellServiceRouting } from './shell-init.js';
+import { createNip5dTransport, type NappletFrameObservation } from './nip5d-transport.js';
 
 export { MAX_DEFERRED_MESSAGES, NAPPLET_HELLO } from './nip5d-transport.js';
 
@@ -63,9 +64,11 @@ export interface ShellBridge {
   handleMessage(event: MessageEvent): void;
 
   /**
-   * Inject a shell-originated event into subscription delivery. Under NIP-5D,
-   * shell-originated events are forwarded to napplets as inc.event envelope
-   * messages. The runtime's injectEvent() handles the per-session routing.
+   * Inject a shell-originated event into relay subscription delivery. The
+   * runtime's injectEvent() buffers a synthetic kind 29000 event with a `t`
+   * tag and hands it to matching relay subscriptions. It is never an
+   * `inc.event`: NAP-INC (napplet/naps `005a70f`) carries napplet-to-napplet
+   * messages only, and `inc.event.sender` is always a live endpoint.
    *
    * v1.10 hard-removed the v1.8 soft-rename compatibility branch for the
    * old `auth:identity-changed` topic. Use the canonical `identity:changed`
@@ -144,8 +147,15 @@ export interface ShellBridge {
    * evidence that the verified document was replaced. Call after the frame is
    * in the DOM and before assigning its `srcdoc`/`src`.
    *
+   * Under the experimental nested-context lock it also revokes the binding
+   * (`nested-context`) when the frame's Window holds a child browsing context,
+   * checked on `load` and on each envelope from the bound port. Admission marks
+   * locked documents itself; pass `{ nestedContextLock: true }` when the host
+   * prepared the `srcdoc` with `prepareNappletSrcdoc` instead.
+   *
    * @param frame - The shell-created napplet iframe
    * @param windowId - The windowId registered for this frame
+   * @param options - Whether the frame runs under the nested-context lock
    * @returns A function that stops watching
    * @example
    * ```ts
@@ -155,7 +165,11 @@ export interface ShellBridge {
    * frame.srcdoc = verifiedSrcdoc;
    * ```
    */
-  observeFrame(frame: Pick<HTMLIFrameElement, 'addEventListener' | 'removeEventListener'>, windowId: string): () => void;
+  observeFrame(
+    frame: Pick<HTMLIFrameElement, 'addEventListener' | 'removeEventListener'>,
+    windowId: string,
+    options?: NappletFrameObservation,
+  ): () => void;
 
   /**
    * Revoke one napplet binding: close its port, unregister it, destroy its
@@ -173,8 +187,10 @@ export interface ShellBridge {
 
   /**
    * Dispatch the envelopes `ShellAdapter.filterNappletMessage` deferred for a
-   * window, in arrival order and without asking the filter again. ACL and
-   * firewall checks run at release. Revoking a binding discards what it held.
+   * window, in arrival order and without asking the filter again. ACL, firewall
+   * approvals and budgets run at release, so held requests can prompt or be refused
+   * then, and a source retired meanwhile runs nothing. Revoking a binding discards
+   * what it held.
    *
    * @param windowId - The napplet window to release
    * @returns How many envelopes were dispatched
@@ -239,8 +255,10 @@ export function createShellBridge(hooks: ShellAdapter): ShellBridge {
     domain: 'identity' | 'theme',
     capability: 'identity:read' | 'theme:read',
   ): void {
-    // A session exists only after shell.ready. Iterate entries, not a pubkey
-    // lookup, because different live windows may legitimately share pubkey ''.
+    // A session exists from the window's first valid napplet.hello, so a
+    // napplet that never sends anything still receives pushes. Iterate entries,
+    // not a pubkey lookup, because different live windows may legitimately
+    // share pubkey ''.
     for (const entry of runtime.sessionRegistry.getAllEntries()) {
       const environment = shellReadyState.environments.get(entry.windowId);
       if (!environment?.capabilities.domains.includes(domain)) continue;
@@ -249,6 +267,9 @@ export function createShellBridge(hooks: ShellAdapter): ShellBridge {
     }
   }
 
+  // Advertisement reads the adapter while routing reads the runtime's own
+  // registry; binding them keeps a late adapter entry from being advertised.
+  const releaseServiceRouting = bindShellServiceRouting(hooks, runtime);
   const transport = createNip5dTransport({ hooks, runtime, state: shellReadyState });
 
   return {
@@ -261,6 +282,7 @@ export function createShellBridge(hooks: ShellAdapter): ShellBridge {
     destroy(): void {
       transport.destroy();
       runtime.destroy();
+      releaseServiceRouting();
       shellReadyState.clear();
     },
 

@@ -68,10 +68,18 @@ export interface RelayPoolOutboxRouterOptions {
   fallbackRelays: string[];
   /** Sign a template before publish. Omission denies publishing. */
   signEvent?(template: EventTemplate): Promise<NostrEvent>;
+  /** Resolve the signing identity without signing, for immutable publish planning. */
+  getSignerPubkey?(): string | Promise<string>;
   /** Validate an event before delivery. Host pools may pre-verify. */
   verifyEvent?(event: NostrEvent): Promise<boolean> | boolean;
   /** Gate every relay URL, including caller hints. */
   isRelayAllowed?(url: string): boolean;
+  /**
+   * Distinct relay origins one read plan may name, or a getter read per plan.
+   * Default `OUTBOX_RELAY_ORIGIN_BUDGET` (127); set it to the host's Firewall
+   * `maxRequirements` less one so coverage selection uses the whole budget.
+   */
+  maxRelayOrigins?: number | (() => number);
   /** Default bounded-query and initial-discovery timeout in milliseconds. */
   defaultTimeoutMs?: number;
 }
@@ -82,7 +90,10 @@ export interface RouterCtx {
   loadRelayLists: RelayPoolOutboxRouterOptions['loadRelayLists'];
   fallbackRelays: string[];
   signEvent?: RelayPoolOutboxRouterOptions['signEvent'];
+  getSignerPubkey?: RelayPoolOutboxRouterOptions['getSignerPubkey'];
   isRelayAllowed: (url: string) => boolean;
+  /** Distinct relay origins one read plan may name. */
+  maxRelayOrigins: () => number;
   defaultTimeoutMs: number;
   verify(event: NostrEvent): Promise<boolean>;
 }

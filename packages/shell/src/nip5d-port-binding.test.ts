@@ -145,6 +145,70 @@ describe('NIP-5D port-bound identity', () => {
     bridge.destroy();
   });
 
+  describe('bootstrap faults (nostr-protocol/nips#2303 @ 15b7044, dskvr/nips#25)', () => {
+    /** Transferred ports whose `close()` is observed. */
+    function transferred(count: number): { ports: MessagePort[]; closes: ReturnType<typeof vi.fn>[] } {
+      const ports: MessagePort[] = [];
+      const closes: ReturnType<typeof vi.fn>[] = [];
+      for (let index = 0; index < count; index += 1) {
+        const port = new MessageChannel().port2;
+        closes.push(vi.spyOn(port, 'close') as unknown as ReturnType<typeof vi.fn>);
+        ports.push(port);
+      }
+      return { ports, closes };
+    }
+
+    it.each([
+      ['a napplet.hello carrying no port', { type: NAPPLET_HELLO }, 0, 'invalid-hello'],
+      ['a napplet.hello carrying two ports', { type: NAPPLET_HELLO }, 2, 'invalid-hello'],
+      ['a napplet.hello carrying three ports', { type: NAPPLET_HELLO }, 3, 'invalid-hello'],
+      ['a NAP envelope carrying a port', { type: 'shell.ready' }, 1, 'window-message'],
+      ['a non-object message carrying two ports', 'hello', 2, 'window-message'],
+    ] as const)('closes every transferred port, binds nothing and revokes before the handoff on %s', (_label, data, count, reason) => {
+      const { bridge, win, windowId, hello, revocations } = setup();
+      const { ports, closes } = transferred(count);
+      hello(ports, data);
+
+      for (const close of closes) expect(close).toHaveBeenCalledTimes(1);
+      expect(revocations).toEqual([expect.objectContaining({ windowId, reason })]);
+      expect(originRegistry.getPort(windowId)).toBeUndefined();
+      expect(originRegistry.getWindowId(win)).toBeUndefined();
+      expect(bridge.runtime.sessionRegistry.getEntryByWindowId(windowId)).toBeUndefined();
+      bridge.destroy();
+    });
+
+    it.each([
+      ['a NAP envelope carrying a port', { type: 'shell.ready' }, 'window-message'],
+      ['a second napplet.hello carrying a port', { type: NAPPLET_HELLO }, 'second-hello'],
+    ] as const)('closes the ports carried by %s after the handoff', (_label, data, reason) => {
+      const { bridge, windowId, hello, revocations } = setup();
+      hello();
+      const { ports, closes } = transferred(1);
+      hello(ports, data);
+      expect(closes[0]).toHaveBeenCalledTimes(1);
+      expect(revocations).toEqual([expect.objectContaining({ windowId, reason })]);
+      bridge.destroy();
+    });
+
+    it.each([
+      ['an invalid hello', [] as MessagePort[], { type: NAPPLET_HELLO }],
+      ['a window-level envelope', [] as MessagePort[], { type: 'relay.subscribe', subId: 's', filters: [] }],
+    ])('never binds a later valid hello from the same frame after %s', async (_label, faultPorts, faultData) => {
+      const { bridge, win, windowId, napplet, hello, revocations } = setup();
+      hello(faultPorts, faultData);
+      // NIP-5D: a later valid hello "could then come from napplet code, carrying a port that code controls".
+      hello();
+      expect(originRegistry.getPort(windowId)).toBeUndefined();
+      expect(originRegistry.getWindowId(win)).toBeUndefined();
+      napplet.postMessage({ type: 'shell.ready' });
+      await flush();
+      expect(bridge.runtime.sessionRegistry.getEntryByWindowId(windowId)).toBeUndefined();
+      expect(revocations).toHaveLength(1);
+      bridge.destroy();
+      napplet.close();
+    });
+  });
+
   it('revokes on a second iframe load observed by the host', () => {
     const { bridge, windowId, hello, revocations } = setup();
     const frame = new EventTarget();
@@ -224,5 +288,52 @@ describe('NIP-5D port observation hook', () => {
     expect(seen).toEqual([['observed', { type: 'shell.ready' }]]);
     bridge.destroy();
     channel.port1.close();
+  });
+});
+
+// kehto/web#381: revocation backstop for the experimental nested-context lock.
+describe('nested-context tripwire', () => {
+  beforeEach(() => originRegistry.clear());
+  afterEach(() => originRegistry.clear());
+
+  function lockedSetup(nestedContextLock: boolean | undefined) {
+    const context = setup();
+    const frame = new EventTarget();
+    context.bridge.observeFrame(frame as unknown as HTMLIFrameElement, context.windowId, nestedContextLock === undefined ? undefined : { nestedContextLock });
+    context.hello();
+    return { ...context, frame, setChildren: (count: number) => { (context.win as unknown as { length: number }).length = count; } };
+  }
+
+  it('revokes a locked napplet whose Window holds a child frame on its next port envelope', async () => {
+    const { bridge, windowId, napplet, revocations, setChildren } = lockedSetup(true);
+    setChildren(0);
+    napplet.postMessage({ type: 'shell.ready' });
+    await flush();
+    expect(revocations).toEqual([]);
+    setChildren(1);
+    napplet.postMessage({ type: 'relay.subscribe', subId: 's1', filters: [] });
+    await flush();
+    expect(revocations).toEqual([expect.objectContaining({ windowId, reason: 'nested-context' })]);
+    expect(originRegistry.getPort(windowId)).toBeUndefined();
+    bridge.destroy();
+  });
+
+  it('revokes a locked napplet that holds a child frame at load', () => {
+    const { bridge, windowId, frame, revocations, setChildren } = lockedSetup(true);
+    setChildren(2);
+    frame.dispatchEvent(new Event('load'));
+    expect(revocations).toEqual([expect.objectContaining({ windowId, reason: 'nested-context' })]);
+    bridge.destroy();
+  });
+
+  it.each([['no options', undefined], ['lock off', false]] as const)('never trips without the lock (%s)', async (_label, lock) => {
+    const { bridge, napplet, frame, revocations, setChildren } = lockedSetup(lock);
+    setChildren(1);
+    frame.dispatchEvent(new Event('load'));
+    napplet.postMessage({ type: 'shell.ready' });
+    await flush();
+    expect(revocations).toEqual([]);
+    bridge.destroy();
+    napplet.close();
   });
 });

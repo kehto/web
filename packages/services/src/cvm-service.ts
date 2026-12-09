@@ -19,8 +19,12 @@
  * transport/shell-policy failures are returned in the envelope `error` field.
  *
  * `cvm.event` is fanned out to every window that holds an active session with
- * the originating server (a window opens a session by issuing a `cvm.request`
- * and closes it via `cvm.close` or window teardown).
+ * the originating server (a window opens a session when a `cvm.request` is
+ * accepted for the transport and closes it via `cvm.close` or window teardown).
+ *
+ * Admission (NAP-CVM #31 @ 28cf1bdb, Security Considerations): every operation
+ * that can reach the transport holds one slot of its endpoint's own budget
+ * from receipt until it settles. See `CvmServiceOptions.concurrency`.
  *
  * @example
  * ```ts
@@ -32,28 +36,63 @@
  * ```
  */
 
-import type { NappletMessage } from '@napplet/core';
-import type { ServiceDescriptor, ServiceHandler } from '@kehto/runtime';
-import type {
-  CvmDiscoverQuery,
-  CvmRequestOptions,
-  CvmServer,
-  CvmServerRef,
-  McpMessage,
-} from './cvm-types.js';
+import type { ApprovalSignal, ServiceHandler } from '@kehto/runtime';
+import type { CvmDiscoverQuery, CvmRequestOptions, CvmServer, CvmServerRef, McpMessage } from './cvm-types.js';
+import type { CvmRegistryFamily } from './cvm-registry-types.js';
+import type { CvmConcurrencyOptions } from './cvm-admission.js';
+import type { CvmRequestHandle } from './cvm-correlation.js';
 
-/** CVM service version — follows semver. */
-const CVM_SERVICE_VERSION = '1.0.0';
+export type { CvmRequestHandle } from './cvm-correlation.js';
+
+/** Execution context the service passes with each transport call. */
+export interface CvmTransportExecution {
+  /** Aborts when approval is withdrawn or the operation ends. */
+  signal: ApprovalSignal;
+  /**
+   * On {@link CvmTransport.request}: the napplet request's handle. A transport
+   * that maps request ids keeps it until the request settles, so
+   * {@link CvmTransport.cancel} can name the id it actually sent.
+   */
+  handle?: CvmRequestHandle;
+}
 
 /**
  * Abstract ContextVM transport. Implementors own Nostr relay access, signing,
  * encryption (CEP-4 gift wrap), JSON-RPC correlation, and MCP initialization.
  */
 export interface CvmTransport {
+  /** Select discovery relay targets without network contact. */
+  planDiscover?(query?: CvmDiscoverQuery): readonly string[];
+  /** Select operational relay targets without signing, encryption, or network contact. */
+  planRequest?(server: CvmServerRef): readonly string[];
   /** Resolve public ContextVM server announcements matching the query. */
-  discover(query?: CvmDiscoverQuery): Promise<CvmServer[]>;
-  /** Send a raw MCP message to a server and resolve with the MCP response. */
-  request(server: CvmServerRef, message: McpMessage, options?: CvmRequestOptions): Promise<McpMessage>;
+  discover(query?: CvmDiscoverQuery, execution?: { signal: ApprovalSignal }): Promise<CvmServer[]>;
+  /** Send an MCP request-form message to a server and resolve with the matching MCP response. */
+  request(server: CvmServerRef, message: McpMessage, options?: CvmRequestOptions, execution?: CvmTransportExecution): Promise<McpMessage>;
+  /**
+   * Publish an MCP notification or a response to a server request, and
+   * resolve once it is published (NAP-CVM #31 @ 28cf1bdb: "After transport
+   * publication, result without `message`"). No MCP response is awaited, and
+   * the message is sent as given: a notification gets no id and a response
+   * keeps the napplet's id. Rejects with `relay timeout` past `timeoutMs`.
+   *
+   * Optional for older transports. Without it the service warns once
+   * (`KEHTO_CVM_TRANSPORT_PUBLISH`, see docs/compatibility.md) and falls back
+   * to {@link CvmTransport.request}, still answering without `message`.
+   */
+  publish?(server: CvmServerRef, message: McpMessage, options?: CvmRequestOptions, execution?: { signal: ApprovalSignal }): Promise<void>;
+  /**
+   * Publish a napplet's `notifications/cancelled` for its request `handle`,
+   * with `params.requestId` mapped to the id the transport actually sent
+   * (NAP-CVM #31 @ 28cf1bdb: a transport that maps request ids "consistently
+   * maps request references such as cancellation"). Resolves `false`, without
+   * publishing, when that request has already settled.
+   *
+   * Optional for older transports. Without it the service warns once
+   * (`KEHTO_CVM_TRANSPORT_CANCEL`, see docs/compatibility.md) and publishes
+   * the cancellation unchanged.
+   */
+  cancel?(server: CvmServerRef, handle: CvmRequestHandle, message: McpMessage, options?: CvmRequestOptions, execution?: { signal: ApprovalSignal }): Promise<boolean>;
   /** Release any session state held for a server (subscriptions, init cache). */
   close(server: CvmServerRef): Promise<void>;
   /**
@@ -69,6 +108,23 @@ export interface CvmTransport {
 export interface CvmServiceOptions {
   /** The ContextVM transport the shell uses to reach servers. Required. */
   transport: CvmTransport;
+  /** Optional operator-selected providers and pinned CEP-15 family memberships. */
+  registry?: readonly CvmRegistryFamily[];
+  /**
+   * Per-endpoint admission limits for `cvm.discover`, `cvm.request`, and
+   * `cvm.registry.*`. Defaults to 8 running and 32 queued operations per
+   * authenticated endpoint. Queued time counts against the request deadline;
+   * an operation arriving with both full is refused with `policy denied`.
+   */
+  concurrency?: CvmConcurrencyOptions;
+  /**
+   * How long a server request delivered to a napplet stays answerable, in
+   * milliseconds. NAP-CVM #31 @ 28cf1bdb: server requests "still require a
+   * response or expire under session policy"; this uses the Timeouts bounds,
+   * an integer from 1 through 300000, default 30000. A response after expiry
+   * is unmatched and gets `invalid message`.
+   */
+  serverRequestTimeoutMs?: number;
 }
 
 /** The created CVM service, exposing the handler plus a disposal hook. */
@@ -77,148 +133,5 @@ export interface CvmService extends ServiceHandler {
   dispose(): void;
 }
 
-type Send = (msg: NappletMessage) => void;
 
-const CVM_DESCRIPTOR: ServiceDescriptor = {
-  name: 'cvm',
-  version: CVM_SERVICE_VERSION,
-  description: 'NAP-CVM ContextVM bridge — MCP over Nostr',
-};
-
-/**
- * Create the NAP-CVM service handler.
- *
- * @param options - Must provide a {@link CvmTransport}.
- * @returns A {@link CvmService} (a `ServiceHandler` with a `dispose()` hook).
- * @throws If `options.transport` is missing.
- */
-export function createCvmService(options: CvmServiceOptions): CvmService {
-  if (!options || typeof options.transport !== 'object' || options.transport === null) {
-    throw new Error('createCvmService: options.transport is required');
-  }
-  const { transport } = options;
-
-  // Per-window send callbacks, captured at request time for cvm.event fan-out.
-  const sendByWindow = new Map<string, Send>();
-  // serverPubkey -> set of windowIds with an active session.
-  const windowsByServer = new Map<string, Set<string>>();
-
-  function openSession(windowId: string, server: CvmServerRef, send: Send): void {
-    sendByWindow.set(windowId, send);
-    let windows = windowsByServer.get(server.pubkey);
-    if (!windows) {
-      windows = new Set<string>();
-      windowsByServer.set(server.pubkey, windows);
-    }
-    windows.add(windowId);
-  }
-
-  function closeSession(windowId: string, serverPubkey: string): void {
-    const windows = windowsByServer.get(serverPubkey);
-    if (windows) {
-      windows.delete(windowId);
-      if (windows.size === 0) windowsByServer.delete(serverPubkey);
-    }
-  }
-
-  const eventSub = transport.onEvent((server, message) => {
-    const windows = windowsByServer.get(server.pubkey);
-    if (!windows) return;
-    for (const windowId of windows) {
-      const send = sendByWindow.get(windowId);
-      send?.({ type: 'cvm.event', server, message } as NappletMessage);
-    }
-  });
-
-  function handleDiscover(msg: NappletMessage, send: Send): void {
-    const m = msg as NappletMessage & { id?: string; query?: CvmDiscoverQuery };
-    const id = m.id ?? '';
-    void transport
-      .discover(m.query)
-      .then((servers) => send({ type: 'cvm.discover.result', id, servers } as NappletMessage))
-      .catch((err) =>
-        send({ type: 'cvm.discover.result', id, servers: [], error: toErrorMessage(err) } as NappletMessage),
-      );
-  }
-
-  function handleRequest(windowId: string, msg: NappletMessage, send: Send): void {
-    const m = msg as NappletMessage & {
-      id?: string;
-      server?: CvmServerRef;
-      message?: McpMessage;
-      options?: CvmRequestOptions;
-    };
-    const id = m.id ?? '';
-    if (!m.server || typeof m.server.pubkey !== 'string' || m.server.pubkey.length === 0) {
-      send({ type: 'cvm.request.result', id, error: 'server not found' } as NappletMessage);
-      return;
-    }
-    if (!m.message || typeof m.message !== 'object') {
-      send({ type: 'cvm.request.result', id, error: 'unsupported method' } as NappletMessage);
-      return;
-    }
-    openSession(windowId, m.server, send);
-    void transport
-      .request(m.server, m.message, m.options)
-      .then((message) => send({ type: 'cvm.request.result', id, message } as NappletMessage))
-      .catch((err) =>
-        send({ type: 'cvm.request.result', id, error: toErrorMessage(err) } as NappletMessage),
-      );
-  }
-
-  function handleClose(windowId: string, msg: NappletMessage, send: Send): void {
-    const m = msg as NappletMessage & { id?: string; server?: CvmServerRef };
-    const id = m.id ?? '';
-    if (!m.server || typeof m.server.pubkey !== 'string') {
-      send({ type: 'cvm.close.result', id, error: 'server not found' } as NappletMessage);
-      return;
-    }
-    closeSession(windowId, m.server.pubkey);
-    void transport
-      .close(m.server)
-      .then(() => send({ type: 'cvm.close.result', id } as NappletMessage))
-      .catch((err) => send({ type: 'cvm.close.result', id, error: toErrorMessage(err) } as NappletMessage));
-  }
-
-  return {
-    descriptor: CVM_DESCRIPTOR,
-    handleMessage(windowId: string, message: NappletMessage, send: Send): void {
-      switch (message.type) {
-        case 'cvm.discover':
-          handleDiscover(message, send);
-          return;
-        case 'cvm.request':
-          handleRequest(windowId, message, send);
-          return;
-        case 'cvm.close':
-          handleClose(windowId, message, send);
-          return;
-        default:
-          // Unknown cvm.* action — silently ignored (forward-compatible).
-          return;
-      }
-    },
-    onWindowDestroyed(windowId: string): void {
-      sendByWindow.delete(windowId);
-      for (const [pubkey, windows] of windowsByServer) {
-        windows.delete(windowId);
-        if (windows.size === 0) {
-          windowsByServer.delete(pubkey);
-          void transport.close({ pubkey }).catch(() => {});
-        }
-      }
-    },
-    dispose(): void {
-      eventSub.close();
-      transport.dispose?.();
-      sendByWindow.clear();
-      windowsByServer.clear();
-    },
-  };
-}
-
-function toErrorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === 'string') return err;
-  return 'cvm request failed';
-}
+export { createCvmServiceHandler as createCvmService } from './cvm-service-handler.js';

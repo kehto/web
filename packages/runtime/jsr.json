@@ -1,13 +1,13 @@
 {
   "name": "@kehto/runtime",
-  "version": "0.28.1",
+  "version": "0.32.0",
   "license": "MIT",
   "exports": "./src/index.ts",
   "imports": {
-    "@kehto/acl": "jsr:@kehto/acl@^0.20.3",
-    "@kehto/firewall": "jsr:@kehto/firewall@^0.7.0",
-    "@napplet/core": "jsr:@napplet/core@^0.38.0",
-    "@napplet/nap": "jsr:@napplet/nap@^0.37.0",
+    "@kehto/acl": "jsr:@kehto/acl@^0.20.8",
+    "@kehto/firewall": "jsr:@kehto/firewall@^0.11.1",
+    "@napplet/core": "jsr:@napplet/core@^0.46.0",
+    "@napplet/nap": "jsr:@napplet/nap@^0.45.1",
     "@noble/hashes": "npm:@noble/hashes@^2.0.0",
     "@noble/curves": "npm:@noble/curves@^2.0.0"
   },
@@ -19,7 +19,8 @@
     ],
     "exclude": [
       "src/**/*.test.ts",
-      "src/**/*.spec.ts"
+      "src/**/*.spec.ts",
+      "src/legacy-test-utils.ts"
     ]
   }
 }

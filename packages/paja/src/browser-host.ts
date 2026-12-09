@@ -1,3 +1,8 @@
+/**
+ * Browser host initialization owns one tab/runtime lifecycle and its cleanup.
+ * The setup closure keeps those authority-bearing handles private.
+ * aislop-ignore-file complexity/file-too-large complexity/function-too-long
+ */
 import { getUnexpectedAdvertisedDomains } from './parity.js';
 import type { AclCapability } from '@kehto/runtime';
 import {
@@ -8,7 +13,15 @@ import {
   type PajaLoadedExtension,
 } from './browser-extensions.js';
 import { installPajaResourceSettings } from './browser-resource-settings.js';
+import { installPajaMultiplayerSettings, readPajaMultiplayerSettings } from './browser-multiplayer-settings.js';
+import { installPajaCvmSettings } from './browser-cvm-settings.js';
+import { pajaMultiplayerNamespace } from './browser-multiplayer-identity.js';
+import { trackPajaServices } from './browser-service-registration.js';
+import { createPajaPermissionAdapter } from './browser-permission-adapter.js';
+import { permissionPrincipalKey } from '@kehto/firewall';
+import { pajaPrincipalLabel, revokedPajaTabIds } from './browser-grant-retirement.js';
 import { installPajaSecuritySettings } from './browser-security-settings.js';
+import { createPajaSettingsStore, installPajaSettingsPanel } from './browser-settings.js';
 import { installPajaLlm } from './browser-llm-panel.js';
 import {
   buildShellCapabilities,
@@ -17,6 +30,7 @@ import {
   originRegistry,
   type ShellBridge,
   type ShellCapabilities,
+  type SessionEntry,
   type ShellDomainState,
 } from '@kehto/shell';
 
@@ -31,9 +45,9 @@ import {
 import {
   createPajaConfirmationController,
   createHostSignerController,
-  hasNip07Signer,
 } from './browser-host-signer.js';
 import { unregisterSingleFrameWindow } from './browser-host-runtime.js';
+import { createPajaReinjectionGate } from './browser-frame-reinjection.js';
 import { handlePajaNappletRevoked, handlePajaWindowMessage, observePajaNappletMessage } from './browser-nip5d-host.js';
 import { installLocalFileControls, loadLocalRuntimeFile } from './browser-local-loader.js';
 import { BrowserIntentController } from './browser-intent-controller.js';
@@ -105,7 +119,8 @@ import {
 } from './browser-target-frame.js';
 import { isPajaLocalTarget, type PajaRuntimeTarget } from './local-target.js';
 import { pajaDevelopmentConsentScope } from './browser-operation-scope.js';
-import { PajaRelayUnreachableError, resolvePajaPointer } from './runtime-resolver.js';
+import { PajaPointerNotFoundError, PajaRelayUnreachableError, resolvePajaPointer } from './runtime-resolver.js';
+import { clearPajaPointerReplacementOffer, offerPajaPointerReplacements } from './browser-pointer-offer.js';
 import { parsePajaIntentLink } from './intent-link.js';
 import {
   createPajaIntentLinkController,
@@ -113,7 +128,9 @@ import {
 } from './browser-intent-links.js';
 import { createPajaIntentLinkBuilder } from './browser-intent-builder.js';
 import { launchPajaSharedIntent } from './browser-intent-launcher-host.js';
-import { reportTargetCorsDiagnostic } from './browser-target-diagnostics.js';
+import { createPajaIntentDiscoveryHost } from './browser-intent-discovery-host.js';
+import { installPajaIntentHandlersPanel } from './browser-intent-handlers-panel.js';
+import { reportTargetDiagnostics } from './browser-target-diagnostics.js';
 import { createPajaNotifyController } from './browser-notify.js';
 import { createPajaConfigController } from './browser-config.js';
 import {
@@ -122,6 +139,9 @@ import {
   type PajaSimulation,
   type PajaCapabilityDomain,
 } from './simulation.js';
+import { getPajaSetting } from './settings.js';
+import { installPajaResourceProxySetting } from './browser-resource-proxy-setting.js';
+import { coalescePajaRender } from './render-scheduler.js';
 
 export interface PajaBrowserState {
   readonly config: PajaHostConfig;
@@ -158,8 +178,10 @@ export interface PajaBrowserState {
   closeTab(tabId: string): void;
   setThemeMode(mode: PajaSimulation['theme']['mode']): void;
   setDomainEnabled(domain: PajaCapabilityDomain, enabled: boolean): void;
+  getActiveIdentity(): Pick<SessionEntry, 'pubkey' | 'dTag' | 'aggregateHash'>;
   setAclCapability(capability: AclCapability, enabled: boolean): void;
   useDevSigner(): void;
+  useNoSigner(): void;
   connectNip07(): Promise<void>;
   connectBunker(uri: string): Promise<void>;
   clearSignerConsent(): void;
@@ -201,6 +223,7 @@ declare global {
 }
 
 let bridgeRef: ShellBridge | null = null;
+const frameAdmissions = new WeakMap<HTMLIFrameElement, AbortController>();
 
 type PajaThemeService = { publishTheme(theme: ReturnType<typeof createDevTheme>): unknown };
 type PajaSignerController = ReturnType<typeof createHostSignerController>;
@@ -287,25 +310,32 @@ function startFrameNavigation(
 ): void {
   const { config, bridge, adapter, runtime } = context;
   if (!context.frame) return;
+  frameAdmissions.get(context.frame)?.abort();
   // NIP-5D: every navigation gets a fresh iframe; a used one is never re-bound.
   const frame = ensureFreshNappletFrame(context.frame);
   if (frame !== context.frame) {
     frame.addEventListener('error', () => setStatus(state, 'error'));
     context.frame = frame;
   }
+  const admissionController = new AbortController();
+  frameAdmissions.set(frame, admissionController);
   const generation = state.generation;
-  const isCurrentGeneration = () => state.generation === generation;
+  const isCurrentGeneration = () => state.generation === generation && frameAdmissions.get(frame) === admissionController;
   void navigateFrame(
     frame,
     config,
     generation,
     adapter,
+    bridge.runtime,
     state.resolvedTarget,
-    undefined,
-    isCurrentGeneration,
-    (windowId) => {
-      if (windowId) bridge.observeFrame(frame, windowId);
-      if (isCurrentGeneration()) runtime.currentWindowId = windowId;
+    {
+      isCurrent: isCurrentGeneration,
+      onRegistered: (windowId) => {
+        if (windowId) bridge.observeFrame(frame, windowId);
+        if (isCurrentGeneration()) runtime.currentWindowId = windowId;
+      },
+      signal: admissionController.signal,
+      revokeNapplet: (windowId) => bridge.revokeNapplet(windowId, 'host'),
     },
   ).then((windowId) => {
     if (!isCurrentGeneration()) {
@@ -404,14 +434,6 @@ function setRuntimeDomainEnabled(
   state.reload();
 }
 
-// `--firewall-mode` / `simulation.firewall.mode`: allow or deny pins the
-// development target's firewall policy; observe keeps the runtime default.
-function applySimulatedFirewall(bridge: ReturnType<typeof createShellBridge>, config: PajaHostConfig): void {
-  const mode = config.simulation.firewall.mode;
-  if (mode === 'observe') return;
-  bridge.runtime.firewallState.setPolicy(config.window.dTag, mode);
-}
-
 function attachPajaExtensions(
   state: PajaBrowserState,
   context: PajaBrowserStateContext,
@@ -464,6 +486,7 @@ async function loadRuntimePointer(
     setPointerStatus(state, 'idle');
     return;
   }
+  clearPajaPointerReplacementOffer();
   setPointerStatus(state, 'resolving');
   setStatus(state, 'booting');
   appendPajaMessageLog(state, 'paja', { type: 'paja.pointer.resolve', pointer });
@@ -511,6 +534,15 @@ async function loadRuntimePointer(
       });
     }
     appendPajaMessageLog(state, 'paja', { type: 'paja.pointer.error', error: message });
+    if (error instanceof PajaPointerNotFoundError) {
+      appendPajaMessageLog(state, 'paja', { type: 'paja.pointer.not-found', answered: error.answered, failed: error.failed });
+      void offerPajaPointerReplacements(pointer, error, {
+        lookup: { maxWaitMs: context.config.target.pointer?.maxWaitMs },
+        isCurrent: () => state.pointerValue === pointer,
+        log: (entry) => appendPajaMessageLog(state, 'paja', entry),
+        open: (naddr) => void loadRuntimePointer(state, context, naddr),
+      });
+    }
   }
 }
 
@@ -639,8 +671,13 @@ function createPajaBrowserState(
     setDomainEnabled(domain, enabled) {
       setRuntimeDomainEnabled(this, context, domain, enabled);
     },
+    getActiveIdentity() {
+      const active = runtime.currentWindowId
+        ? bridge.runtime.sessionRegistry.getEntryByWindowId(runtime.currentWindowId) : undefined;
+      return active ?? getTargetIdentity(config, this.resolvedTarget);
+    },
     setAclCapability(capability, enabled) {
-      const identity = getTargetIdentity(config, this.resolvedTarget);
+      const identity = this.getActiveIdentity?.() ?? getTargetIdentity(config, this.resolvedTarget);
       if (enabled) bridge.runtime.aclState.grant(identity.pubkey, identity.dTag, identity.aggregateHash, capability);
       else bridge.runtime.aclState.revoke(identity.pubkey, identity.dTag, identity.aggregateHash, capability);
       bridge.runtime.aclState.persist();
@@ -649,6 +686,9 @@ function createPajaBrowserState(
     },
     useDevSigner() {
       signerController.useDevSigner();
+    },
+    useNoSigner() {
+      signerController.useNoSigner();
     },
     connectNip07() {
       return signerController.connectNip07();
@@ -695,11 +735,17 @@ async function installPajaHost(): Promise<void> {
   const securitySettings = installPajaSecuritySettings();
   window.addEventListener('pagehide', securitySettings.dispose, { once: true });
   const config = await readLatestPajaHostConfig(readPajaHostConfig());
+  // Activate persisted settings before any service reads a bound or timeout.
+  const disposeSettingsPanel = installPajaSettingsPanel(createPajaSettingsStore({ seeds: config.settings }));
+  window.addEventListener('pagehide', disposeSettingsPanel, { once: true });
+  const multiplayer = readPajaMultiplayerSettings(config.simulation.multiplayer);
+  const disposeMultiplayer = installPajaMultiplayerSettings(multiplayer);
+  window.addEventListener('pagehide', disposeMultiplayer, { once: true });
   const stage = getStage();
   const frame = config.target.mode === 'runtime-pointer' ? null : getFrame();
   displayPajaTargetUrl(config, frame);
   const runtime: PajaHostRuntimeState = {
-    currentSimulation: config.simulation,
+    currentSimulation: { ...config.simulation, ...(multiplayer ? { multiplayer } : {}) },
     themeService: null,
     catalog: new InstalledNappletCatalog(),
     readyWaiters: new Map(),
@@ -737,6 +783,7 @@ async function installPajaHost(): Promise<void> {
   const confirmationController = createPajaConfirmationController(
     () => stateRef,
     {
+      sharedFirewall: true,
       onSignerConsentChange(count) {
         if (!stateRef) return;
         stateRef.signerConsentCount = count;
@@ -752,9 +799,13 @@ async function installPajaHost(): Promise<void> {
   const getWindowIdentity = (windowId?: string) => {
     const tab = stateRef?.tabs.find((tab) => tab.windowId === windowId);
     const target = tab?.resolvedTarget ?? stateRef?.resolvedTarget;
-    const identity = getTargetIdentity(config, target);
+    const active = bridge.runtime.sessionRegistry.getEntryByWindowId(windowId ?? runtime.currentWindowId ?? '');
+    const identity = active ?? getTargetIdentity(config, target);
+    const ownTarget = tab?.resolvedTarget ?? (windowId === runtime.currentWindowId ? stateRef?.resolvedTarget : undefined);
     return {
       ...identity,
+      // An unbound runtime window must not inherit the currently selected app's namespace.
+      signalingNamespace: ownTarget ? pajaMultiplayerNamespace(ownTarget) : config.target.mode === 'runtime-pointer' ? '' : undefined,
       consentScope: target
         ? `${isPajaLocalTarget(target) ? 'local-file' : target.manifest.catalogId}:artifact:${target.aggregateHash}`
         : pajaDevelopmentConsentScope(config.target.url, windowId ?? ''),
@@ -776,9 +827,10 @@ async function installPajaHost(): Promise<void> {
   });
   // Live-relay counters are created before the adapter so background fetches
   // that start during adapter construction are counted, not dropped.
-  const relayEventCounts = createPajaRelayEventCounter(() => {
+  // One render per frame: an outbox feed records thousands of receipts in seconds.
+  const relayEventCounts = createPajaRelayEventCounter(coalescePajaRender(() => {
     if (stateRef) renderPajaEventKindCounts(stateRef.relayEventCounts, stateRef.relayInventory());
-  });
+  }));
   // The Events reset button clears those counters, so it is wired to the same
   // instance the observation hooks feed.
   const disposeEventCounterReset = installPajaEventCounterReset(relayEventCounts);
@@ -794,9 +846,22 @@ async function installPajaHost(): Promise<void> {
     getIdentity: (windowId) => ({ dTag: getWindowIdentity(windowId).dTag, aggregateHash: getWindowIdentity(windowId).aggregateHash }),
     onChange: () => { if (stateRef) setSimulationStatus(stateRef); },
   });
+  let syncServices: (() => void) | undefined;
+  const reinjection = createPajaReinjectionGate(() => buildShellCapabilities(adapter).domains);
   const adapter = createPajaAdapter(config, getSimulation, (theme) => {
     runtime.themeService = theme;
-  }, themeBroadcast.onBroadcast, confirmationController.confirm, signerController, getWindowIdentity, () => stateRef?.reload(), {
+  }, themeBroadcast.onBroadcast, confirmationController.confirm, signerController, getWindowIdentity, () => {
+    syncServices?.();
+    if (stateRef) {
+      stateRef.services = Object.keys(adapter.services ?? {}).sort();
+      // NAP-IDENTITY: a signer change alone reaches loaded napplets as
+      // identity.changed. Reload only when the advertised domain set changes
+      // the injection this frame would get (NIP-5D fixes it before code runs).
+      const active = config.target.mode === 'runtime-pointer'
+        ? stateRef.tabs.find((tab) => tab.id === stateRef?.activeTabId)?.frame : contextRef?.frame;
+      if (reinjection.shouldReload(active)) stateRef.reload();
+    }
+  }, {
       catalog: runtime.catalog,
       controller: intentController,
       resolveSender(windowId) {
@@ -821,8 +886,55 @@ async function installPajaHost(): Promise<void> {
         const id = `nip5d:${hint.address}`;
         return candidates.some((candidate) => candidate.id === id) ? id : undefined;
       },
+      async offerUninstalledHandlers(request) {
+        if (!intentLinks || !stateRef || !contextRef) return undefined;
+        return intentLinks.offerUninstalled(request, createPajaIntentDiscoveryHost(stateRef, contextRef, request));
+      },
     }, confirmationController.activation, notifyController?.serviceOptions, configController?.serviceOptions, resourceSettings.getServers, llm.host);
+  const permissionMount = document.getElementById('paja-permission-ui');
+  if (!permissionMount) throw new Error('Paja Firewall permission mount is missing');
+  let permissionBridge: ShellBridge | null = null;
+  const retiringPrincipals = new Set<string>();
+  const permissionController = createPajaPermissionAdapter({
+    mount: permissionMount,
+    getPermissions: () => permissionBridge?.runtime.permissions,
+    labelForPrincipal: (principal) => pajaPrincipalLabel(config, stateRef?.tabs ?? [], principal),
+    onRulesChanged() {
+      // A tightened rule retires a frame that lost an interface; start the
+      // target again through full admission so the new rule can ask.
+      if (stateRef && config.target.mode !== 'runtime-pointer' && contextRef?.runtime.currentWindowId === null) stateRef.reload();
+    },
+    onGrantRevoked(grant) {
+      if (!stateRef) return;
+      const revoked = permissionPrincipalKey(grant.principal);
+      // Revoking a group reports each grant; retire the napplet once per burst.
+      if (retiringPrincipals.has(revoked)) return;
+      retiringPrincipals.add(revoked);
+      queueMicrotask(() => retiringPrincipals.delete(revoked));
+      if (config.target.mode === 'runtime-pointer') {
+        for (const tabId of revokedPajaTabIds(config, stateRef.tabs, grant)) stateRef.closeTab(tabId);
+      } else {
+        const source = frame?.contentWindow;
+        const principal = source ? originRegistry.getIdentity(source)?.permissionPrincipal : undefined;
+        // The runtime retires the frame before this notice, so its identity is
+        // usually gone already. Start the target again through full admission
+        // rather than leaving an empty stage.
+        const retired = contextRef?.runtime.currentWindowId === null;
+        if (retired || (principal && permissionPrincipalKey(principal) === revoked)) stateRef.reload();
+      }
+    },
+  });
+  adapter.permissions = permissionController.adapter;
   const relayBackend = adapter.relayPool.getRelayPool() as PajaRelayBackend | null;
+  const disposeCvmSettings = installPajaCvmSettings({
+    relays: [...runtime.currentSimulation.relay.urls],
+    fetch: window.fetch.bind(window),
+    query: (relays, filters, signal) => {
+      if (!relayBackend || runtime.currentSimulation.relay.mode !== 'live') throw new Error('CVM discovery requires live relays.');
+      return relayBackend.query(relays, filters, getPajaSetting('relay.hostQueryTimeoutMs'), { reason: 'host' }, signal);
+    },
+  });
+  window.addEventListener('pagehide', disposeCvmSettings, { once: true });
   relayBackend?.setRelayEventObserver((sighting) => {
     relayEventCounts.recordEvent(sighting.reason, sighting.event, sighting.sightedOn, sighting.origin);
   });
@@ -832,7 +944,12 @@ async function installPajaHost(): Promise<void> {
   await adapter.ready;
   const extensionLoad = await loadPajaExtensions(config, Object.keys(adapter.services ?? {}));
   installPajaExtensions(adapter, extensionLoad.loaded);
-  const nip5dEffects = { setStatus };
+  const nip5dEffects = {
+    setStatus,
+    renderDevtools(current: PajaBrowserState) {
+      if (permissionBridge) renderPajaDevtools(current, { bridge: permissionBridge, devSignerPubkey: PAJA_DEV_SIGNER_PUBKEY });
+    },
+  };
   adapter.onNappletMessage = (windowId, message) => {
     observePajaNappletMessage(stateRef, contextRef, windowId, message, nip5dEffects);
   };
@@ -840,15 +957,26 @@ async function installPajaHost(): Promise<void> {
     handlePajaNappletRevoked(stateRef, contextRef, revocation, nip5dEffects);
   };
   const bridge = createShellBridge(adapter);
-  applySimulatedFirewall(bridge, config);
+  const synchronize = trackPajaServices(bridge.runtime, adapter.services ?? {});
+  syncServices = () => synchronize(adapter.services ?? {});
+  permissionBridge = bridge;
+  permissionController.ui.refresh();
+  // NAP-IDENTITY: push identity.changed whenever the shell-user identity
+  // changes, "" on disconnect. The signer controller also notifies for
+  // intermediate states (connecting), so push only a real change.
+  let publishedPubkey = adapter.auth.getUserPubkey() ?? '';
   const stopIdentityChanges = signerController.subscribe(() => {
     confirmationController.cancelSignerRequests();
-    bridge.publishIdentityChanged(adapter.auth.getUserPubkey() ?? '');
+    const pubkey = adapter.auth.getUserPubkey() ?? '';
+    if (pubkey === publishedPubkey) return;
+    publishedPubkey = pubkey;
+    bridge.publishIdentityChanged(pubkey);
   });
   themeBroadcast.attach(bridge);
   bridgeRef = bridge;
   installPajaOriginRegistryProxy(originRegistry, () => stateRef, windowId => confirmationController.cancelWindow(windowId));
   const capabilities = buildShellCapabilities(adapter);
+  reinjection.snapshot();
   const context: PajaBrowserStateContext = {
     config,
     frame,
@@ -862,6 +990,7 @@ async function installPajaHost(): Promise<void> {
     navigateFrame,
     renderTargetErrorHtml,
     onTabDestroyed: (tab) => clearRuntimeTabGeneration(tab, runtime),
+    onTabNavigationFailed: (tab) => clearRuntimeTabGeneration(tab, runtime),
     setPointerStatus: (state, message) => setPointerStatus(state as PajaBrowserState, message),
     setStatus: (state, status) => setStatus(state as PajaBrowserState, status),
   };
@@ -890,6 +1019,8 @@ async function installPajaHost(): Promise<void> {
   window.addEventListener('pagehide', disposeConsolePanel, { once: true });
   window.addEventListener('pagehide', disposeEventCounterReset, { once: true });
   window.addEventListener('pagehide', resourceSettings.dispose, { once: true });
+  window.addEventListener('pagehide', installPajaResourceProxySetting(config.resource?.proxyUrl), { once: true });
+  window.addEventListener('pagehide', permissionController.destroy, { once: true });
   window.addEventListener('pagehide', llm.dispose, { once: true });
 
   window.__KEHTO_PAJA__ = state;
@@ -903,11 +1034,22 @@ async function installPajaHost(): Promise<void> {
   });
 
   installPajaControlListeners(state);
+  const setIntentDefault = (archetype: string, id: string | undefined) => {
+    if (id === undefined) runtime.intentDefaults.delete(archetype);
+    else runtime.intentDefaults.set(archetype, id);
+    writePajaIntentDefaults(runtime.intentDefaults);
+    adapter.notifyIntentChanged(archetype);
+  };
+  const handlersPanel = installPajaIntentHandlersPanel({
+    catalog: runtime.catalog,
+    getDefault: (archetype) => runtime.intentDefaults.get(archetype),
+    setDefault: setIntentDefault,
+  });
+  window.addEventListener('pagehide', () => handlersPanel?.dispose(), { once: true });
   const links = createPajaIntentLinkController(undefined, {
     setDefault(archetype, id) {
-      runtime.intentDefaults.set(archetype, id);
-      writePajaIntentDefaults(runtime.intentDefaults);
-      adapter.notifyIntentChanged(archetype);
+      setIntentDefault(archetype, id);
+      handlersPanel?.refresh();
     },
     onAccepted() {
       const url = new URL(window.location.href);
@@ -972,9 +1114,9 @@ async function installPajaHost(): Promise<void> {
     }
   } else {
     startFrameNavigation(state, context);
-    void reportTargetCorsDiagnostic(state);
+    void reportTargetDiagnostics(state);
   }
-  if (hasNip07Signer()) void state.connectNip07();
+  void signerController.restorePreference();
 }
 
 if (typeof document !== 'undefined') {

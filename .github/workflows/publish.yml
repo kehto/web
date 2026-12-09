@@ -41,6 +41,7 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.workflow_run.head_sha }}
           submodules: recursive
+          token: ${{ secrets.CHANGESETS_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
 
       - uses: pnpm/action-setup@v4
 
@@ -51,13 +52,47 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Explain version PR workflow approval requirements
+        uses: actions/github-script@v7
+        env:
+          CHANGESETS_TOKEN: ${{ secrets.CHANGESETS_GITHUB_TOKEN }}
+        with:
+          script: |
+            const { readdirSync } = require('node:fs');
+            const pending = readdirSync('.changeset').some((name) => name.endsWith('.md') && name !== 'README.md');
+            if (pending && !process.env.CHANGESETS_TOKEN) {
+              core.warning('Set CHANGESETS_GITHUB_TOKEN to a dedicated App/PAT token with Contents and Pull requests write access. Without it, approve the Version Packages PR workflows before they expire. See docs/guides/releases.md.');
+              await core.summary
+                .addHeading('Version PR checks need approval')
+                .addRaw('CHANGESETS_GITHUB_TOKEN is missing. Open the Version Packages PR and select **Approve workflows to run**, or configure the dedicated token described in docs/guides/releases.md.\n')
+                .write();
+            }
+
       # No `publish:` input — this workflow only opens/updates the Version
       # Packages PR. Publishing is release.yml's responsibility (it owns the npm
       # OIDC Trusted Publisher). With no pending changesets, changesets/action is
       # a no-op here instead of attempting an unauthorized npm publish.
       - name: Create or update the Version Packages PR
+        id: changesets
         uses: changesets/action@v1
         with:
           version: pnpm version-packages
+          # The action reads this input; an env-only token is ignored.
+          github-token: ${{ secrets.CHANGESETS_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+
+      # changesets/action@v1 drops every changelog entry from the PR body once
+      # the full text passes its 60,000-character cap. Rebuild a condensed body
+      # (first sentence per entry, link to each full CHANGELOG.md) from the
+      # release branch diff, keeping the action's header.
+      - name: Fill the Version Packages PR changelog
+        if: ${{ steps.changesets.outputs.pullRequestNumber != '' }}
         env:
-          GITHUB_TOKEN: ${{ secrets.CHANGESETS_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.CHANGESETS_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.changesets.outputs.pullRequestNumber }}
+          BASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          git fetch origin changeset-release/main
+          node scripts/release-pr-body.mjs \
+            --base "$BASE_SHA" --head FETCH_HEAD \
+            --repo "$GITHUB_REPOSITORY" --branch changeset-release/main \
+            --pr "$PR_NUMBER" --out "$RUNNER_TEMP/release-pr-body.md" --apply

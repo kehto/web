@@ -1,13 +1,38 @@
-/**
- * service-types.ts — service attachment contracts for the runtime.
- *
- * Split from types.ts; re-exported from there and from the package index.
- */
-
 import type { NappletMessage } from '@napplet/core';
 import type { Capability } from '@kehto/acl/capabilities';
 import type { ExtensionCapability } from '@kehto/acl';
+import type { PermissionRequirement } from '@kehto/firewall';
+import type { ApprovalFailure, ApprovalOutcome, ApprovalSignal } from './approval-coordinator.js';
 import type { ServiceDescriptor } from './types.js';
+
+/** Immutable relay destination decision. */
+export interface RelayOperationPlan {
+  /** Canonical top-level operation that owns this decision. */
+  readonly operation: 'subscribe' | 'query' | 'publish' | 'publishEncrypted';
+  /** Normalized, deduplicated relay origins; never serialized on the NAP wire. */
+  readonly relayUrls: readonly string[];
+  /** True when execution only reads host-local data and opens no relay transport. */
+  readonly localOnly: boolean;
+}
+
+/** Relay selection and execution callbacks for the runtime. */
+export interface RelayPlanningServiceHandler extends ServiceHandler {
+  planRelayOperation(windowId: string, message: NappletMessage): RelayOperationPlan;
+  executeRelayOperation(
+    windowId: string,
+    message: NappletMessage,
+    plan: RelayOperationPlan,
+    signal: ApprovalSignal,
+    send: (message: NappletMessage) => void,
+  ): void;
+}
+
+/** Narrow runtime check for the explicit relay planning contract. */
+export function isRelayPlanningServiceHandler(value: ServiceHandler | undefined): value is RelayPlanningServiceHandler {
+  return !!value
+    && typeof (value as Partial<RelayPlanningServiceHandler>).planRelayOperation === 'function'
+    && typeof (value as Partial<RelayPlanningServiceHandler>).executeRelayOperation === 'function';
+}
 
 /**
  * Narrow runtime-owned access granted to a registered service.
@@ -17,6 +42,21 @@ import type { ServiceDescriptor } from './types.js';
  * hooks, or raw transport.
  */
 export interface ServiceRuntimeContext {
+  /**
+   * Execute a validated operation under composed interface/resource/network grants.
+   * The callback must capture immutable payloads and observe cancellation before
+   * any later asynchronous side effect. Absent on hosts awaiting migration.
+   * An optional request signal cancels this operation's prompt, queue wait, and
+   * active callback without cancelling siblings. A late answer cannot grant access.
+   */
+  authorizeOperation?<T>(windowId: string, operation: string, requirements: readonly PermissionRequirement[],
+    execute: (signal: ApprovalSignal) => T | Promise<T>, signal?: ApprovalSignal): Promise<ApprovalOutcome<T>>;
+  /**
+   * Most requirements one `authorizeOperation` request may carry, from the
+   * host's `PermissionAdapter.maxRequirements`. Present with `authorizeOperation`;
+   * services size their plans to it (kehto/web#514).
+   */
+  readonly maxPermissionRequirements?: number;
   /**
    * Resolve a currently registered window to its authenticated napplet dTag.
    *
@@ -71,6 +111,19 @@ export interface ServiceRuntimeContext {
  * ```
  */
 export interface ServiceHandler {
+  /**
+   * Project a denied registered extension request onto its host-owned contract.
+   * Only exact declared requests reach this callback. Omission stays silent;
+   * runtime never invents extension error envelopes. Retired sources get no reply.
+   */
+  onPermissionDenied?(windowId: string, message: NappletMessage, reason: ApprovalFailure,
+    send: (message: NappletMessage) => void): void;
+  /**
+   * Cancel operations whose permissions changed while the source remains live.
+   * Preserve replay history and send protocol-required terminal denials where
+   * applicable. Older handlers fall back to onWindowDestroyed for cleanup.
+   */
+  onPermissionRevoked?(windowId: string): void;
   /** Metadata describing this service. */
   descriptor: ServiceDescriptor;
   /**
@@ -98,10 +151,9 @@ export interface ServiceHandler {
    *
    * For an experimental `x-` domain each key must be in the handler's own
    * domain and each value an own-domain `x-<domain>:<action>` capability or
-   * `null`; the push goes only through this handler's own context. Firewall
-   * admission for `x-` pushes is the napplet's hard policy (`deny`/`ask` drop
-   * silently); pushes do not consume its request rate budget or run content
-   * matchers. Undeclared types and other handlers' `x-` domains are never pushed.
+   * `null`; the push goes only through this handler's own context. Pushes are
+   * host-initiated: they run no approval prompt, rate budget or legacy firewall
+   * evaluation. Undeclared types and other handlers' `x-` domains are never pushed.
    */
   pushCapabilities?: Readonly<Record<string, Capability | ExtensionCapability | null>>;
   /**
@@ -126,7 +178,10 @@ export interface ServiceHandler {
   ): void;
   /**
    * Called when a napplet window is destroyed. Services should clean up
-   * any state associated with the window.
+   * any state associated with the window. `Runtime` calls this at most once
+   * per session registration, whichever teardown path retires it; a later
+   * registration of the same windowId gets its own call. A handler without
+   * `onPermissionRevoked` also receives this as its revocation fallback.
    *
    * @param windowId - The destroyed napplet's window identifier
    */
@@ -134,18 +189,3 @@ export interface ServiceHandler {
   /** Revoke live output when this endpoint loses a capability or is blocked. */
   onCapabilityRevoked?(windowId: string, capability: Capability | ExtensionCapability | null): void;
 }
-
-/**
- * Registry of services available to napplets.
- * Keys select exact wire domains for direct routing (e.g., 'notify').
- * Metadata/attachment alone does not expose a domain. Custom domains require
- * ServiceHandler.messageCapabilities and explicit host domain authorization.
- *
- * @example
- * ```ts
- * const services: ServiceRegistry = {
- *   notify: notificationHandler,
- * };
- * ```
- */
-export type ServiceRegistry = Record<string, ServiceHandler>;

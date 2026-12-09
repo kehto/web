@@ -12,6 +12,7 @@ import {
 } from './browser-signer-consent.js';
 import type { PajaBrowserState } from './browser-host.js';
 import type { PajaUserActivationHandler } from './browser-device-services.js';
+import { getPajaSetting } from './settings.js';
 
 /** Coordinates queued Paja operation confirmations. */
 export interface PajaConfirmationController {
@@ -37,6 +38,8 @@ export interface PajaConfirmationControllerOptions {
   readonly storage?: Storage | null;
   /** Called after remembered signer decisions change. */
   readonly onSignerConsentChange?: (count: number) => void;
+  /** Only a host with the runtime coordinator may apply remembered signer preferences. */
+  readonly sharedFirewall?: boolean;
 }
 
 interface PendingConfirmation {
@@ -81,7 +84,9 @@ function confirmationCopy(
 function createSignerConsentChoices(
   consentStore: ReturnType<typeof createPajaSignerConsentStore>,
   reportSignerConsentChange: () => void,
+  sharedFirewall: boolean,
 ) {
+  let warnedLegacySignerConsent = false;
   const signerConsent = document.getElementById('paja-signer-consent');
   const signerConsentOnce = document.getElementById('paja-signer-consent-once');
   const signerConsentKind = document.getElementById('paja-signer-consent-kind');
@@ -145,8 +150,14 @@ function createSignerConsentChoices(
   const rememberedSignerChoice = (
     request: PajaConfirmationRequest,
   ): PajaSignerConsentMatch | null => {
+    if (!sharedFirewall) return null;
     const candidate = signerConsentCandidate(request);
-    return candidate ? consentStore.match(candidate.context, candidate.kind, request.action === 'publish' ? 'publish' : 'sign') : null;
+    const match = candidate ? consentStore.match(candidate.context, candidate.kind, request.action === 'publish' ? 'publish' : 'sign') : null;
+    if (match && !warnedLegacySignerConsent) {
+      warnedLegacySignerConsent = true;
+      console.warn('FW-PAJA-SIGNER-CONSENT-LEGACY-001: remembered Paja signer consent is a compatibility preference after shared Firewall operation approval; use Firewall grants instead. Warns once per page; removal planned after the next minor release.');
+    }
+    return match;
   };
 
   return { configure: configureSignerConsent, remember: rememberSignerChoice, match: rememberedSignerChoice };
@@ -187,7 +198,7 @@ export function createPajaConfirmationController(
     options.onSignerConsentChange?.(consentStore.count());
   };
 
-  const choices = createSignerConsentChoices(consentStore, reportSignerConsentChange);
+  const choices = createSignerConsentChoices(consentStore, reportSignerConsentChange, options.sharedFirewall === true);
 
   const pump = () => {
     if (!ready || disposed || active) return;
@@ -409,7 +420,7 @@ function describeConfirmation(request: PajaConfirmationRequest): ConfirmationCop
       'A napplet requests NIP-17 direct-message delivery.',
       'Send message',
       `Recipients: ${request.recipients.join(', ')}`,
-      `Content: ${request.content.slice(0, 240)}`,
+      `Content: ${request.content.slice(0, getPajaSetting('signer.previewChars'))}`,
       request.warning,
     );
   }
@@ -453,7 +464,7 @@ function describeConfirmation(request: PajaConfirmationRequest): ConfirmationCop
   const event = request.event as { kind?: unknown; content?: unknown };
   const kind = typeof event.kind === 'number' ? event.kind : 'unknown';
   const content = typeof event.content === 'string' && event.content.length > 0
-    ? event.content.slice(0, 240)
+    ? event.content.slice(0, getPajaSetting('signer.previewChars'))
     : '(empty content)';
   const signerContext = request.signerContext;
   return {
@@ -607,7 +618,9 @@ export function createHostSignerController(
         error: signer.error,
       });
       refreshState(state);
-      if (signer.status === 'connected') state.reload();
+      // No reload here: NAP-IDENTITY says loaded napplets learn of a signer
+      // change through identity.changed. The host's environment callback
+      // reloads only when the advertised domain set changes for the frame.
     },
   });
 }

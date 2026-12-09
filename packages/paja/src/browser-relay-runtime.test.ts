@@ -1,5 +1,6 @@
 import type { NappletMessage, NostrEvent } from '@napplet/core';
-import { createRelayPoolOutboxRouter, createRelayPoolService } from '@kehto/services';
+import { createOutboxService, createRelayPoolOutboxRouter, createRelayPoolService } from '@kehto/services';
+import type { ServiceRuntimeContext } from '@kehto/runtime';
 import { buildShellCapabilities } from '@kehto/shell';
 import type { SimplePool } from 'nostr-tools/pool';
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure';
@@ -15,6 +16,7 @@ const livePool = vi.hoisted(() => ({
   requests: [] as Array<{ relayUrls: string[]; filter: Record<string, unknown> }>,
   countRequests: [] as Array<{ relayUrl: string; filters: Record<string, unknown>[] }>,
   countValues: new Map<string, number>(),
+  countPending: undefined as Promise<number> | undefined,
   countFailures: new Set<string>(),
   publishRequests: [] as Array<{ relayUrls: string[]; event: unknown }>,
   subscribeMapRequests: [] as Array<Array<{ url: string; filter: Record<string, unknown> }>>,
@@ -66,6 +68,7 @@ vi.mock('nostr-tools/pool', () => ({
         },
         count: async (filters: Record<string, unknown>[]) => {
           livePool.countRequests.push({ relayUrl, filters });
+          if (livePool.countPending) return livePool.countPending;
           return livePool.countValues.get(relayUrl) ?? 0;
         },
       };
@@ -85,6 +88,7 @@ import {
   createPajaContactListLoader,
   createPajaOutboxRelayPool,
   createPajaRelayBackend,
+  createPajaRelayListLoader,
   getPajaRelayUrls,
   type PajaRelayBackend,
 } from './browser-relay-runtime.js';
@@ -115,6 +119,7 @@ function createPajaRelayService(backend: PajaRelayBackend) {
         callback(item as NostrEvent | 'EOSE');
       }),
     publish: (event) => backend.publish(TEST_RELAYS, event),
+    publishToRelays: (relayUrls, event) => backend.publish([...relayUrls], event),
     selectRelayTier: () => TEST_RELAYS,
     isAvailable: () => backend.isAvailable(),
   });
@@ -561,6 +566,27 @@ describe('@kehto/paja effective relay URLs', () => {
     (adapter.relayPool.getRelayPool() as PajaRelayBackend).close();
   });
 
+  it('stops COUNT retries and suppresses late replies after approval cancellation', async () => {
+    livePool.countRequests = [];
+    livePool.countFailures.clear();
+    let resolveCount!: (count: number) => void;
+    livePool.countPending = new Promise<number>((resolve) => { resolveCount = resolve; });
+    const simulation = normalizePajaSimulation({ relay: { mode: 'live', urls: TEST_RELAYS } });
+    const backend = createPajaRelayBackend(() => simulation, () => true);
+    const approval = new AbortController();
+    try {
+      const pending = backend.countWithRelay([...TEST_RELAYS], [{ kinds: [1] }], approval.signal);
+      await vi.waitFor(() => expect(livePool.countRequests).toHaveLength(1));
+      approval.abort();
+      await expect(pending).rejects.toThrow('count cancelled');
+      expect(livePool.countRequests.map((request) => request.relayUrl)).toEqual([TEST_RELAYS[0]]);
+      resolveCount(7);
+    } finally {
+      livePool.countPending = undefined;
+      backend.close();
+    }
+  });
+
   it('does not advertise COUNT for the memory relay fixture', () => {
     const simulation = normalizePajaSimulation({ relay: { mode: 'memory', urls: TEST_RELAYS } });
     const adapter = createPajaAdapter(
@@ -876,6 +902,59 @@ describe('@kehto/paja relay publish settlement', () => {
       relay: { mode: 'memory', urls: TEST_RELAYS },
     });
     expect(await backend.query(TEST_RELAYS, [{ ids: [event.id] }])).toEqual([]);
+    backend.close();
+  });
+});
+
+// NAP-OUTBOX draft napplet/naps#32 at 8865f73d, Error Handling: relay failures
+// map to `relay list unavailable` / `relay timeout`; `policy denied` is only an
+// approval that did not execute (kehto/web#460).
+describe('@kehto/paja outbox relay failures are not denials', () => {
+  const approved = {
+    authorizeOperation: async (_w: string, _op: string, _req: unknown, execute: (signal: AbortSignal) => unknown) =>
+      ({ status: 'executed', value: await execute(new AbortController().signal) }),
+  } as unknown as ServiceRuntimeContext;
+
+  function pajaOutbox(simulation: ReturnType<typeof normalizePajaSimulation>, confirm: () => boolean) {
+    const backend = createPajaRelayBackend(() => simulation, confirm);
+    const router = createRelayPoolOutboxRouter({
+      relayPool: createPajaOutboxRelayPool(backend),
+      loadRelayLists: createPajaRelayListLoader(backend, () => simulation),
+      fallbackRelays: TEST_RELAYS,
+      getSignerPubkey: () => 'a'.repeat(64),
+      signEvent: async (template) => ({ ...testEvent('f'.repeat(64)), ...template }),
+      defaultTimeoutMs: 50,
+    });
+    const service = createOutboxService({ router });
+    service.onRegistered?.(approved);
+    const sent: NappletMessage[] = [];
+    return { backend, service, sent, send: (message: NappletMessage) => { sent.push(message); } };
+  }
+
+  it('keeps reads open and answered when every live relay connection fails', async () => {
+    const simulation = normalizePajaSimulation({ relay: { mode: 'live', urls: TEST_RELAYS } });
+    for (const url of TEST_RELAYS) { livePool.countFailures.add(url); livePool.countFailures.add(`${url}/`); }
+    livePool.subscriptionEvents = [];
+    const { backend, service, sent, send } = pajaOutbox(simulation, () => true);
+    try {
+      service.handleMessage('w', { type: 'outbox.subscribe', id: 's', subId: 'feed', filters: [{ authors: ['b'.repeat(64)], kinds: [1] }] } as NappletMessage, send);
+      service.handleMessage('w', { type: 'outbox.query', id: 'q', filters: [{ authors: ['b'.repeat(64)], kinds: [1] }] } as NappletMessage, send);
+      await vi.waitFor(() => expect(sent.some((message) => message.type === 'outbox.query.result')).toBe(true));
+      expect(sent.find((message) => message.type === 'outbox.query.result')).toMatchObject({ id: 'q', events: [] });
+      expect(JSON.stringify(sent)).not.toContain('policy denied');
+      expect(sent.filter((message) => message.type === 'outbox.closed')).toEqual([]);
+    } finally {
+      livePool.countFailures.clear();
+      backend.close();
+    }
+  });
+
+  it('reports a declined planned publish as publish denied, not a relay failure', async () => {
+    const simulation = normalizePajaSimulation({ relay: { mode: 'memory', urls: TEST_RELAYS } });
+    const { backend, service, sent, send } = pajaOutbox(simulation, () => false);
+    service.handleMessage('w', { type: 'outbox.publish', id: 'p', event: { kind: 1, content: 'x', tags: [], created_at: 1 } } as NappletMessage, send);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ type: 'outbox.publish.result', id: 'p', ok: false, error: 'publish denied' });
     backend.close();
   });
 });

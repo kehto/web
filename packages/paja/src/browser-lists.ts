@@ -8,12 +8,13 @@ import type {
   NostrEvent,
   NostrFilter,
 } from '@napplet/core';
-import type { Signer } from '@kehto/runtime';
+import type { ApprovalSignal, Signer } from '@kehto/runtime';
 import { verifyEvent } from 'nostr-tools/pure';
 import {
-  PAJA_LIVE_QUERY_WAIT_MS,
   type PajaRelayBackend,
 } from './browser-relay-runtime.js';
+import { getPajaSetting } from './settings.js';
+import { KIND_BOOKMARK_LIST, KIND_FOLLOW_SETS, KIND_MUTE_LIST, KIND_RELAY_LIST } from './nostr-kinds.js';
 
 const HEX_64 = /^[0-9a-f]{64}$/i;
 const ADDRESS = /^\d+:[0-9a-f]{64}:.+$/i;
@@ -27,7 +28,7 @@ interface SupportedList extends ListSupport {
 
 const SUPPORTED_LISTS: readonly SupportedList[] = [
   {
-    kind: 10_000,
+    kind: KIND_MUTE_LIST,
     type: 'mute-list',
     addressable: false,
     supportedItemTypes: ['pubkey', 'event', 'hashtag', 'word'],
@@ -35,7 +36,7 @@ const SUPPORTED_LISTS: readonly SupportedList[] = [
     tagByItemType: { pubkey: 'p', event: 'e', hashtag: 't', word: 'word' },
   },
   {
-    kind: 10_002,
+    kind: KIND_RELAY_LIST,
     type: 'relay-list-metadata',
     addressable: false,
     supportedItemTypes: ['relay'],
@@ -43,7 +44,7 @@ const SUPPORTED_LISTS: readonly SupportedList[] = [
     tagByItemType: { relay: 'r' },
   },
   {
-    kind: 10_003,
+    kind: KIND_BOOKMARK_LIST,
     type: 'bookmarks',
     addressable: false,
     supportedItemTypes: ['event', 'address'],
@@ -51,7 +52,7 @@ const SUPPORTED_LISTS: readonly SupportedList[] = [
     tagByItemType: { event: 'e', address: 'a' },
   },
   {
-    kind: 30_000,
+    kind: KIND_FOLLOW_SETS,
     type: 'follow-sets',
     addressable: true,
     supportedItemTypes: ['pubkey'],
@@ -73,8 +74,10 @@ export interface PajaListsBackendOptions {
 /** NAP-LISTS hooks backed by verified NIP-51/NIP-65 events. */
 export interface PajaListsBackend {
   supported(): readonly ListSupport[];
-  add(list: ListRef, items: readonly ListItem[], options?: ListOptions): Promise<ListMutationResult>;
-  remove(list: ListRef, items: readonly ListItem[], options?: ListOptions): Promise<ListMutationResult>;
+  /** Validate a mutation and disclose immutable destinations before approval. */
+  planMutation(list: ListRef, items: readonly ListItem[], options?: ListOptions): { readonly relays: readonly string[]; readonly resource: string } | ListMutationResult;
+  add(list: ListRef, items: readonly ListItem[], options?: ListOptions, relays?: readonly string[], signal?: ApprovalSignal): Promise<ListMutationResult>;
+  remove(list: ListRef, items: readonly ListItem[], options?: ListOptions, relays?: readonly string[], signal?: ApprovalSignal): Promise<ListMutationResult>;
 }
 
 interface ResolvedList {
@@ -133,7 +136,7 @@ function itemTag(support: SupportedList, item: PajaListItem): string[] | ListMut
   if (item.itemType === 'address' && !ADDRESS.test(value)) {
     return failure('invalid-item', 'address values must use kind:pubkey:identifier');
   }
-  if (support.kind === 10_002) {
+  if (support.kind === KIND_RELAY_LIST) {
     const url = relayUrl(value);
     if (!url) return failure('invalid-item', 'relay list items require ws or wss URLs');
     const marker = item.marker ?? 'read-write';
@@ -216,7 +219,7 @@ function listFilter(resolved: ResolvedList, author: string): NostrFilter {
   return {
     kinds: [resolved.support.kind],
     authors: [author],
-    limit: 16,
+    limit: getPajaSetting('relay.profileQueryLimit'),
     ...(resolved.identifier ? { ['#d']: [resolved.identifier] } : {}),
   };
 }
@@ -238,7 +241,8 @@ function newestList(events: NostrEvent[], resolved: ResolvedList, author: string
  * @returns Host hooks consumed by `createListsService`.
  */
 export function createPajaListsBackend(options: PajaListsBackendOptions): PajaListsBackend {
-  const activeSigner = async (): Promise<{ signer: Signer; pubkey: string }> => {
+  const activeSigner = async (signal?: ApprovalSignal): Promise<{ signer: Signer; pubkey: string }> => {
+    if (signal?.aborted) throw new Error('user-denied');
     const signer = options.getSigner();
     if (!signer?.getPublicKey || !signer.signEvent) throw new Error('not-signed-in');
     const pubkey = (await signer.getPublicKey()).toLowerCase();
@@ -251,6 +255,8 @@ export function createPajaListsBackend(options: PajaListsBackendOptions): PajaLi
     ref: ListRef,
     items: readonly ListItem[],
     mutationOptions?: ListOptions,
+    relays: readonly string[] = options.getRelays(),
+    signal?: ApprovalSignal,
   ): Promise<ListMutationResult> => {
     const resolved = resolveList(ref);
     if ('ok' in resolved) return resolved;
@@ -263,16 +269,18 @@ export function createPajaListsBackend(options: PajaListsBackendOptions): PajaLi
     }
     let active: { signer: Signer; pubkey: string };
     try {
-      active = await activeSigner();
+      active = await activeSigner(signal);
     } catch {
       return failure('not-signed-in', 'list mutations require an active signer');
     }
     let current: NostrEvent | null;
     try {
       const events = await options.relay.query(
-        options.getRelays(),
+        [...relays],
         [listFilter(resolved, active.pubkey)],
-        PAJA_LIVE_QUERY_WAIT_MS,
+        getPajaSetting('relay.liveQueryWaitMs'),
+        undefined,
+        signal as AbortSignal | undefined,
       );
       current = newestList(events, resolved, active.pubkey);
     } catch {
@@ -290,7 +298,7 @@ export function createPajaListsBackend(options: PajaListsBackendOptions): PajaLi
     let tags = current ? current.tags.map((tag) => [...tag]) : metadataTags(resolved, mutationOptions);
     let changed = 0;
     for (const expected of itemTags) {
-      if (resolved.support.kind === 10_002) {
+      if (resolved.support.kind === KIND_RELAY_LIST) {
         const result = operation === 'add' ? addRelayItem(tags, expected) : removeRelayItem(tags, expected);
         tags = result.tags;
         if (result.changed) changed += 1;
@@ -324,12 +332,14 @@ export function createPajaListsBackend(options: PajaListsBackendOptions): PajaLi
         tags,
         content: current?.content ?? '',
       };
+      if (signal?.aborted) return failure('user-denied', 'list mutation approval was revoked');
       const event = await active.signer.signEvent!(template);
+      if (signal?.aborted) return failure('user-denied', 'list mutation approval was revoked');
       if (event.pubkey.toLowerCase() !== active.pubkey
         || !verifyEvent(event as Parameters<typeof verifyEvent>[0])) {
         return failure('publish-failed', 'signer returned an invalid list event');
       }
-      await options.relay.publish(options.getRelays(), event);
+      await options.relay.publish([...relays], event);
       return {
         ok: true,
         eventId: event.id,
@@ -345,7 +355,19 @@ export function createPajaListsBackend(options: PajaListsBackendOptions): PajaLi
 
   return {
     supported: publicSupport,
-    add: (list, items, mutationOptions) => mutation('add', list, items, mutationOptions),
-    remove: (list, items, mutationOptions) => mutation('remove', list, items, mutationOptions),
+    planMutation(list, items) {
+      const resolved = resolveList(list);
+      if ('ok' in resolved) return resolved;
+      for (const item of items as readonly PajaListItem[]) {
+        const tag = itemTag(resolved.support, item);
+        if (isFailure(tag)) return tag;
+      }
+      return {
+        relays: Object.freeze([...options.getRelays()]),
+        resource: `${resolved.support.kind}${resolved.identifier ? `:${resolved.identifier}` : ''}`,
+      };
+    },
+    add: (list, items, mutationOptions, relays, signal) => mutation('add', list, items, mutationOptions, relays, signal),
+    remove: (list, items, mutationOptions, relays, signal) => mutation('remove', list, items, mutationOptions, relays, signal),
   };
 }

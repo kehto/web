@@ -9,12 +9,12 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { createRuntime } from './runtime.js';
-import type { Runtime } from './runtime.js';
+import { createLegacyRuntime as createRuntime } from './legacy-test-utils.js';
+type Runtime = ReturnType<typeof createRuntime>;
 import { createMockRuntimeAdapter, createNip5dSessionEntry, findEnvelopeResponse } from './test-utils.js';
 import type { MockRuntimeContext } from './test-utils.js';
 import type { NappletMessage } from '@napplet/core';
-import { DEFAULT_BURST_MAX_OPS } from '@kehto/firewall';
+import { DEFAULT_BURST_MAX_OPS } from '@kehto/rate-limit/legacy';
 
 const WINDOW_ID = 'win-outbox-1';
 const DTAG = 'outbox-napp';
@@ -116,9 +116,12 @@ describe('runtime outbox domain dispatch', () => {
       } as NappletMessage);
     }
 
-    const err = findEnvelopeResponse(ctx.sent, 'outbox.subscribe.error');
-    expect(err).toBeDefined();
-    expect((err as { error?: string }).error).toMatch(/init-burst/);
+    // NAP-OUTBOX #32 @ 8865f73d: a shell-ended subscription is `outbox.closed`
+    // (`subId`, `reason?`); the NAP defines no `outbox.subscribe.error`.
+    const closed = findEnvelopeResponse(ctx.sent, 'outbox.closed');
+    expect(closed).toMatchObject({ subId: `sub-burst-${DEFAULT_BURST_MAX_OPS}` });
+    expect((closed as { reason?: string }).reason).toMatch(/init-burst/);
+    expect(findEnvelopeResponse(ctx.sent, 'outbox.subscribe.error')).toBeUndefined();
     expect(received).toHaveLength(DEFAULT_BURST_MAX_OPS);
   });
 

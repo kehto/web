@@ -27,7 +27,7 @@ It provides packages for building a napplet host client by handling capability
 enforcement, message routing, host service registration, gateway artifacts, and
 development tooling. The applet-side packages (`@napplet/core`, `@napplet/shim`,
 `@napplet/sdk`, and `@napplet/vite-plugin`) live in the
-[@napplet](https://github.com/sandwichfarm/napplet) repo; Kehto supplies the
+[@napplet](https://github.com/napplet/web) repo; Kehto supplies the
 runtime toolkit, while Paja demonstrates one complete implementation.
 
 ## Start Here
@@ -35,6 +35,8 @@ runtime toolkit, while Paja demonstrates one complete implementation.
 - Public web portal: <https://kehto.github.io/web/>
 - Paja Runtime: <https://kehto.github.io/web/paja/>
 - Docs: <https://kehto.github.io/web/docs/>
+- Runtime conformance UI: <https://kehto.github.io/web/conformance/>
+- Floorplans (architecture maps per package): <https://kehto.github.io/web/floorplans/>
 - Alpha status: [docs/alpha-status.md](./docs/alpha-status.md)
 - Local docs entry: [docs/index.md](./docs/index.md)
 - Package reference index: [docs/packages/index.md](./docs/packages/index.md)
@@ -79,13 +81,15 @@ npx degit kehto/web/skills/kehto-experimental-nap .claude/skills/kehto-experimen
 | Package | Use it for | Package root | Markdown docs | VitePress docs |
 |---------|------------|--------------|---------------|----------------|
 | `@kehto/acl` | Pure capability state, grants, blocks, quotas, and policy checks. | [packages/acl](./packages/acl/) | [docs/packages/acl.md](./docs/packages/acl.md) | [ACL docs](https://kehto.github.io/web/docs/packages/acl) |
-| `@kehto/firewall` | Pure, zero-dependency behavioral anti-abuse engine — rate/burst/content rules with allow/deny/ask policy and focus-aware tightening. | [packages/firewall](./packages/firewall/) | [docs/packages/firewall.md](./docs/packages/firewall.md) | [Firewall docs](https://kehto.github.io/web/docs/packages/firewall) |
+| `@kehto/firewall` | Pure scoped approval and access policy. | [packages/firewall](./packages/firewall/) | [docs/packages/firewall.md](./docs/packages/firewall.md) | [Firewall docs](https://kehto.github.io/web/docs/packages/firewall) |
+| `@kehto/rate-limit` | Optional temporal budgets, burst controls and legacy behavioral migration. | [packages/rate-limit](./packages/rate-limit/) | [docs/packages/rate-limit.md](./docs/packages/rate-limit.md) | [Rate-limit docs](https://kehto.github.io/web/docs/packages/rate-limit) |
 | `@kehto/runtime` | Browser-agnostic NIP-5D dispatch, ACL gates, service registry, sessions, manifests, replay checks, and event buffering. | [packages/runtime](./packages/runtime/) | [docs/packages/runtime.md](./docs/packages/runtime.md) | [Runtime docs](https://kehto.github.io/web/docs/packages/runtime) |
 | `@kehto/shell` | Browser iframe/session adapter over a Kehto runtime, gateway loading, postMessage transport, hosted `supports()`, and shell policy. | [packages/shell](./packages/shell/) | [docs/packages/shell.md](./docs/packages/shell.md) | [Shell docs](https://kehto.github.io/web/docs/packages/shell) |
 | `@kehto/services` | Reference handlers for identity, relay, keys, media, notify, config, resource, cache, theme, and audio surfaces. | [packages/services](./packages/services/) | [docs/packages/services.md](./docs/packages/services.md) | [Services docs](https://kehto.github.io/web/docs/packages/services) |
 | `@kehto/mocks` | Deterministic mock services for every NAP domain (merged and draft), so a shell has data while implementing a NAP without a real relay, device, downloader, or provider. | [packages/mocks](./packages/mocks/) | [docs/packages/mocks.md](./docs/packages/mocks.md) | [Mocks docs](https://kehto.github.io/web/docs/packages/mocks) |
 | `@kehto/nip` | Tree-shakable bundle of unique Nostr NIP utilities, including NIP-5A/5D napplet artifact verification and optional Cache Storage reuse, plus NIP-51/65/66/89 helpers. | [packages/nip](./packages/nip/) | [docs/packages/nip.md](./docs/packages/nip.md) | [NIP docs](https://kehto.github.io/web/docs/packages/nip) |
 | `@kehto/wm` | Structural window-management contracts for shell-owned layout strategies. | [packages/wm](./packages/wm/) | [docs/packages/wm.md](./docs/packages/wm.md) | [WM docs](https://kehto.github.io/web/docs/packages/wm) |
+| `@kehto/conformance` | Runtime conformance suite for NIP-5D and advertised NAPs: engine, first-party Kehto target, probe fixtures, reporters, behind `kehto conformance`. | [packages/conformance](./packages/conformance/) | [docs/packages/conformance.md](./docs/packages/conformance.md) | [Conformance docs](https://kehto.github.io/web/docs/packages/conformance) |
 | `@kehto/paja` | Reference developer runtime with concrete browser, relay, resource, and signer choices. | [packages/paja](./packages/paja/) | [docs/packages/paja.md](./docs/packages/paja.md) | [Paja docs](https://kehto.github.io/web/docs/packages/paja) |
 
 Package roots link to package-local READMEs and source. Markdown docs are the
@@ -117,12 +121,16 @@ longer maintained. Use [Paja](./docs/packages/paja.md) to host napplets. The old
 [compatibility register](./docs/compatibility.md). Its source remains in git
 history.
 
+The harness uses port 4173. If another local
+service owns the harness port, run `KEHTO_HARNESS_PORT=42873 pnpm test:e2e`.
+The harness, Playwright base URL, and resource redirect fixtures share this port.
+
 ## Repository Layout
 
 | Path | Contents |
 |------|----------|
 | [packages/acl](./packages/acl/) | Capability and ACL primitives. |
-| [packages/firewall](./packages/firewall/) | Pure behavioral anti-abuse firewall engine. |
+| [packages/firewall](./packages/firewall/) | Pure scoped approval policy. |
 | [packages/runtime](./packages/runtime/) | Protocol runtime and service routing. |
 | [packages/shell](./packages/shell/) | Browser shell adapter and gateway/session integration. |
 | [packages/services](./packages/services/) | Reference service implementations. |
@@ -162,9 +170,12 @@ Generated API docs are produced by:
 pnpm docs:api
 ```
 
+Release automation setup, registry permissions, and recovery commands are in the
+[release runbook](docs/guides/releases.md).
+
 ## License
 
-MIT
+[MIT](LICENSE) © 2026 Kehto contributors.
 
 ## NIP-5D event compatibility
 

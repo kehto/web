@@ -14,8 +14,8 @@
  *
  * Paja's verified intent launcher is shell-authored, signed artifact code
  * that reports `paja.intent.launcher.ready` / `.result` at window level. Those
- * two host messages are handled here and never reach the bridge; they are
- * accepted only from a launcher whose port is bound (see
+ * two host messages are handled here and never reach the bridge once its port
+ * is bound. Before the handoff they reach the bridge as a bootstrap fault (see
  * docs/policies/NIP-5D-CONFORMANCE.md, "Paja intent launcher").
  */
 
@@ -30,6 +30,8 @@ import { ensureFreshNappletFrame } from './browser-target-frame.js';
 /** Host effects Paja's NIP-5D integration needs from the browser host. */
 export interface PajaNip5dHostEffects {
   setStatus(state: PajaBrowserState, status: PajaBrowserState['status']): void;
+  /** Refresh devtools once a source reports ready, so they show its admitted interfaces. */
+  renderDevtools(state: PajaBrowserState): void;
 }
 
 const LAUNCHER_MESSAGE_TYPES = new Set(['paja.intent.launcher.ready', 'paja.intent.launcher.result']);
@@ -65,9 +67,15 @@ export function handlePajaWindowMessage(
   if (!sourceTab && !isSingleFrameMessage && !launcher) return;
 
   const type = messageType(event.data);
-  if (launcher && type && LAUNCHER_MESSAGE_TYPES.has(type)) {
-    // Launcher host messages count only while its verified document holds the port.
-    if (originRegistry.getWindowId(source) !== launcher.windowId || !originRegistry.getPort(launcher.windowId)) return;
+  // Launcher host messages count only while its verified document holds the port. Before the
+  // handoff they are a NIP-5D bootstrap fault (nostr-protocol/nips#2303 at 15b7044), so they
+  // fall through to the bridge, which closes their ports and revokes instead of waiting.
+  const launcherBound = launcher !== undefined
+    && originRegistry.getWindowId(source) === launcher.windowId
+    && originRegistry.getPort(launcher.windowId) !== undefined;
+  if (launcherBound && type && LAUNCHER_MESSAGE_TYPES.has(type)) {
+    // The launcher protocol transfers no ports; never leave a stray one open.
+    for (const port of event.ports ?? []) port.close();
     appendPajaMessageLog(state, 'napplet->shell', event.data, launcher.windowId);
     if (type === 'paja.intent.launcher.ready') {
       launcher.ready();
@@ -113,12 +121,11 @@ export function observePajaNappletMessage(
         setReadyStatus: (current) => effects.setStatus(current, 'ready'),
       });
     }
-    return;
-  }
-  if (windowId === context.runtime.currentWindowId) {
+  } else if (windowId === context.runtime.currentWindowId) {
     context.runtime.readyWindowIds.add(windowId);
     effects.setStatus(state, 'ready');
   }
+  effects.renderDevtools(state);
 }
 
 /**
@@ -136,9 +143,15 @@ export function handlePajaNappletRevoked(
   effects: PajaNip5dHostEffects,
 ): void {
   const { windowId, reason, detail } = revocation;
-  appendPajaMessageLog(state, 'paja', { type: 'paja.napplet.revoked', reason, detail }, windowId);
+  // Paja itself only revokes with `host`, when it retires a frame on purpose
+  // (Firewall retire, superseded launch). Keep `paja.napplet.revoked` for
+  // revokes the shell found evidence for, so the log never mixes the two.
+  const type = reason === 'host' ? 'paja.napplet.retired' : 'paja.napplet.revoked';
+  appendPajaMessageLog(state, 'paja', { type, reason, detail }, windowId);
   if (!state || !context) return;
   const { runtime } = context;
+  // A revoked window is never ready again, whether or not it still owns a frame.
+  runtime.readyWindowIds.delete(windowId);
   for (const [source, launcher] of runtime.launcherFrames) {
     if (launcher.windowId !== windowId) continue;
     runtime.launcherFrames.delete(source);

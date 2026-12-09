@@ -24,7 +24,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createGamepadService } from '@kehto/services';
-import { createShellBridge } from './shell-bridge.js';
+import { createLegacyShellBridge as createShellBridge } from './legacy-test-utils.js';
 import { originRegistry } from './origin-registry.js';
 import { resolveShellEnvironment } from './shell-init.js';
 import { renderNappletNamespacePrelude } from './napplet-namespace.js';
@@ -560,7 +560,7 @@ describe('ShellBridge.publishIdentityChanged', () => {
     bridge.destroy();
   });
 
-  it('does not send identity.changed to a registered pre-shell.ready iframe', () => {
+  it('does not send identity.changed to a registered iframe before its napplet.hello', () => {
     const iframe = makeFakeIframe();
     originRegistry.register(iframe as unknown as Window, 'win-A', {
       dTag: 'd-win-A',

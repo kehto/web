@@ -64,7 +64,8 @@ export interface BrowserDeps {
 function createSendToNapplet(originRegistry: BrowserDeps['originRegistry']): SendToNapplet {
   return (windowId, msg) => {
     // NIP-5D: NAP messages travel only over the port bound by napplet.hello.
-    originRegistry.postToNapplet(windowId, msg);
+    // Report a missing port so NAP-INC can close a channel it cannot deliver on.
+    return originRegistry.postToNapplet(windowId, msg);
   };
 }
 
@@ -73,6 +74,25 @@ function createRelayPoolAdapter(
   originRegistry: BrowserDeps['originRegistry'],
 ): RelayPoolAdapter {
   return {
+    subscribeToRelays(
+      relayUrls: readonly string[],
+      filters: NostrFilter[],
+      callback: (item: NostrEvent | 'EOSE') => void,
+    ): RelaySubscriptionHandle {
+      const pool = shellHooks.relayPool.getRelayPool();
+      if (!pool) return { unsubscribe() { /* no-op */ } };
+      const sub = pool.subscription([...relayUrls], filters).subscribe((item) => {
+        callback(item === 'EOSE' ? 'EOSE' : item as NostrEvent);
+      });
+      return { unsubscribe: () => sub.unsubscribe() };
+    },
+
+    publishToRelays(relayUrls: readonly string[], event: NostrEvent): void | Promise<void> {
+      const pool = shellHooks.relayPool.getRelayPool();
+      if (!pool) return;
+      return pool.publish([...relayUrls], event);
+    },
+
     subscribe(
       filters: NostrFilter[],
       callback: (item: NostrEvent | 'EOSE') => void,
@@ -373,6 +393,7 @@ export function adaptHooks(shellHooks: ShellAdapter, deps: BrowserDeps): Runtime
   const { originRegistry } = deps;
 
   return {
+    permissions: shellHooks.permissions,
     sendToNapplet: createSendToNapplet(originRegistry),
     relayPool: createRelayPoolAdapter(shellHooks, originRegistry),
     cache: createCacheAdapter(shellHooks),
@@ -389,7 +410,7 @@ export function adaptHooks(shellHooks: ShellAdapter, deps: BrowserDeps): Runtime
     shellSecretPersistence: createShellSecretPersistence(),
     guidPersistence: createGuidPersistence(),
     onAclCheck: shellHooks.onAclCheck,
-    firewallPersistence: shellHooks.firewallPersistence,
+    legacyFirewall: shellHooks.legacyFirewall,
     onFirewallEvent: shellHooks.onFirewallEvent,
     getFocusContext: shellHooks.getFocusContext,
     onHashMismatch: shellHooks.onHashMismatch,

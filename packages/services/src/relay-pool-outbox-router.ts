@@ -35,13 +35,16 @@
  * @packageDocumentation
  */
 
+import { allowed, deriveAuthors, resolvePlan, resolvePublishTargets } from './relay-pool-outbox-planning.js';
+import { defaultRelayAllowed, parseRelayUrl } from './relay-url-policy.js';
+import { OUTBOX_RELAY_ORIGIN_BUDGET } from './outbox-relay-budget.js';
+import { normalizePublishResult, planPublishImpl, publishWithPlanImpl, queryPlanImpl, subscribePlanImpl } from './relay-pool-outbox-planned.js';
+import { OUTBOX_RELAY_TIMEOUT, outboxPublishFailureReason } from './outbox-reasons.js';
 import type { EventTemplate, NostrEvent, NostrFilter } from '@napplet/core';
-import { createRelayEventResultWithHints } from '@kehto/runtime';
-import type { RelayEventResult } from '@kehto/runtime';
+import { createRelayEventResultWithHints, type RelayEventResult } from '@kehto/runtime';
 import type {
   OutboxResult,
   OutboxPublishResult,
-  OutboxRelayPlan,
   OutboxEventOptions,
   OutboxEventResult,
   OutboxQueryOptions,
@@ -59,10 +62,8 @@ import type {
   OutboxRelayOrigin,
   LiveOutboxSubscription,
   OutboxCollector,
-  PublishTargetResolution,
   RelayListEntry,
   RelayPoolOutboxRouterOptions,
-  RequiredRelayResolution,
   RouterCtx,
 } from './relay-pool-outbox-types.js';
 
@@ -79,114 +80,6 @@ declare function clearTimeout(id: unknown): void;
 
 /** Default per-query wall-clock budget when `options.timeoutMs` is unset. */
 const DEFAULT_QUERY_TIMEOUT_MS = 4000;
-
-/** Default relay gate: only ws(s):// URLs are permitted. */
-function defaultRelayAllowed(url: string): boolean {
-  return typeof url === 'string' && (url.startsWith('wss://') || url.startsWith('ws://'));
-}
-
-/** Collect a deduplicated author set from filters + explicit option hints. */
-function deriveAuthors(filters: NostrFilter[], optionAuthors?: string[]): string[] {
-  const authors = new Set<string>();
-  for (const filter of filters) {
-    for (const author of filter.authors ?? []) authors.add(author);
-  }
-  for (const author of optionAuthors ?? []) authors.add(author);
-  return [...authors];
-}
-
-/** Apply the relay gate to a candidate set, deduplicating. */
-function allowed(ctx: RouterCtx, urls: Iterable<string>): string[] {
-  const out = new Set<string>();
-  for (const url of urls) {
-    if (ctx.isRelayAllowed(url)) out.add(url);
-  }
-  return [...out];
-}
-
-async function resolveRequiredRelays(
-  ctx: RouterCtx,
-  pubkeys: string[],
-  direction: 'read' | 'write',
-): Promise<RequiredRelayResolution> {
-  const useWrite = direction === 'read';
-  const relays = new Set<string>();
-  const missingAuthors: string[] = [];
-  const deniedAuthors: string[] = [];
-  const uniquePubkeys = [...new Set(pubkeys)];
-
-  if (uniquePubkeys.length === 0) return { relays: [], missingAuthors, deniedAuthors };
-
-  const lists = await ctx.loadRelayLists(uniquePubkeys);
-  for (const pubkey of uniquePubkeys) {
-    const entry = lists.get(pubkey);
-    const candidateRelays = entry ? (useWrite ? entry.write : entry.read) : undefined;
-    if (!candidateRelays || candidateRelays.length === 0) {
-      missingAuthors.push(pubkey);
-      continue;
-    }
-
-    const allowedRelays = allowed(ctx, candidateRelays);
-    if (allowedRelays.length === 0) {
-      deniedAuthors.push(pubkey);
-      continue;
-    }
-
-    for (const url of allowedRelays) relays.add(url);
-  }
-
-  return { relays: [...relays], missingAuthors, deniedAuthors };
-}
-
-/**
- * Resolve the relay plan for a set of pubkeys. Returns the allowed relay set,
- * its provenance, and any pubkeys whose relay list was unavailable.
- */
-async function resolvePlan(
-  ctx: RouterCtx,
-  pubkeys: string[],
-  direction: 'read' | 'write',
-  relayHints?: string[],
-): Promise<OutboxRelayPlan> {
-  const useWrite = direction === 'read';
-  const discovered = new Set<string>();
-  const missingAuthors: string[] = [];
-  let sawNip65 = false;
-
-  if (pubkeys.length > 0) {
-    const lists = await ctx.loadRelayLists(pubkeys);
-    for (const pubkey of pubkeys) {
-      const entry = lists.get(pubkey);
-      const relays = entry ? (useWrite ? entry.write : entry.read) : undefined;
-      if (relays && relays.length > 0) {
-        sawNip65 = true;
-        for (const url of relays) discovered.add(url);
-      } else {
-        missingAuthors.push(pubkey);
-      }
-    }
-  }
-
-  const hintRelays = allowed(ctx, relayHints ?? []);
-  let relays = allowed(ctx, discovered);
-  let source: OutboxRelayPlan['source'];
-  if (relays.length > 0) {
-    source = sawNip65 ? 'nip65' : 'policy';
-  } else {
-    relays = allowed(ctx, ctx.fallbackRelays);
-    source = relays.length > 0 ? 'fallback' : 'policy';
-  }
-
-  // Relay hints from the napplet augment the host-owned plan, subject to the relay gate.
-  for (const url of hintRelays) {
-    if (!relays.includes(url)) relays.push(url);
-  }
-  if (relays.length === 0) source = 'fallback';
-
-  const plan: OutboxRelayPlan = { relays, source };
-  if (missingAuthors.length > 0) plan.missingAuthors = missingAuthors;
-  return plan;
-}
 
 /** Extract policy-allowed author write relays from already-loaded NIP-65 data. */
 function discoveredReadRelays(
@@ -614,43 +507,6 @@ function startSubscription(
   };
 }
 
-/** Resolve the full write/inbox/hint relay set a publish should fan out to. */
-async function resolvePublishTargets(
-  ctx: RouterCtx,
-  signed: NostrEvent,
-  options?: OutboxPublishOptions,
-): Promise<PublishTargetResolution> {
-  const targets = new Set<string>();
-  const requiredTargets = new Set<string>();
-
-  if (options?.toOutbox !== false) {
-    // The author's own write relays (outbox model for the user's own event).
-    const outboxPlan = await resolveRequiredRelays(ctx, [signed.pubkey], 'read');
-    if (outboxPlan.missingAuthors.length > 0) return { relayUrls: [], requiredRelayUrls: [], error: 'relay list unavailable' };
-    if (outboxPlan.deniedAuthors.length > 0) return { relayUrls: [], requiredRelayUrls: [], error: 'policy denied' };
-    for (const url of outboxPlan.relays) {
-      targets.add(url);
-      requiredTargets.add(url);
-    }
-  }
-
-  if (options?.toInboxes && options.toInboxes.length > 0) {
-    const inboxPlan = await resolveRequiredRelays(ctx, options.toInboxes, 'write');
-    if (inboxPlan.missingAuthors.length > 0) return { relayUrls: [], requiredRelayUrls: [], error: 'relay list unavailable' };
-    if (inboxPlan.deniedAuthors.length > 0) return { relayUrls: [], requiredRelayUrls: [], error: 'policy denied' };
-    for (const url of inboxPlan.relays) {
-      targets.add(url);
-      requiredTargets.add(url);
-    }
-  }
-
-  for (const url of options?.relays ?? []) targets.add(url);
-  return {
-    relayUrls: allowed(ctx, targets),
-    requiredRelayUrls: allowed(ctx, requiredTargets),
-  };
-}
-
 async function publishImpl(ctx: RouterCtx, template: EventTemplate, options?: OutboxPublishOptions): Promise<OutboxPublishResult> {
   if (!ctx.signEvent) return { ok: false, error: 'publish denied' };
   if (!ctx.relayPool.isAvailable()) return { ok: false, error: 'relay list unavailable' };
@@ -673,14 +529,17 @@ async function publishImpl(ctx: RouterCtx, template: EventTemplate, options?: Ou
   try {
     relays = normalizePublishResult(await ctx.relayPool.publish(signed, relayUrls), relayUrls);
   } catch (err) {
-    return { ok: false, event: signed, eventId: signed.id, error: err instanceof Error ? err.message : 'publish failed' };
+    return { ok: false, event: signed, eventId: signed.id, error: outboxPublishFailureReason(err) };
   }
 
   const ok = publishTargets.requiredRelayUrls.length > 0
     ? publishTargets.requiredRelayUrls.every((url) => relays[url] === true)
     : Object.values(relays).some(Boolean);
   const result: OutboxPublishResult = { ok, event: signed, eventId: signed.id, relays };
-  if (!ok) result.error = 'publish denied';
+  // Relays that did not accept are a relay failure, not a denial. Spec gap:
+  // NAP-OUTBOX `8865f73d` has no "relay refused" code; `relay timeout` is the
+  // closest defined one (see outbox-reasons.ts).
+  if (!ok) result.error = OUTBOX_RELAY_TIMEOUT;
   return result;
 }
 
@@ -710,7 +569,13 @@ export function createRelayPoolOutboxRouter(options: RelayPoolOutboxRouterOption
     loadRelayLists: options.loadRelayLists,
     fallbackRelays: options.fallbackRelays,
     signEvent: options.signEvent,
-    isRelayAllowed: options.isRelayAllowed ?? defaultRelayAllowed,
+    getSignerPubkey: options.getSignerPubkey,
+    isRelayAllowed: (url) => !!parseRelayUrl(url)
+      && (options.isRelayAllowed?.(url) ?? defaultRelayAllowed(url, options.fallbackRelays)),
+    maxRelayOrigins: () => {
+      const value = typeof options.maxRelayOrigins === 'function' ? options.maxRelayOrigins() : options.maxRelayOrigins;
+      return Number.isSafeInteger(value) && value! >= 1 ? value! : OUTBOX_RELAY_ORIGIN_BUDGET;
+    },
     defaultTimeoutMs: options.defaultTimeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS,
     async verify(event: NostrEvent): Promise<boolean> {
       if (!verifyEvent) return true;
@@ -723,6 +588,11 @@ export function createRelayPoolOutboxRouter(options: RelayPoolOutboxRouterOption
   };
 
   return {
+    planRead: (filters, queryOptions) => resolvePlan(ctx, deriveAuthors(filters, queryOptions?.authors), 'read', queryOptions?.relays),
+    queryWithPlan: (filters, queryOptions, plan, signal) => queryPlanImpl(ctx, filters, queryOptions, plan, signal),
+    subscribeWithPlan: (filters, plan, sink) => subscribePlanImpl(ctx, filters, plan, sink),
+    planPublish: (publishOptions) => planPublishImpl(ctx, publishOptions),
+    publishWithPlan: (template, plan, signal) => publishWithPlanImpl(ctx, template, plan, signal),
     getEvent: (eventId, eventOptions) => getEventImpl(ctx, eventId, eventOptions),
     query: (filters, queryOptions) => queryImpl(ctx, filters, queryOptions),
     queryStream: (filters, queryOptions, sink) => startQueryImpl(ctx, filters, queryOptions, sink),
@@ -733,19 +603,4 @@ export function createRelayPoolOutboxRouter(options: RelayPoolOutboxRouterOption
       return resolvePlan(ctx, pubkeys, target.direction ?? 'read');
     },
   };
-}
-
-/** Normalize a pool publish return into a per-relay success map. */
-function normalizePublishResult(
-  res: Record<string, boolean> | void,
-  relayUrls: string[],
-): Record<string, boolean> {
-  const out: Record<string, boolean> = {};
-  if (res && typeof res === 'object') {
-    for (const url of relayUrls) out[url] = res[url] ?? false;
-  } else {
-    // void return → optimistic success on every targeted relay.
-    for (const url of relayUrls) out[url] = true;
-  }
-  return out;
 }

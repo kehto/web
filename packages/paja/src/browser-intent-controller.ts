@@ -14,6 +14,7 @@ import type {
   IntentTargetAcceptance,
   IntentTargetController,
 } from '@kehto/services';
+import { getPajaSetting } from './settings.js';
 
 /** Opaque current target generation controlled by the browser host. */
 export interface BrowserIntentGeneration {
@@ -56,7 +57,6 @@ export interface BrowserIntentControllerOptions {
   onAccepted?(params: IntentDispatchParams, acceptance: IntentTargetAcceptance): void;
 }
 
-const MAX_INTENT_DELIVERY_ATTEMPTS = 10;
 
 /**
  * Creates/focuses a target and enqueues one convention delivery.
@@ -78,6 +78,7 @@ export class BrowserIntentController implements IntentTargetController {
   /** Complete an already accepted delivery. Kept public for host diagnostics and tests. */
   async dispatch(params: IntentDispatchParams): Promise<void> {
     const dispatch = freezeDispatch(params);
+    if (dispatch.signal?.aborted) throw new Error('intent target cancelled');
     let reason: BrowserIntentTerminalReason = 'no-current-target';
     for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
       let generation: BrowserIntentGeneration | null;
@@ -97,6 +98,7 @@ export class BrowserIntentController implements IntentTargetController {
         reason = 'ready-failed';
         continue;
       }
+      if (dispatch.signal?.aborted) throw new Error('intent target cancelled');
       if (!await this.options.isCurrent(generation)) {
         reason = 'no-current-target';
         continue;
@@ -118,7 +120,7 @@ export class BrowserIntentController implements IntentTargetController {
 function normalizeAttempts(value: number | undefined): number {
   if (value === undefined) return 2;
   if (!Number.isFinite(value)) throw new TypeError('maxAttempts must be finite');
-  return Math.min(MAX_INTENT_DELIVERY_ATTEMPTS, Math.max(1, Math.floor(value)));
+  return Math.min(getPajaSetting('intent.maxDeliveryAttempts'), Math.max(1, Math.floor(value)));
 }
 
 function freezeDispatch(params: IntentDispatchParams): IntentDispatchParams {
@@ -150,6 +152,7 @@ function freezeDispatch(params: IntentDispatchParams): IntentDispatchParams {
     ...(params.payload === undefined ? {} : { payload }),
     ...(behavior === undefined ? {} : { behavior }),
     ...(params.sourceWindowId === undefined ? {} : { sourceWindowId: params.sourceWindowId }),
+    ...(params.signal === undefined ? {} : { signal: params.signal }),
   });
 }
 

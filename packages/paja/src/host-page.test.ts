@@ -1,8 +1,32 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { createPajaHostConfig, createPajaRuntimeHostConfig, normalizePajaOptions } from './options.js';
 import { renderPajaHtml } from './host-page.js';
 
 describe('@kehto/paja host page', () => {
+  it('routes CLI, server, and generated pages through one admitted executable frame path', () => {
+    const source = (name: string) => readFileSync(new URL(`./${name}.ts`, import.meta.url), 'utf8');
+    const cli = source('cli');
+    const server = source('server');
+    const host = source('browser-host');
+    const tabs = source('browser-runtime-tabs');
+    const frame = source('browser-target-frame');
+    const html = renderPajaHtml(createPajaHostConfig(normalizePajaOptions({ targetUrl: 'http://127.0.0.1:5173' })));
+
+    expect(cli).toContain("import { startPajaServer } from './server.js'");
+    expect(server).toContain("import { renderPajaHtml } from './host-page.js'");
+    expect(server).toContain("new URL('./browser-host.js', import.meta.url)");
+    expect(html).toContain('<script type="module" src="./__kehto/browser-host.js"></script>');
+    expect(html).not.toMatch(/<iframe[^>]+\ssrc=/);
+    expect(host).toContain("from './browser-target-frame.js'");
+    expect(tabs).toContain('context.navigateFrame(');
+    expect(frame).toContain('await admitBrowserDocument({');
+    expect(frame).toContain('frame.srcdoc = srcdoc;');
+    expect(host.match(/frame\.srcdoc\s*=/g)).toHaveLength(1);
+    expect(tabs.match(/tab\.frame\.srcdoc\s*=/g)).toHaveLength(1);
+    expect(host).toContain('frame.srcdoc = renderTargetErrorHtml(error)');
+    expect(tabs).toContain('tab.frame.srcdoc = context.renderTargetErrorHtml(error)');
+  });
   it('places controller diagnostics between the console arrow and tabs in both host modes', () => {
     for (const config of [
       createPajaRuntimeHostConfig({}),
@@ -15,6 +39,15 @@ describe('@kehto/paja host page', () => {
       expect(toolbar).toContain('role="group" aria-label="Connected controllers"');
     }
   });
+  it('renders a visibly labelled resource proxy field only in the static build', () => {
+    const html = renderPajaHtml(createPajaRuntimeHostConfig({}));
+    expect(html).toContain('<form class="resource-servers resource-proxy" id="paja-resource-proxy-form">');
+    expect(html).toContain('<label class="section-title" for="paja-resource-proxy-input">Resource proxy (optional)</label>');
+    expect(html).toContain('.resource-servers.resource-proxy > label { position: static;');
+    const served = renderPajaHtml(createPajaHostConfig(normalizePajaOptions({ targetUrl: 'http://127.0.0.1:5173/' })));
+    expect(served).not.toContain('paja-resource-proxy-form');
+  });
+
   it('offers a model dropdown with a listing status beside free-text entry', () => {
     const html = renderPajaHtml(createPajaRuntimeHostConfig({}));
     // A preset that lists its models swaps free-text entry for this select.
@@ -73,9 +106,14 @@ describe('@kehto/paja host page', () => {
       expect(aside!.indexOf('id="paja-resource-servers-form"')).toBeLessThan(aside!.indexOf('id="message-log"'));
       const keys = [...aside!.matchAll(/data-paja-section="([^"]+)"/g)].map((match) => match[1]);
       expect(keys).toEqual(config.target.mode === 'runtime-pointer'
-        ? ['pointer', 'interfaces', 'acl', 'signer', 'resource-servers', 'security', 'llm', 'messages', 'events']
-        : ['interfaces', 'acl', 'signer', 'resource-servers', 'security', 'llm', 'messages', 'events']);
-      expect(aside!.match(/<details[^>]* open>/g)).toHaveLength(keys.length);
+        ? ['pointer', 'interfaces', 'permissions', 'acl', 'signer', 'resource-servers', 'intent-handlers', 'cvm', 'multiplayer', 'security', 'llm', 'messages', 'events']
+        : ['interfaces', 'permissions', 'acl', 'signer', 'resource-servers', 'intent-handlers', 'cvm', 'multiplayer', 'security', 'llm', 'messages', 'events']);
+      // ContextVM providers and Multiplayer signaling start collapsed.
+      expect(aside!.match(/<details[^>]* open>/g)).toHaveLength(keys.length - 2);
+      expect(aside).toMatch(/data-paja-section="cvm">\s*<summary class="section-title">ContextVM providers<[\s\S]*?id="paja-cvm-form"[\s\S]*?<\/details>\s*<details[^>]*data-paja-section="multiplayer">\s*<summary class="section-title">Multiplayer signaling</);
+      const multiplayerSection = aside!.slice(aside!.indexOf('data-paja-section="multiplayer"'), aside!.indexOf('data-paja-section="security"'));
+      expect(multiplayerSection).toContain('id="paja-multiplayer-form"');
+      expect(multiplayerSection).not.toContain('paja-cvm-');
       expect(aside!.match(/<summary class="section-title">/g)).toHaveLength(keys.length);
       expect(aside).not.toMatch(/<details[^>]* name=/);
       expect(aside).toMatch(/id="message-log"[^>]*><\/div>\s*<\/div><\/details>\s*<details[^>]*data-paja-section="events"/);
@@ -119,7 +157,11 @@ describe('@kehto/paja host page', () => {
     const eventsSummary = html.match(/<summary class="section-title">Events[\s\S]*?<\/summary>/)?.[0] ?? '';
     expect(eventsSummary).toMatch(/id="event-kind-total"[\s\S]*id="event-counter-reset"[\s\S]*class="section-chevron"/);
     expect(html).toContain('<iframe id="napplet-frame"');
-    expect(html).toContain('sandbox="allow-scripts"');
+    expect(html).toContain('sandbox="allow-scripts" referrerpolicy="no-referrer"');
+    // kehto/web#381: the host page keeps its URL (query, fragment) out of napplet referrer and baseURI.
+    expect(html).toContain('<meta name="referrer" content="no-referrer">');
+    expect(html.indexOf('<base href="./">')).toBeGreaterThan(-1);
+    expect(html.indexOf('<base href="./">')).toBeLessThan(html.indexOf('./__kehto/browser-host.js'));
     expect(html).toContain('data-target-url="http://127.0.0.1:5173/"');
     expect(html).toContain('id="simulation-theme"');
     expect(html).toContain('id="simulation-status"');

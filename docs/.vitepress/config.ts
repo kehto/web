@@ -78,8 +78,10 @@ export default defineConfig({
           { text: 'Packages', link: '/packages/' },
           { text: '@kehto/acl', link: '/packages/acl' },
           { text: '@kehto/cli', link: '/packages/cli' },
+          { text: '@kehto/conformance', link: '/packages/conformance' },
           { text: '@kehto/paja', link: '/packages/paja' },
           { text: '@kehto/firewall', link: '/packages/firewall' },
+          { text: '@kehto/rate-limit', link: '/packages/rate-limit' },
           { text: '@kehto/runtime', link: '/packages/runtime' },
           { text: '@kehto/shell', link: '/packages/shell' },
           { text: '@kehto/services', link: '/packages/services' },
@@ -102,6 +104,7 @@ export default defineConfig({
           { text: 'Policy Index', link: '/policies/' },
           { text: 'NIP-5D Conformance', link: '/policies/NIP-5D-CONFORMANCE' },
           { text: 'Runtime Resource Boundary', link: '/policies/SHELL-RESOURCE-POLICY' },
+          { text: 'Resource Proxy', link: '/policies/RESOURCE-PROXY' },
         ],
       },
       {

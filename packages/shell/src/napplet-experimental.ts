@@ -24,8 +24,10 @@ export interface NappletExperimentalOptions {
    *
    * Opinionated and off by default: it adds `require-trusted-types-for 'script';
    * trusted-types default` to the napplet CSP, so it changes the napplet
-   * execution contract and is incompatible with frameworks that register their
-   * own Trusted Types policy (e.g. Angular). Canonical string-sink use is
+   * execution contract. A napplet's own Trusted Types policy (Svelte 5
+   * registers one) gets a pinned stand-in whose output is a plain string that
+   * the default policy still checks; only a napplet policy named `default` is
+   * refused. Canonical string-sink use is
    * unaffected (the default policy passes non-frame HTML through), but a string
    * sink carrying a literal frame-tag token is rejected even in text or an
    * attribute.
@@ -33,4 +35,22 @@ export interface NappletExperimentalOptions {
    * @see docs/policies/NIP-5D-CONFORMANCE.md — "Nested browsing contexts"
    */
   readonly nestedContextLock?: boolean;
+  /**
+   * Lock CSP-exempt resource hints in the napplet realm. Browsers act on
+   * `<link rel="dns-prefetch">`, `preconnect` and `prerender` outside the
+   * napplet CSP (measured: Chromium sends a prerender GET and resolves and
+   * connects for the other two; Firefox resolves dns-prefetch; WebKit connects
+   * for preconnect), so a napplet can push data into a URL or host name. The
+   * shared Trusted Types `default` policy and pinned `rel` / `relList` /
+   * attribute writers reject those relations before any napplet script runs,
+   * and the host rejects static hint markup before load
+   * (`assertNappletHasNoResourceHint`). Also removes `XSLTProcessor`.
+   *
+   * Opinionated and off by default: it adds the same Trusted Types directives as
+   * {@link NappletExperimentalOptions.nestedContextLock}, with the same
+   * framework cost, and refuses napplets whose own markup carries a hint.
+   *
+   * @see docs/policies/NIP-5D-CONFORMANCE.md — "Resource hints"
+   */
+  readonly resourceHintLock?: boolean;
 }

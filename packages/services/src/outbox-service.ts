@@ -34,7 +34,8 @@
  */
 
 import type { EventTemplate, NappletMessage, NostrEvent, NostrFilter } from '@napplet/core';
-import type { RelayEventResult, ServiceDescriptor, ServiceHandler, ServiceRuntimeContext } from '@kehto/runtime';
+import type { ApprovalSignal, RelayEventResult, ServiceDescriptor, ServiceHandler, ServiceRuntimeContext } from '@kehto/runtime';
+import { publishApproved, queryApproved, subscribeApproved, UNPLANNABLE_ROUTER_REASON } from './outbox-approved.js';
 
 /** Outbox service version — follows semver. */
 const OUTBOX_SERVICE_VERSION = '1.0.0';
@@ -92,6 +93,16 @@ export interface OutboxRelayPlan {
   source: 'nip65' | 'cache' | 'policy' | 'fallback';
   /** Authors for which no relay list could be resolved. */
   missingAuthors?: string[];
+  /** Signing identity captured for a pre-sign publish plan. */
+  author?: string;
+  /** Host-only required publish targets. Required when a publish requests own/inbox fanout. */
+  requiredRelays?: string[];
+  /**
+   * Host-only: the shell left relays out (unusable URLs, or beyond the
+   * approval budget) and some requested author lost every relay. Reads over
+   * this plan report `incomplete: true`. Never sent on the wire.
+   */
+  partial?: boolean;
 }
 
 /** Outcome of a single-event outbox lookup. */
@@ -180,6 +191,15 @@ export interface OutboxRouter {
 
 /** Outbox router with an incremental surface for bounded queries. */
 export interface StreamingOutboxRouter extends OutboxRouter {
+  /** Resolve the exact relay destinations for a read without contacting them. */
+  planRead?(filters: NostrFilter[], options?: OutboxQueryOptions): Promise<OutboxRelayPlan>;
+  /** Execute a previously resolved read plan without discovery or fallback expansion. */
+  queryWithPlan?(filters: NostrFilter[], options: OutboxQueryOptions | undefined, plan: OutboxRelayPlan, signal?: ApprovalSignal): Promise<OutboxResult>;
+  /** Resolve publish fanout from the signer identity before signature creation. */
+  planPublish?(options?: OutboxPublishOptions): Promise<OutboxRelayPlan>;
+  /** Execute an approved fanout; abort must be checked again after asynchronous signing. */
+  publishWithPlan?(template: EventTemplate, plan: OutboxRelayPlan, signal?: ApprovalSignal): Promise<OutboxPublishResult>;
+  subscribeWithPlan?(filters: NostrFilter[], plan: OutboxRelayPlan, sink: OutboxSubscriptionSink): OutboxRouterSubscription;
   /**
    * Start policy/fallback reads immediately, stream verified events through
    * `sink`, and attach author relays when concurrent discovery resolves.
@@ -344,20 +364,170 @@ function sendEventResult(id: string, eventId: string, result: OutboxEventResult,
   } as NappletMessage);
 }
 
-function handleGetEvent(router: OutboxRouter, msg: NappletMessage, send: Send): void {
+function handleGetEvent(actions: OutboxActions, windowId: string, msg: NappletMessage, send: Send): void {
   const m = msg as NappletMessage & { id?: string; eventId?: unknown; options?: unknown };
   const id = m.id ?? '';
   if (typeof m.eventId !== 'string' || m.eventId.length === 0) {
     send({ type: 'outbox.getEvent.result', id, error: 'invalid filter' } as NappletMessage);
     return;
   }
-  const getEvent = router.getEvent ?? ((eventId, eventOptions) => fallbackGetEvent(router, eventId, eventOptions));
-  void getEvent(m.eventId, sanitizeEventOptions(m.options))
-    .then((result) => sendEventResult(id, m.eventId as string, result, send))
+  const eventId = m.eventId;
+  const runtime = actions.runtimeContext();
+  const router = actions.getReadRouter?.(windowId, runtime) ?? actions.router;
+  const options = sanitizeEventOptions(m.options);
+  const { filter, queryOptions } = buildEventQuery(eventId, options);
+  const operation = runtime?.authorizeOperation
+    ? queryApproved(router, runtime, windowId, 'outbox.getEvent', [filter], queryOptions)
+      .then((result) => eventResultFromQuery(eventId, result))
+    : (actions.warnLegacy(), router.getEvent ? router.getEvent(eventId, options) : fallbackGetEvent(router, eventId, options));
+  void operation
+    .then((result) => sendEventResult(id, eventId, result, send))
+    .catch((err) => send({ type: 'outbox.getEvent.result', id, error: toErrorMessage(err) } as NappletMessage));
+}
+
+interface OutboxActions {
+  readonly router: OutboxRouter;
+  readonly getReadRouter: OutboxServiceOptions['getReadRouter'];
+  readonly getQueryRouter: OutboxServiceOptions['getQueryRouter'];
+  readonly runtimeContext: () => ServiceRuntimeContext | undefined;
+  readonly subscriptions: Map<string, OutboxRouterSubscription>;
+  readonly warnLegacy: () => void;
+}
+
+function handleQuery(actions: OutboxActions, windowId: string, msg: NappletMessage, send: Send): void {
+  const { router, getReadRouter, getQueryRouter } = actions;
+  const runtimeContext = actions.runtimeContext();
+  const m = msg as NappletMessage & { id?: string; filters?: unknown; options?: unknown };
+  const id = m.id ?? '';
+  const filters = normalizeFilters(m.filters);
+  if (!filters) {
+    send({ type: 'outbox.query.result', id, events: [], error: 'invalid filter' } as NappletMessage);
+    return;
+  }
+  const queryRouter = getQueryRouter?.(windowId, runtimeContext)
+    ?? getReadRouter?.(windowId, runtimeContext)
+    ?? router;
+  const queryOptions = sanitizeQueryOptions(m.options);
+  const operation = runtimeContext?.authorizeOperation
+    ? queryApproved(queryRouter, runtimeContext, windowId, 'outbox.query', filters, queryOptions)
+    : (actions.warnLegacy(), queryRouter.query(filters, queryOptions));
+  void operation
+    .then((result) =>
+      send({
+        type: 'outbox.query.result',
+        id,
+        events: result.events,
+        ...(result.incomplete === undefined ? {} : { incomplete: result.incomplete }),
+        ...(result.error === undefined ? {} : { error: result.error }),
+      } as NappletMessage),
+    )
     .catch((err) =>
-      send({ type: 'outbox.getEvent.result', id, error: toErrorMessage(err) } as NappletMessage),
+      send({ type: 'outbox.query.result', id, events: [], error: toErrorMessage(err) } as NappletMessage),
     );
 }
+
+function handleSubscribe(actions: OutboxActions, windowId: string, msg: NappletMessage, send: Send): void {
+  const { router, getReadRouter, subscriptions } = actions;
+  const runtimeContext = actions.runtimeContext();
+  const m = msg as NappletMessage & { subId?: string; filters?: unknown; options?: unknown };
+  const subId = m.subId;
+  if (typeof subId !== 'string' || subId.length === 0) return;
+  const subKey = `${windowId}:${subId}`;
+
+  // Replace any existing subscription for this key.
+  subscriptions.get(subKey)?.close();
+  subscriptions.delete(subKey);
+
+  const filters = normalizeFilters(m.filters);
+  if (!filters) {
+    send({ type: 'outbox.closed', subId, reason: 'invalid filter' } as NappletMessage);
+    return;
+  }
+
+  const sink: OutboxSubscriptionSink = {
+    event: (result) => send({ type: 'outbox.event', subId, result } as NappletMessage),
+    closed: (reason) => {
+      subscriptions.delete(subKey);
+      send({ type: 'outbox.closed', subId, ...(reason === undefined ? {} : { reason }) } as NappletMessage);
+    },
+  };
+
+  const readRouter = getReadRouter?.(windowId, runtimeContext) ?? router;
+  const subscribeOptions = sanitizeSubscribeOptions(m.options);
+  const planned = readRouter as StreamingOutboxRouter;
+  if (planned.planRead && planned.subscribeWithPlan && runtimeContext?.authorizeOperation) {
+    subscribeApproved(subscriptions, planned, runtimeContext, { windowId, subId, subKey, filters, options: subscribeOptions, sink, send });
+    return;
+  }
+  if (runtimeContext?.authorizeOperation) {
+    send({ type: 'outbox.closed', subId, reason: UNPLANNABLE_ROUTER_REASON } as NappletMessage);
+    return;
+  }
+  actions.warnLegacy();
+  subscriptions.set(subKey, readRouter.subscribe(filters, subscribeOptions, sink));
+}
+
+function handleClose(actions: OutboxActions, windowId: string, msg: NappletMessage, send: Send): void {
+  const { subscriptions } = actions;
+  const m = msg as NappletMessage & { subId?: string };
+  const subId = m.subId;
+  if (typeof subId !== 'string') return;
+  const subKey = `${windowId}:${subId}`;
+  subscriptions.get(subKey)?.close();
+  subscriptions.delete(subKey);
+  send({ type: 'outbox.closed', subId } as NappletMessage);
+}
+
+function handlePublish(actions: OutboxActions, windowId: string, msg: NappletMessage, send: Send): void {
+  const { router } = actions;
+  const runtimeContext = actions.runtimeContext();
+  const m = msg as NappletMessage & { id?: string; event?: EventTemplate; options?: unknown };
+  const id = m.id ?? '';
+  if (!m.event || typeof m.event !== 'object') {
+    send({ type: 'outbox.publish.result', id, ok: false, error: 'invalid filter' } as NappletMessage);
+    return;
+  }
+  const publishOptions = sanitizePublishOptions(m.options);
+  const planned = router as StreamingOutboxRouter;
+  const operation = planned.planPublish && planned.publishWithPlan && runtimeContext?.authorizeOperation
+    ? publishApproved(planned, runtimeContext, windowId, m.event, publishOptions)
+    : runtimeContext?.authorizeOperation
+      ? Promise.resolve({ ok: false, error: UNPLANNABLE_ROUTER_REASON } as OutboxPublishResult)
+      : (actions.warnLegacy(), router.publish(m.event, publishOptions));
+  void operation
+    .then((result) =>
+      send({
+        type: 'outbox.publish.result',
+        id,
+        ok: result.ok,
+        ...(result.event === undefined ? {} : { event: result.event }),
+        ...(result.eventId === undefined ? {} : { eventId: result.eventId }),
+        ...(result.relays === undefined ? {} : { relays: result.relays }),
+        ...(result.error === undefined ? {} : { error: result.error }),
+      } as NappletMessage),
+    )
+    .catch((err) =>
+      send({ type: 'outbox.publish.result', id, ok: false, error: toErrorMessage(err) } as NappletMessage),
+    );
+}
+
+function handleResolveRelays(actions: OutboxActions, msg: NappletMessage, send: Send): void {
+  const { router } = actions;
+  const m = msg as NappletMessage & { id?: string; target?: unknown };
+  const id = m.id ?? '';
+  const target = sanitizeTarget(m.target);
+  if (!target) {
+    send({ type: 'outbox.resolveRelays.result', id, error: 'invalid filter' } as NappletMessage);
+    return;
+  }
+  void router
+    .resolveRelays(target)
+    .then(({ partial: _hostOnly, ...plan }) => send({ type: 'outbox.resolveRelays.result', id, plan } as NappletMessage))
+    .catch((err) =>
+      send({ type: 'outbox.resolveRelays.result', id, error: toErrorMessage(err) } as NappletMessage),
+    );
+}
+
 
 /**
  * Create the NAP-OUTBOX service handler.
@@ -376,111 +546,13 @@ export function createOutboxService(options: OutboxServiceOptions): ServiceHandl
   // Active subscriptions keyed by `windowId:subId` for lifecycle management.
   const subscriptions = new Map<string, OutboxRouterSubscription>();
 
-  function handleQuery(windowId: string, msg: NappletMessage, send: Send): void {
-    const m = msg as NappletMessage & { id?: string; filters?: unknown; options?: unknown };
-    const id = m.id ?? '';
-    const filters = normalizeFilters(m.filters);
-    if (!filters) {
-      send({ type: 'outbox.query.result', id, events: [], error: 'invalid filter' } as NappletMessage);
-      return;
-    }
-    const queryRouter = getQueryRouter?.(windowId, runtimeContext)
-      ?? getReadRouter?.(windowId, runtimeContext)
-      ?? router;
-    void queryRouter
-      .query(filters, sanitizeQueryOptions(m.options))
-      .then((result) =>
-        send({
-          type: 'outbox.query.result',
-          id,
-          events: result.events,
-          ...(result.incomplete === undefined ? {} : { incomplete: result.incomplete }),
-          ...(result.error === undefined ? {} : { error: result.error }),
-        } as NappletMessage),
-      )
-      .catch((err) =>
-        send({ type: 'outbox.query.result', id, events: [], error: toErrorMessage(err) } as NappletMessage),
-      );
-  }
-
-  function handleSubscribe(windowId: string, msg: NappletMessage, send: Send): void {
-    const m = msg as NappletMessage & { subId?: string; filters?: unknown; options?: unknown };
-    const subId = m.subId;
-    if (typeof subId !== 'string' || subId.length === 0) return;
-    const subKey = `${windowId}:${subId}`;
-
-    // Replace any existing subscription for this key.
-    subscriptions.get(subKey)?.close();
-    subscriptions.delete(subKey);
-
-    const filters = normalizeFilters(m.filters);
-    if (!filters) {
-      send({ type: 'outbox.closed', subId, reason: 'invalid filter' } as NappletMessage);
-      return;
-    }
-
-    const sink: OutboxSubscriptionSink = {
-      event: (result) => send({ type: 'outbox.event', subId, result } as NappletMessage),
-      closed: (reason) => {
-        subscriptions.delete(subKey);
-        send({ type: 'outbox.closed', subId, ...(reason === undefined ? {} : { reason }) } as NappletMessage);
-      },
-    };
-
-    const readRouter = getReadRouter?.(windowId, runtimeContext) ?? router;
-    subscriptions.set(subKey, readRouter.subscribe(filters, sanitizeSubscribeOptions(m.options), sink));
-  }
-
-  function handleClose(windowId: string, msg: NappletMessage, send: Send): void {
-    const m = msg as NappletMessage & { subId?: string };
-    const subId = m.subId;
-    if (typeof subId !== 'string') return;
-    const subKey = `${windowId}:${subId}`;
-    subscriptions.get(subKey)?.close();
-    subscriptions.delete(subKey);
-    send({ type: 'outbox.closed', subId } as NappletMessage);
-  }
-
-  function handlePublish(msg: NappletMessage, send: Send): void {
-    const m = msg as NappletMessage & { id?: string; event?: EventTemplate; options?: unknown };
-    const id = m.id ?? '';
-    if (!m.event || typeof m.event !== 'object') {
-      send({ type: 'outbox.publish.result', id, ok: false, error: 'invalid filter' } as NappletMessage);
-      return;
-    }
-    void router
-      .publish(m.event, sanitizePublishOptions(m.options))
-      .then((result) =>
-        send({
-          type: 'outbox.publish.result',
-          id,
-          ok: result.ok,
-          ...(result.event === undefined ? {} : { event: result.event }),
-          ...(result.eventId === undefined ? {} : { eventId: result.eventId }),
-          ...(result.relays === undefined ? {} : { relays: result.relays }),
-          ...(result.error === undefined ? {} : { error: result.error }),
-        } as NappletMessage),
-      )
-      .catch((err) =>
-        send({ type: 'outbox.publish.result', id, ok: false, error: toErrorMessage(err) } as NappletMessage),
-      );
-  }
-
-  function handleResolveRelays(msg: NappletMessage, send: Send): void {
-    const m = msg as NappletMessage & { id?: string; target?: unknown };
-    const id = m.id ?? '';
-    const target = sanitizeTarget(m.target);
-    if (!target) {
-      send({ type: 'outbox.resolveRelays.result', id, error: 'invalid filter' } as NappletMessage);
-      return;
-    }
-    void router
-      .resolveRelays(target)
-      .then((plan) => send({ type: 'outbox.resolveRelays.result', id, plan } as NappletMessage))
-      .catch((err) =>
-        send({ type: 'outbox.resolveRelays.result', id, error: toErrorMessage(err) } as NappletMessage),
-      );
-  }
+  let warnedLegacy = false;
+  const warnLegacy = (): void => {
+    if (warnedLegacy) return;
+    warnedLegacy = true;
+    console.warn('[FW-OUTBOX-LEGACY-001] Configure RuntimeAdapter.permissions and immutable OUTBOX relay planning; unapproved router execution is deprecated. Warning once per service instance.');
+  };
+  const actions: OutboxActions = { router, getReadRouter, getQueryRouter, runtimeContext: () => runtimeContext, subscriptions, warnLegacy };
 
   return {
     descriptor: OUTBOX_DESCRIPTOR,
@@ -490,25 +562,46 @@ export function createOutboxService(options: OutboxServiceOptions): ServiceHandl
     onUnregistered(): void {
       runtimeContext = undefined;
     },
+    onPermissionRevoked(windowId: string): void {
+      const prefix = `${windowId}:`;
+      for (const [key, sub] of subscriptions) {
+        if (!key.startsWith(prefix)) continue;
+        sub.close();
+        subscriptions.delete(key);
+      }
+    },
     handleMessage(windowId: string, message: NappletMessage, send: Send): void {
+      const request = message as NappletMessage & { id?: string; subId?: string; options?: unknown };
+      if (!runtimeContext?.authorizeOperation && isRecord(request.options)
+        && Array.isArray(request.options.relays) && request.options.relays.length > 0
+        && ['outbox.getEvent', 'outbox.query', 'outbox.subscribe', 'outbox.publish'].includes(message.type)) {
+        const error = 'relay hints require RuntimeAdapter.permissions and planned OUTBOX execution';
+        const response = message.type === 'outbox.subscribe'
+          ? { type: 'outbox.closed', subId: request.subId ?? '', reason: error }
+          : { type: `${message.type}.result`, id: request.id ?? '', error,
+            ...(message.type === 'outbox.query' ? { events: [] } : {}),
+            ...(message.type === 'outbox.publish' ? { ok: false } : {}) };
+        send(response as NappletMessage);
+        return;
+      }
       switch (message.type) {
         case 'outbox.getEvent':
-          handleGetEvent(getReadRouter?.(windowId, runtimeContext) ?? router, message, send);
+          handleGetEvent(actions, windowId, message, send);
           return;
         case 'outbox.query':
-          handleQuery(windowId, message, send);
+          handleQuery(actions, windowId, message, send);
           return;
         case 'outbox.subscribe':
-          handleSubscribe(windowId, message, send);
+          handleSubscribe(actions, windowId, message, send);
           return;
         case 'outbox.close':
-          handleClose(windowId, message, send);
+          handleClose(actions, windowId, message, send);
           return;
         case 'outbox.publish':
-          handlePublish(message, send);
+          handlePublish(actions, windowId, message, send);
           return;
         case 'outbox.resolveRelays':
-          handleResolveRelays(message, send);
+          handleResolveRelays(actions, message, send);
           return;
         default:
           // Unknown outbox.* action — silently ignored (forward-compatible).

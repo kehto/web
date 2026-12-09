@@ -5,6 +5,8 @@ import type { AclStateContainer } from './acl-state.js';
 import type { SessionRegistry } from './session-registry.js';
 import type { RuntimeAdapter, ServiceHandler, ServiceInfo, ServiceRegistry } from './types.js';
 import type { createNapEnforceGate } from './enforce.js';
+import type { createPermissionRuntime } from './permission-runtime.js';
+import { snapshotApprovalEnvelope } from './approval-envelope.js';
 
 interface ExtensionContext {
   hooks: RuntimeAdapter;
@@ -14,12 +16,7 @@ interface ExtensionContext {
   acl: AclStateContainer;
   enforce: ReturnType<typeof createNapEnforceGate>;
   firewall: (windowId: string, message: NappletMessage, capability: string | null, respond?: boolean) => 'dispatch' | 'drop';
-  /**
-   * Firewall admission for host-initiated x- pushes: honors the napplet's hard
-   * policy (deny/ask drop silently) without spending its request rate budget
-   * or raising a consent prompt for traffic the napplet did not initiate.
-   */
-  pushAdmitted: (windowId: string) => boolean;
+  permissions?: ReturnType<typeof createPermissionRuntime>;
 }
 
 /** Names that start with `x-` are experimental and must pass the extension policy. */
@@ -63,20 +60,27 @@ function declaredPolicy(
 
 /** Internal route for host-defined contracts outside the built-in NAP domains. */
 export function createServiceExtensionRouter(context: ExtensionContext) {
-  const { hooks, services, registrations, sessions, acl, enforce, firewall, pushAdmitted } = context;
+  const { hooks, services, registrations, sessions, acl, enforce, firewall } = context;
   const windowLifetimes = new Map<string, object>();
+  const replay = new Map<string, Set<string>>();
 
   function handlerFor(domain: string): ServiceHandler | null {
     return Object.hasOwn(services, domain) ? services[domain] : null;
   }
 
   function handleMessage(windowId: string, message: NappletMessage): void {
+    if (context.permissions) {
+      const captured = snapshotApprovalEnvelope(message);
+      if (!captured) return;
+      message = captured;
+    }
     const domain = domainOf(message.type);
     if (!domain || (claimsExtension(domain) && !isExtensionDomain(domain))) return;
     const handler = handlerFor(domain);
     if (!handler) return;
-    const policy = declaredPolicy(handler.messageCapabilities, message.type, domain);
-    if (!policy) return;
+    const policies = handler.messageCapabilities;
+    const policy = declaredPolicy(policies, message.type, domain);
+    if (!policies || !policy) return;
     const { capability } = policy;
     const session = sessions.getEntryByWindowId(windowId);
     const registration = registrations.get(domain);
@@ -84,28 +88,51 @@ export function createServiceExtensionRouter(context: ExtensionContext) {
     const allowed = () => hooks.isDomainAllowed?.(windowId, domain) === true
       && !acl.isBlocked('', session.dTag, session.aggregateHash)
       && (capability === null || enforce(windowId, capability, message).allowed);
-    if (!allowed() || firewall(windowId, message, capability, false) === 'drop') return;
+    if (!allowed()) return;
+    if (!context.permissions && firewall(windowId, message, capability, false) === 'drop') return;
 
     let lifetime = windowLifetimes.get(windowId);
     if (!lifetime) {
       lifetime = {};
       windowLifetimes.set(windowId, lifetime);
     }
+    const sourceCurrent = () => registrations.get(domain) === registration && services[domain] === handler
+      && handler.messageCapabilities === policies && Object.hasOwn(policies, message.type)
+      && policies[message.type] === capability
+      && sessions.getEntryByWindowId(windowId) === session && allowed();
+    const current = () => sourceCurrent() && windowLifetimes.get(windowId) === lifetime;
     // x- replies are exactly one `<type>.result`; anything else is a push and
     // must go through pushCapabilities (the callback is not a push channel).
     const extension = claimsExtension(domain);
     let replied = false;
-    handler.handleMessage(windowId, message, (response) => {
+    const sender = (active: () => boolean, eligible = current) => (response: NappletMessage) => {
       if (extension && (replied || response?.type !== `${message.type}.result`)) return;
-      if (registrations.get(domain) !== registration || services[domain] !== handler
-        || windowLifetimes.get(windowId) !== lifetime
-        || sessions.getEntryByWindowId(windowId) !== session) return;
-      if (!response || typeof response.type !== 'string'
-        || !response.type.startsWith(`${domain}.`) || response.type.length <= domain.length + 1) return;
-      if (!allowed()) return;
+      if (!eligible() || !active()) return;
+      if (!response || typeof response.type !== 'string' || !response.type.startsWith(`${domain}.`)
+        || response.type.length <= domain.length + 1) return;
       replied = true;
       hooks.sendToNapplet(windowId, response);
-    });
+    };
+    let dispatched = false;
+    const dispatch = (active: () => boolean) => { dispatched = true; handler.handleMessage(windowId, message, sender(active)); };
+    if (!context.permissions) { dispatch(() => true); return; }
+    const id = (message as NappletMessage & { id?: unknown }).id;
+    if (id !== undefined) {
+      if (typeof id !== 'string' || id.length === 0 || id.length > 256) return;
+      let seen = replay.get(windowId);
+      if (!seen) { seen = new Set(); replay.set(windowId, seen); }
+      const key = JSON.stringify([message.type, id]);
+      if (seen.has(key) || seen.size >= 4096) return;
+      seen.add(key);
+    }
+    // The host owns extension error contracts, including whether a reply exists.
+    void context.permissions.run(windowId, message.type, [{ category: 'interface', domain,
+      operation: 'access', scope: { kind: 'exact', value: domain } }], current,
+    (signal) => dispatch(() => !signal.aborted)).then((outcome) => {
+      if (!dispatched && outcome.status !== 'executed' && sourceCurrent()) {
+        handler.onPermissionDenied?.(windowId, message, outcome.status, sender(() => true, sourceCurrent));
+      }
+    }).catch(() => {});
   }
 
   /**
@@ -113,9 +140,10 @@ export function createServiceExtensionRouter(context: ExtensionContext) {
    *
    * The pushing handler must be the live registration for the message's own
    * domain and must declare the exact type in `pushCapabilities`. Delivery then
-   * requires the same live session, domain grant, block and ACL checks as an
-   * inbound request, plus firewall policy admission (see `pushAdmitted`).
-   * Denials are silent: no envelope is invented.
+   * requires the live session, domain grant, block and own-domain ACL checks
+   * that every custom-domain push gets. Pushes are host-initiated, so they run
+   * no approval prompt, rate budget or legacy firewall evaluation; a revoked
+   * permission invalidates the source instead. Denials are silent.
    */
   function push(owner: string, handler: ServiceHandler, windowId: string, message: NappletMessage): boolean {
     if (!message || typeof message.type !== 'string') return false;
@@ -129,7 +157,6 @@ export function createServiceExtensionRouter(context: ExtensionContext) {
     if (hooks.isDomainAllowed?.(windowId, domain) !== true) return false;
     if (acl.isBlocked('', session.dTag, session.aggregateHash)) return false;
     if (policy.capability !== null && !enforce(windowId, policy.capability, message).allowed) return false;
-    if (!pushAdmitted(windowId)) return false;
     hooks.sendToNapplet(windowId, message);
     return true;
   }
@@ -137,7 +164,8 @@ export function createServiceExtensionRouter(context: ExtensionContext) {
   return {
     handleMessage,
     push,
-    destroyWindow(windowId: string): void { windowLifetimes.delete(windowId); },
-    destroy(): void { windowLifetimes.clear(); },
+    destroyWindow(windowId: string): void { windowLifetimes.delete(windowId); replay.delete(windowId); },
+    revokeWindow(windowId: string): void { windowLifetimes.delete(windowId); },
+    destroy(): void { windowLifetimes.clear(); replay.clear(); },
   };
 }

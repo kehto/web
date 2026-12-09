@@ -40,11 +40,11 @@
  */
 
 import type { NappletMessage } from '@napplet/core';
-import type { ServiceDescriptor, ServiceHandler } from '@kehto/runtime';
+import { createUnrecognizedTypeDiagnostic } from '@kehto/runtime';
+import type { ServiceDescriptor, ServiceHandler, ServiceRuntimeContext } from '@kehto/runtime';
 import type {
   KeysForwardMessage,
   KeysRegisterActionMessage,
-  KeysRegisterActionResultMessage,
   KeysActionMessage,
 } from '@napplet/nap/keys/types';
 import {
@@ -60,6 +60,7 @@ import {
   type ActionEntry,
   type ChordSpec,
 } from './keys-service-internals.js';
+import { authorizeRegisterAction, sendRegisterActionResult } from './keys-register-authorization.js';
 
 /**
  * Minimal structural subset of the DOM `KeyboardEvent` exposed to
@@ -268,20 +269,12 @@ type UnregisterActionHandler = (
   send: SendNappletMessage,
 ) => void;
 
-function sendUnknownKeysMethod(send: SendNappletMessage, message: NappletMessage): void {
-  const id = (message as NappletMessage & { id?: string }).id ?? '';
-  send({
-    type: `${message.type}.error`,
-    id,
-    error: `Unknown keys method: ${message.type}`,
-  } as NappletMessage);
-}
-
 function createKeysMessageHandler(options: {
   onForward?: KeysServiceOptions['onForward'];
   onRegisterAction: RegisterActionHandler;
   onUnregisterAction: UnregisterActionHandler;
 }): (windowId: string, message: NappletMessage, send: SendNappletMessage) => void {
+  const ignoreUnrecognized = createUnrecognizedTypeDiagnostic();
   return (windowId, message, send): void => {
     switch (message.type) {
       case 'keys.forward':
@@ -294,25 +287,10 @@ function createKeysMessageHandler(options: {
         options.onUnregisterAction(windowId, message as KeysUnregisterActionMessage, send);
         return;
       default:
-        sendUnknownKeysMethod(send, message);
+        // NIP-5D (nips#2303 @ f60550c3): unrecognized types get no reply.
+        ignoreUnrecognized('keys', message.type);
     }
   };
-}
-
-function sendRegisterActionResult(
-  send: SendNappletMessage,
-  message: KeysRegisterActionMessage,
-  binding?: string,
-  error?: string,
-): void {
-  const result: KeysRegisterActionResultMessage & { error?: string } = {
-    type: 'keys.registerAction.result',
-    id: message.id,
-    actionId: message.action.id,
-    ...(binding ? { binding } : {}),
-    ...(error ? { error } : {}),
-  };
-  send(result as NappletMessage);
 }
 
 function pushChangedBindings(
@@ -358,6 +336,22 @@ function pushChangedBindings(
 export function createKeysService(
   options: KeysServiceOptions = {},
 ): ServiceHandler & { destroy(): void } {
+  let runtime: ServiceRuntimeContext | undefined;
+  const generations = new Map<string, symbol>();
+  const generationFor = (windowId: string): symbol => {
+    let generation = generations.get(windowId);
+    if (!generation) { generation = Symbol(windowId); generations.set(windowId, generation); }
+    return generation;
+  };
+  const current = (windowId: string, generation: symbol): boolean => generations.get(windowId) === generation;
+  const lifetimes = new Map<string, symbol>();
+  const liveSource = (windowId: string): (() => boolean) => {
+    const token = lifetimes.get(windowId) ?? Symbol(windowId);
+    lifetimes.set(windowId, token);
+    return () => lifetimes.get(windowId) === token;
+  };
+  const authorizeRegister = (windowId: string, message: KeysRegisterActionMessage, send: SendNappletMessage, register: RegisterActionHandler): void =>
+    authorizeRegisterAction({ runtime: () => runtime, generationFor, current, liveSource }, windowId, message, send, register);
   const descriptor: ServiceDescriptor = {
     name: 'keys',
     version: KEYS_SERVICE_VERSION,
@@ -493,13 +487,31 @@ export function createKeysService(
     return {
       descriptor,
 
+      onRegistered(context) { runtime = context; },
+      onUnregistered() { runtime = undefined; generations.clear(); },
+      onPermissionRevoked(windowId: string): void {
+        generations.delete(windowId);
+        const actions = bridgeWindowActions.get(windowId);
+        if (!actions) return;
+        for (const actionId of actions) {
+          const key = actionRegistryKey(windowId, actionId);
+          try { unsubscribeHandles.get(key)?.(); } catch { /* best-effort */ }
+          unsubscribeHandles.delete(key);
+          bridgeActionRegistry.delete(key);
+        }
+        bridgeWindowActions.delete(windowId);
+        bridgeSendHandles.delete(windowId);
+      },
+
       handleMessage: createKeysMessageHandler({
         onForward: options.onForward,
-        onRegisterAction: handleBridgeRegisterAction,
+        onRegisterAction: (windowId, message, send) => authorizeRegister(windowId, message, send, handleBridgeRegisterAction),
         onUnregisterAction: handleBridgeUnregisterAction,
       }),
 
       onWindowDestroyed(windowId: string): void {
+        generations.delete(windowId);
+        lifetimes.delete(windowId);
         const actions = bridgeWindowActions.get(windowId);
         if (!actions) return;
         for (const actionId of actions) {
@@ -667,13 +679,27 @@ export function createKeysService(
   return {
     descriptor,
 
+    onRegistered(context) { runtime = context; },
+    onUnregistered() { runtime = undefined; generations.clear(); },
+    onPermissionRevoked(windowId: string): void {
+      generations.delete(windowId);
+      const actions = windowActions.get(windowId);
+      if (actions) {
+        for (const actionId of actions) actionRegistry.delete(actionRegistryKey(windowId, actionId));
+        windowActions.delete(windowId);
+      }
+      sendHandles.delete(windowId);
+    },
+
     handleMessage: createKeysMessageHandler({
       onForward: options.onForward,
-      onRegisterAction: handleDocumentRegisterAction,
+      onRegisterAction: (windowId, message, send) => authorizeRegister(windowId, message, send, handleDocumentRegisterAction),
       onUnregisterAction: handleDocumentUnregisterAction,
     }),
 
     onWindowDestroyed(windowId: string): void {
+      generations.delete(windowId);
+      lifetimes.delete(windowId);
       const actions = windowActions.get(windowId);
       if (actions) {
         for (const actionId of actions) actionRegistry.delete(actionRegistryKey(windowId, actionId));

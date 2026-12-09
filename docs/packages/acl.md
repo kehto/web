@@ -16,7 +16,7 @@ pnpm add @kehto/acl @napplet/core @napplet/nap
 | Field | Value |
 |-------|-------|
 | Source | `packages/acl/package.json`, `packages/acl/src/index.ts` |
-| Version | `0.20.3` |
+| Version | `0.20.8` |
 | Runtime entry | `./dist/index.js` |
 | Types entry | `./dist/index.d.ts` |
 | Exported subpaths | `.`, `./capabilities` |
@@ -26,8 +26,8 @@ pnpm add @kehto/acl @napplet/core @napplet/nap
 
 | Package | Range |
 |---------|-------|
-| `@napplet/core` | `>=0.32.0 <0.39.0` |
-| `@napplet/nap` | `>=0.32.0 <0.38.0` |
+| `@napplet/core` | `>=0.32.0 <0.47.0` |
+| `@napplet/nap` | `>=0.32.0 <0.46.0` |
 
 ## Primary APIs
 
@@ -57,6 +57,7 @@ built-in bits keep their union. This is a Kehto spec-gap policy; see
 ## Scope Boundaries
 
 - Owns pure capability state and capability resolution.
+- Maps `intent.deliver`, `intent.changed`, and sanctioned intent result envelopes to recipient `intent:read`. Delivery is runtime-to-napplet and does not require `inc:read`, matching [NAP-INTENT at `43cb3a4`](https://github.com/napplet/naps/blob/43cb3a4e855570ec4b90b9cc05f0c721e5ad0aab/naps/NAP-INTENT.md); the capability name is Kehto policy.
 - Maps `dm.status`, `dm.conversations`, `dm.messages`, `dm.subscribe`, and `dm.unsubscribe` to `dm:read`; maps `dm.send` to `dm:write`; maps `dm.message` and DM result/error envelopes back to recipient `dm:read`.
 - Maps filesystem discovery, picker, metadata, read, and watch envelopes to `fs:read`; maps save destinations and filesystem mutations to `fs:write`; maps `fs.changed` and result envelopes back to recipient `fs:read`.
 - Performs no I/O and has no runtime service registry.

@@ -1,11 +1,14 @@
 import type { NostrEvent } from '@napplet/core';
-import type { RelayEventResult } from '@kehto/runtime';
+import type { ApprovalSignal, RelayEventResult } from '@kehto/runtime';
 import type {
   OutboxResult,
   OutboxRouter,
+  StreamingOutboxRouter,
 } from '@kehto/services';
 
 import { matchesAnyFilter } from './browser-relay-runtime.js';
+import { getPajaSetting } from './settings.js';
+import { KIND_CONTACT_LIST } from './nostr-kinds.js';
 
 /** Dependencies Paja supplies to its private active-account social snapshot. */
 export interface PajaSocialCacheOptions {
@@ -32,7 +35,7 @@ export interface PajaSocialCache {
    *
    * @param canReadIdentity - Source-bound authorization for private cache augmentation.
    */
-  decorate(router: OutboxRouter, canReadIdentity?: () => boolean): OutboxRouter;
+  decorate(router: OutboxRouter, canReadIdentity?: () => boolean): OutboxRouter & Partial<StreamingOutboxRouter>;
   /** Removes the signer-change observer. */
   dispose(): void;
 }
@@ -46,10 +49,6 @@ interface SocialSnapshot {
 // 4589a8f9a16d8aa29b3740e2b3b0cdca11e0976e. Outbox remains draft-scoped,
 // so this implementation makes no current-master OUTBOX conformance claim.
 const HEX_PUBKEY = /^[0-9a-f]{64}$/i;
-/** Bounds synchronous follow-tag processing before yielding to the event loop. */
-const FOLLOW_PARSE_YIELD_EVERY = 64;
-/** Bounds sequential profile queries before yielding to the event loop. */
-const PROFILE_WARM_YIELD_EVERY = 64;
 
 /**
  * Creates Paja's memory-only, account-scoped social cache.
@@ -130,7 +129,7 @@ export function createPajaSocialCache(options: PajaSocialCacheOptions): PajaSoci
           const profile = profileResult(warmed, author);
           if (profile) snapshot.profiles.set(author, profile);
         }
-        if ((index + 1) % PROFILE_WARM_YIELD_EVERY === 0 && index + 1 < follows.length) {
+        if ((index + 1) % getPajaSetting('social.profileWarmYieldEvery') === 0 && index + 1 < follows.length) {
           if (!isStillCurrent()) return;
           await yieldToEventLoop();
           if (!isStillCurrent()) return;
@@ -148,18 +147,31 @@ export function createPajaSocialCache(options: PajaSocialCacheOptions): PajaSoci
       && normalizePubkey(options.getActivePubkey() ?? '') === capturedPubkey;
   }
 
-  function decorate(router: OutboxRouter, canReadIdentity?: () => boolean): OutboxRouter {
+  function decorate(router: OutboxRouter, canReadIdentity?: () => boolean): OutboxRouter & Partial<StreamingOutboxRouter> {
+    const planned = router as Partial<StreamingOutboxRouter>;
+    async function augmentQuery(
+      filters: Parameters<OutboxRouter['query']>[0],
+      queryOptions: Parameters<OutboxRouter['query']>[1],
+      execute: () => Promise<OutboxResult>,
+      signal?: ApprovalSignal,
+    ): Promise<OutboxResult> {
+      const canAugmentAtStart = canReadIdentity?.() ?? true;
+      const activePubkey = normalizePubkey(options.getActivePubkey() ?? '');
+      const snapshot = canAugmentAtStart && activePubkey ? snapshots.get(activePubkey) : undefined;
+      const base = await execute();
+      if (signal?.aborted || !canAugmentAtStart || !(canReadIdentity?.() ?? true)) return base;
+      return mergeResult(base, matchingCachedProfiles(snapshot?.profiles, filters), filters, queryOptions);
+    }
     return {
       ...(router.getEvent ? { getEvent: router.getEvent.bind(router) } : {}),
-      async query(filters, queryOptions) {
-        const canAugmentAtStart = canReadIdentity?.() ?? true;
-        const activePubkey = normalizePubkey(options.getActivePubkey() ?? '');
-        const snapshot = canAugmentAtStart && activePubkey ? snapshots.get(activePubkey) : undefined;
-        const base = await router.query(filters, queryOptions);
-        if (!canAugmentAtStart || !(canReadIdentity?.() ?? true)) return base;
-        const cached = matchingCachedProfiles(snapshot?.profiles, filters);
-        return mergeResult(base, cached, filters, queryOptions);
-      },
+      query: (filters, queryOptions) => augmentQuery(filters, queryOptions, () => router.query(filters, queryOptions)),
+      ...(planned.planRead ? { planRead: planned.planRead.bind(router) } : {}),
+      ...(planned.queryWithPlan ? { queryWithPlan: ((filters, queryOptions, plan, signal) =>
+        augmentQuery(filters, queryOptions, () => planned.queryWithPlan!(filters, queryOptions, plan, signal), signal)
+      ) as StreamingOutboxRouter['queryWithPlan'] } : {}),
+      ...(planned.subscribeWithPlan ? { subscribeWithPlan: planned.subscribeWithPlan.bind(router) } : {}),
+      ...(planned.planPublish ? { planPublish: planned.planPublish.bind(router) } : {}),
+      ...(planned.publishWithPlan ? { publishWithPlan: planned.publishWithPlan.bind(router) } : {}),
       subscribe: router.subscribe.bind(router),
       publish: router.publish.bind(router),
       resolveRelays: router.resolveRelays.bind(router),
@@ -188,7 +200,7 @@ function normalizePubkey(value: unknown): string | null {
 function isContactCandidate(candidate: unknown, capturedPubkey: string): candidate is NostrEvent {
   if (typeof candidate !== 'object' || candidate === null) return false;
   const event = candidate as Partial<NostrEvent>;
-  return event.kind === 3 && normalizePubkey(event.pubkey) === capturedPubkey;
+  return event.kind === KIND_CONTACT_LIST && normalizePubkey(event.pubkey) === capturedPubkey;
 }
 
 function selectReplacement(events: NostrEvent[]): NostrEvent | undefined {
@@ -210,7 +222,7 @@ async function contactPubkeys(event: NostrEvent | undefined, isStillCurrent?: ()
       const pubkey = normalizePubkey(tag[1]);
       if (pubkey) follows.add(pubkey);
     }
-    if ((index + 1) % FOLLOW_PARSE_YIELD_EVERY === 0 && index + 1 < event.tags.length) {
+    if ((index + 1) % getPajaSetting('social.followParseYieldEvery') === 0 && index + 1 < event.tags.length) {
       await yieldToEventLoop();
       if (isStillCurrent && !isStillCurrent()) return [];
     }

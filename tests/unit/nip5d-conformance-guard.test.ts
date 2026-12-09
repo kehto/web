@@ -1,6 +1,12 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { NappletMessage } from '@napplet/core';
+import { createRuntime } from '@kehto/runtime';
+import { createMockNapEnvironment } from '@kehto/mocks';
+import { createMockRuntimeAdapter, createNip5dSessionEntry } from '../../packages/runtime/src/test-utils.js';
+import { createDenialResponse } from '../../packages/runtime/src/legacy-firewall-gate.js';
+import { PROBE_WINDOW, SERVICE_PROBES, probeService, serviceFactoryExports, settle, unknownTypesFor } from './unknown-type-probes.js';
 
 const installedNapDist = 'packages/paja/node_modules/@napplet/nap/dist';
 const installedCoreDist = 'packages/paja/node_modules/@napplet/core/dist/index.d.ts';
@@ -12,7 +18,7 @@ const relaySubscribeRoutingSurfaces = [
   },
   {
     file: 'packages/services/src/relay-pool-service.ts',
-    markers: ['relay?: unknown;', 'relayHint'],
+    markers: ['relay?: unknown;', 'relayHint', 'planRelayOperation', 'executeRelayOperation'],
   },
   {
     file: 'packages/services/src/coordinated-relay.ts',
@@ -26,94 +32,36 @@ const relaySubscribeRoutingSurfaces = [
     file: 'packages/services/src/coordinated-relay.test.ts',
     markers: ['relay: \'wss://explicit.test\'', 'expect(selectRelayTier).not.toHaveBeenCalled()'],
   },
+  {
+    file: 'packages/runtime/src/relay-authorization.ts',
+    markers: ['relay hints require RuntimeAdapter.permissions', 'new URL(value)', 'snapshotRelayPlan'],
+  },
+  {
+    file: 'tests/unit/relay-hint-authority.test.ts',
+    markers: ["'fallback', 'pool', 'coordinated'", 'origin revocation', 'replacement source'],
+  },
 ] as const;
 
-const resourceServerHintRoutingSurfaces = [
+const resourceCanonicalWireSurfaces = [
   {
     file: 'packages/shell/src/napplet-namespace.ts',
-    markers: ['servers: Array.from(options.servers)', "type: 'resource.bytesMany'", 'requests: Array.from(requests || []'],
+    markers: ["type: 'resource.bytes'", "type: 'resource.bytesMany'", 'const decode = (value: unknown, mime: unknown): Blob'],
   },
   {
     file: 'packages/shell/src/types/internal-resource.ts',
-    markers: [
-      "from '@napplet/nap/resource/types'",
-      'ResourceBytesItem as CanonicalResourceBytesItem',
-      'requests: readonly CanonicalResourceBytesRequest[]',
-    ],
+    markers: ["from '@napplet/nap/resource/types'", 'urls: readonly string[]', 'blob: string'],
   },
   {
     file: 'packages/services/src/resource-service.ts',
-    markers: [
-      "from '@napplet/nap/resource/types'",
-      'windowId?: string;',
-      'servers?: readonly string[];',
-      'm.requests ?? []',
-      "parsedUrl.protocol === 'blossom:'",
-    ],
+    markers: ['encodeCanonicalBase64', 'windowId?: string;', 'authorizeNetwork,', 'urls?: readonly string[]'],
   },
   {
     file: 'packages/paja/src/browser-resource.ts',
-    markers: [
-      'PAJA_RESOURCE_MAX_SERVERS = 8',
-      'init.servers ?? []',
-      'options.getBlossomServers?.({ url: value, windowId })',
-      'resolveBlossomServers(',
-      'normalizePublicBlossomServer(',
-    ],
-  },
-  {
-    file: 'packages/paja/src/browser-blossom-events.ts',
-    markers: [
-      'BLOSSOM_SERVER_LIST_KIND = 10_063',
-      '[{ kinds: [BLOSSOM_SERVER_LIST_KIND], authors: [pubkey], limit: 1 }]',
-      'for (const context of contexts) appendUnique(servers, context.servers);',
-      'for (const context of contexts) appendUnique(authors, [context.publisher]);',
-      'if (target.length >= PAJA_RESOURCE_MAX_SERVERS) return;',
-      'for (const author of options.getDefaultAuthors?.() ?? [])',
-      'authors.map((author) => discoverServerList(author))',
-    ],
-  },
-  {
-    file: 'packages/paja/src/browser-adapter.ts',
-    markers: [
-      'createPajaBlossomEventResolver({',
-      'getDefaultAuthors: () => [getRuntimePubkey(getSimulation, signerProvider)]',
-      'getBlossomServers: ({ url, windowId }) => blossomEventResolver.getServers(url, windowId)',
-      'getReadRouter: (windowId) => blossomEventResolver.decorate(baseOutboxRouter, windowId)',
-      'getQueryRouter: (windowId, context) => blossomEventResolver.decorate(',
-      'uploadRuntime?.getServers() ?? getSimulation().upload.servers',
-      'blossomEventResolver.clearWindow(windowId);',
-    ],
-  },
-  {
-    file: 'packages/services/src/outbox-service.ts',
-    markers: [
-      'getReadRouter?(windowId: string, context: ServiceRuntimeContext | undefined): OutboxRouter;',
-      'handleGetEvent(getReadRouter?.(windowId, runtimeContext) ?? router, message, send);',
-      'const readRouter = getReadRouter?.(windowId, runtimeContext) ?? router;',
-    ],
+    markers: ["'/__kehto/resource'", 'init.authorizeNetwork', "x-kehto-resource-redirect"],
   },
   {
     file: 'packages/paja/src/browser-resource.test.ts',
-    markers: ['accepted request hints before configured defaults', 'reports an inconclusive fallback as network-error'],
-  },
-  {
-    file: 'packages/paja/src/browser-blossom-events.test.ts',
-    markers: [
-      'prioritizes ROM-event hints and publisher lists before the shell signer fallback',
-      'uses the active shell user list without event context or Blossom upload mode',
-      'uses a canonical resource event publisher when no event-local hint exists',
-      'observes single-event and subscription results for the authenticated window',
-      'keeps event-derived locations window-scoped and clears them on teardown',
-    ],
-  },
-  {
-    file: 'packages/paja/src/browser-blossom-integration.test.ts',
-    markers: [
-      'uses event hints before the event publisher list with upload disabled',
-      'falls through request, ROM, publisher, user, and runtime candidates in order',
-      'expect(adapter.upload).toBeUndefined()',
-    ],
+    markers: ['uses the local resource proxy for HTTP(S) requests', 're-authorizes each proxy redirect hop'],
   },
 ] as const;
 
@@ -132,11 +80,11 @@ const relayPublishRoutingSurfaces = [
   },
   {
     file: 'packages/services/src/relay-pool-service.ts',
-    markers: ["publishEvent(relayMessage, 'relay.publish.result', send);", 'eventId: event.id'],
+    markers: ["publishEvent(relayMessage, 'relay.publish.result', send, plan, signal);", 'eventId: event.id'],
   },
   {
     file: 'packages/services/src/coordinated-relay.ts',
-    markers: ['publishCoordinatedEvent(options, relayMessage, send);', 'eventId: event.id'],
+    markers: ['publishCoordinatedEvent(options, relayMessage, send, plan, signal);', 'eventId: event.id'],
   },
   {
     file: 'packages/paja/src/browser-relay-runtime.ts',
@@ -280,7 +228,8 @@ describe('NIP-5D conformance static guards', () => {
   });
 
   it('locks nested browsing contexts: prelude closure, CSP Trusted Types, and host byte scan', () => {
-    const prelude = removeComments(readRepoFile('packages/shell/src/napplet-namespace.ts'));
+    const prelude = removeComments(readRepoFile('packages/shell/src/napplet-namespace.ts'))
+      + removeComments(readRepoFile('packages/shell/src/napplet-realm-lock.ts'));
     const csp = removeComments(readRepoFile('packages/shell/src/napplet-csp.ts'));
     const scan = readRepoFile('packages/shell/src/napplet-frame-scan.ts');
     const paja = removeComments(readRepoFile('packages/paja/src/browser-target-frame.ts'));
@@ -293,6 +242,8 @@ describe('NIP-5D conformance static guards', () => {
     expect(prelude).toContain('napplets may not create nested browsing contexts');
     expect(prelude).toContain("pin(docProto, 'createElement'");
     expect(prelude).toContain("pin(docProto, 'createElementNS'");
+    // XSLTProcessor.transformToFragment mints elements without a factory or string sink (kehto/web#381).
+    expect(prelude).toContain("pin(win, 'XSLTProcessor', undefined);");
     expect(prelude).toContain('frameLock(target);');
     // CSP carries the non-overridable Trusted Types lock on every napplet.
     expect(csp).toContain("require-trusted-types-for 'script'; trusted-types default");
@@ -302,9 +253,30 @@ describe('NIP-5D conformance static guards', () => {
     expect(paja).toContain('assertNappletHasNoFrame(resolvedTarget.indexHtml);');
     // The lock is opt-in (experimental namespace), off by default, so it is
     // never imposed on downstream hosts.
-    expect(srcdocSrc).toContain('options.experimental?.nestedContextLock === true');
+    expect(srcdocSrc).toContain('needsTrustedTypes(options.experimental)');
+    expect(prelude).toContain("experimental?.nestedContextLock === true ? nappletFrameLock.toString() : null");
     expect(paja).toContain('config.experimental?.nestedContextLock');
     expect(policy).toContain('### Nested browsing contexts');
+  });
+
+  it('locks CSP-exempt resource hints behind the opt-in flag, with a host byte scan', () => {
+    const lock = removeComments(readRepoFile('packages/shell/src/napplet-realm-lock.ts'));
+    const scan = readRepoFile('packages/shell/src/napplet-hint-scan.ts');
+    const paja = removeComments(readRepoFile('packages/paja/src/browser-target-frame.ts'));
+    const policy = readRepoFile('docs/policies/NIP-5D-CONFORMANCE.md');
+    // Opt-in gate, shared Trusted Types policy, and the hint relation set.
+    expect(lock).toContain("experimental?.resourceHintLock === true ? nappletHintLock.toString() : null");
+    expect(lock).toContain("new Set(['dns-prefetch', 'preconnect', 'prerender'])");
+    expect(lock).toContain("define(win, 'XSLTProcessor'");
+    expect(lock.match(/createPolicy\('default'/g)).toHaveLength(1);
+    // Napplet-registered policies get a pinned, string-returning stand-in; the directive admits no other name.
+    expect(lock).toContain("Object.defineProperty(target, 'createPolicy', { value: createPolicy, writable: false, configurable: false");
+    expect(lock).toContain('const apply = Reflect.apply;');
+    // Static hints are refused before load; Paja couples the flag to its nested-context decision.
+    expect(scan).toContain('export function nappletMarkupHasResourceHint');
+    expect(paja).toContain('assertNappletHasNoResourceHint(resolvedTarget.indexHtml);');
+    expect(paja).toContain('experimental: { nestedContextLock: true, resourceHintLock: true }');
+    expect(policy).toContain('### Resource hints');
   });
 
   it('keeps napplet identity bound to the napplet.hello port across shell and hosts', () => {
@@ -323,7 +295,10 @@ describe('NIP-5D conformance static guards', () => {
     for (const reason of ['window-message', 'second-hello', 'invalid-hello', 'second-load', 'port-closed']) {
       expect(bridge, `revocation reason ${reason}`).toContain(`'${reason}'`);
     }
-    expect(bridge).toContain('if (ports.length !== 1) {');
+    expect(bridge).toContain("return (event.ports ?? []).length === 1 ? null : 'invalid-hello';");
+    // Every rejected window-level message closes the ports it transferred before revoking (nips#2303 @ 15b7044).
+    expect(bridge).toMatch(/const failure = helloFailure\(event, alreadyBound\);\s*if \(failure\) closeTransferredPorts\(event\);/);
+    expect(bridge).toContain('const failure = rejectWindowMessage(event, bound);');
     expect(registry).toContain("throw new Error('NIP-5D: cannot re-bind a napplet identity to an existing iframe; create a fresh iframe');");
 
     // No shell, Paja or services source may send NAP through an iframe Window.
@@ -340,10 +315,54 @@ describe('NIP-5D conformance static guards', () => {
     // The single window-level exception is the signed Paja launcher's host messages.
     expect(readRepoFile('packages/paja/src/intent-launcher.ts')).toContain("frame.contentWindow.postMessage(message, '*');");
     expect(pajaNip5d).toContain("new Set(['paja.intent.launcher.ready', 'paja.intent.launcher.result'])");
-    expect(pajaNip5d).toContain('!originRegistry.getPort(launcher.windowId)');
+    // Launcher host messages are honoured only once its port is bound; before that they reach the bridge as a
+    // NIP-5D bootstrap fault (nostr-protocol/nips#2303 @ 15b7044) instead of being dropped while the host waits.
+    expect(pajaNip5d).toContain('originRegistry.getPort(launcher.windowId) !== undefined');
+    expect(pajaNip5d).toContain('if (launcherBound && type && LAUNCHER_MESSAGE_TYPES.has(type))');
     expect(policy).toContain('### Window-level host message allowlist');
     expect(policy).toContain('`paja.intent.launcher.ready`, `paja.intent.launcher.result` (launcher → host); `paja.intent.launch` (host → launcher)');
     expect(policy).toContain('51ef0cd33a5694784306f3260d90b1872545fdee');
+  });
+
+  it('keeps the conformance harness exceptions bounded', () => {
+    const policy = readRepoFile('docs/policies/NIP-5D-CONFORMANCE.md');
+    const root = 'packages/conformance/src';
+    const files: string[] = [];
+    const visit = (dir: string): void => {
+      for (const entry of readdirSync(join(process.cwd(), dir), { withFileTypes: true })) {
+        const path = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) visit(path);
+        else if (path.endsWith('.ts') && !path.endsWith('.test.ts') && !path.endsWith('.d.ts')) files.push(path);
+      }
+    };
+    visit(root);
+    const windowPost = /\bcontentWindow\??\.postMessage\(|\btarget\.postMessage\(/;
+    const srcdocAssign = /\.srcdoc\s*=/;
+    const allowed: Record<string, { post: boolean; srcdoc: boolean }> = {
+      [`${root}/kehto/session.ts`]: { post: true, srcdoc: true },
+      [`${root}/kehto/frames.ts`]: { post: true, srcdoc: false },
+    };
+    for (const file of files) {
+      const source = removeComments(readRepoFile(file));
+      const allow = allowed[file] ?? { post: false, srcdoc: false };
+      if (!allow.post) expect(windowPost.test(source), `${file} posts to a frame window`).toBe(false);
+      if (!allow.srcdoc) expect(srcdocAssign.test(source), `${file} assigns srcdoc`).toBe(false);
+    }
+    const session = removeComments(readRepoFile(`${root}/kehto/session.ts`));
+    // Uninstrumented loads stay untouched; only raw-wire and bootstrap-fault probes get host-owned scripts.
+    expect(session).toContain('if (!spec.rawWire && !fault) return srcdoc;');
+    expect(session).toContain('loadFaultedProbe: (spec, fault) => loadProbe(state, spec, fault),');
+    expect(session).toContain('admitBrowserDocument({');
+    expect(session.match(/\.srcdoc\s*=/g)?.length).toBe(2);
+    expect(policy).toContain('### Conformance harness exceptions');
+    expect(policy).toContain('`kehto/session.ts` `loadRogue()`');
+    expect(policy).toContain('only for probes loaded with `rawWire`');
+    // kehto/web#494: only the scoped legacy-Firewall session skips canonical admission.
+    expect(session).toContain("state.gate === 'legacy-firewall' ? admitLegacyDocument : admitBrowserDocument");
+    expect(session).toContain("{ gate: 'legacy-firewall', parent: link }");
+    const importers = files.filter((file) => /from '\.\/legacy-admission\.js'/.test(readRepoFile(file)));
+    expect(importers).toEqual([`${root}/kehto/session.ts`]);
+    expect(policy).toContain('`kehto/legacy-admission.ts` `admitLegacyDocument()`');
   });
 
   it('keeps released intent ownership and the host-owned NAP-SHELL prelude as positive evidence', () => {
@@ -363,11 +382,12 @@ describe('NIP-5D conformance static guards', () => {
     for (const authority of Object.values(publishedConventionAuthorities)) {
       expect(publishedContract, `published contract authority ${authority}`).toContain(authority);
     }
-    // The 0.32 fixture line lacks the pinned PR #106 contract; nap 0.37.0 now exports
-    // the candidate types, and adopting them is a tracked follow-up. Until then Kehto
-    // contains the exact temporary canonical types.
+    // The 0.32 fixture line lacks the pinned PR #106 contract. Host packages take the
+    // intent types from core 0.41.0, which matches NAP-INTENT PR #128 @ 74f9bf85
+    // (kehto/web#418); intent-types.ts only re-exports them.
     expect(services).toContain("from './intent-types.js'");
-    expect(existsSync(join(process.cwd(), 'packages/services/src/intent-types.ts'))).toBe(true);
+    const intentTypes = removeComments(readRepoFile('packages/services/src/intent-types.ts')).trim();
+    expect(intentTypes).toMatch(/^export type \{[^}]+\} from '@napplet\/core';$/);
     expect(publishedContract).toContain('NAP-INTENT PR #106');
 
     // Published core/shim omit generic shell, so NAP-SHELL stays a Kehto-owned
@@ -434,14 +454,12 @@ describe('NIP-5D conformance static guards', () => {
     ].join('\n');
     const forbiddenCanonicalField = /\b(?:protocol|protocols)\s*(?:\?|):/;
 
-    const localIntentTypes = readRepoFile('packages/services/src/intent-types.ts');
-    expect(existsSync(join(process.cwd(), 'packages/services/src/intent-types.ts'))).toBe(true);
-    expect(localInterfaceFieldNames(localIntentTypes, 'IntentCandidate')).toEqual([
+    expect(interfaceFieldNames(publishedIntentTypes, 'IntentCandidate')).toEqual([
       'id', 'title', 'actions', 'conventions', 'contracts', 'isDefault',
     ]);
-    expect(localIntentTypes).toContain('export type IntentResult =');
-    expect(localIntentTypes).not.toContain('handled');
-    expect(localIntentTypes).not.toContain('windowId');
+    expect(interfaceFieldNames(publishedIntentTypes, 'IntentDelivery')).toEqual([
+      'sender', 'archetype', 'action', 'convention', 'payload',
+    ]);
     expect(localInterfaceFieldNames(resolver, 'IntentDispatchParams')).toEqual([
       'handler',
       'sender',
@@ -451,6 +469,7 @@ describe('NIP-5D conformance static guards', () => {
       'payload',
       'behavior',
       'sourceWindowId',
+      'signal',
     ]);
 
     for (const file of activeIntentContractFiles) {
@@ -489,6 +508,49 @@ describe('NIP-5D conformance static guards', () => {
     expect(agents).toMatch(/A missing or stale\s+package export is upstream drift/);
     expect(policy).toContain('NAP-SHELL is optional and does not gate other domain calls.');
     expect(policy).toContain('napplet artifacts are not required to bundle their own handshake');
+  });
+
+  it('keeps the Paja host loader behind verified-byte admission and the closed browser CSP', () => {
+    const paja = readRepoFile('packages/paja/src/browser-target-frame.ts');
+    const admission = readRepoFile('packages/shell/src/browser-admission.ts');
+    const csp = readRepoFile('packages/shell/src/napplet-csp.ts');
+
+    expect(paja).toContain('await admitBrowserDocument({');
+    // kehto/web#447, NAP-RESOURCE PR #80 at ae5b9c64ab8a4d8909f288829a01e99d6bd713bc:
+    // a target-URL document requiring `resource` runs as a closed snapshot with
+    // no dev origin and no base URL; shared admission still refuses any frame
+    // that keeps a direct origin.
+    expect(paja).toContain('verifiedHtml: isolated ? fetched.html : injectBaseHref(fetched.html, targetUrl.href)');
+    expect(paja).toContain('remoteSources: isolated ? hostRemoteSources(config.csp) : developmentRemoteSources(targetUrl, config.csp)');
+    expect(paja).toContain('...(isolated ? {} : { baseOrigin: targetUrl.origin })');
+    expect(admission).toContain("if (direct && request.required.includes('resource')) return failed('incompatible', ['resource']);");
+    expect(readRepoFile('docs/policies/NIP-5D-CONFORMANCE.md')).toContain('### Target-URL documents that require `resource`');
+    expect(paja).toContain('frame.srcdoc = srcdoc;');
+    expect(admission).toContain('permissions.isAdmissionCurrent(entry.windowId, admission)');
+    expect(admission).toContain('cspMeta(csp) + renderNappletNamespacePrelude({ domains,');
+    expect(admission).toContain("request.required.filter((domain) => domain !== 'shell')");
+    expect(admission).toContain("const offersShell = request.available.includes('shell')");
+    expect(csp).toContain("'default-src': [\"'none'\"]");
+    for (const directive of ['frame-src', 'child-src', 'object-src', 'manifest-src', 'form-action']) {
+      expect(csp).toContain(`'${directive}': [\"'none'\"]`);
+    }
+    expect(csp).toContain('Development base origin needs matching exact approved network authority');
+  });
+
+  it('refuses colliding legacy path entries instead of picking one (kehto/web#525)', () => {
+    // NIP-5A @ bec0fc89 is silent on duplicate `path` tags; behavior is pinned in
+    // packages/nip/src/5d/index.test.ts, this guard pins the wiring and policy row.
+    const legacy = readRepoFile('packages/nip/src/5d/legacy-manifest.ts');
+    const resolver = readRepoFile('packages/nip/src/5d/index.ts');
+    const policy = readRepoFile('docs/policies/NIP-5D-CONFORMANCE.md');
+    expect(legacy).toContain("export const INDEX_PATH_ALIASES: readonly string[] = ['/index.html', 'index.html', '/'];");
+    expect(legacy).toMatch(/assertUniquePaths\(paths\);\n/);
+    expect(resolver).toContain('assertUniquePaths(manifest.paths);');
+    expect(resolver).toContain("canonicalNappletPath(e.path) === '/index.html'");
+    expect(resolver).not.toContain('INDEX_PATHS');
+    expect(policy).toContain('### Legacy path collisions');
+    expect(policy).toContain('f60550c3409d6d81a875088ec83e660571e10504');
+    expect(policy).toContain('bec0fc89e75645e77a06d145598246efca844457');
   });
 
   it('keeps active NAP-SHELL support domain-only and host resolution out of injected APIs', () => {
@@ -554,13 +616,19 @@ describe('NIP-5D conformance static guards', () => {
     }
   });
 
-  it('keeps NAP-RESOURCE server hints wired through shell, services, Paja, and tests', () => {
-    for (const { file, markers } of resourceServerHintRoutingSurfaces) {
+  it('keeps canonical NAP-RESOURCE URL/base64 transport wired through shell, services, Paja, and tests', () => {
+    for (const { file, markers } of resourceCanonicalWireSurfaces) {
       const source = readRepoFile(file);
       for (const marker of markers) {
         expect(source, `${file} missing ${marker}`).toContain(marker);
       }
     }
+  });
+
+  it('keeps the documented canonical resource host projection', () => {
+    const policy = readRepoFile('docs/policies/NIP-5D-CONFORMANCE.md');
+    expect(policy).toContain('RESOURCE_HOST_PROJECTION');
+    expect(policy).toContain('ae5b9c64ab8a4d8909f288829a01e99d6bd713bc');
   });
 
   it('keeps NAP-RELAY publish signing and canonical results wired through every host surface', () => {
@@ -599,10 +667,13 @@ describe('NIP-5D conformance static guards', () => {
       "'relay.query.result'",
     );
 
-    // (b) relay-handler.ts produces the canonical events field (not count)
-    //     The result object literal must carry `events` (the settled reply).
-    expect(relayHandlerSrc, 'relay-handler relay.query.result must carry events field').toContain(
-      '{ type: \'relay.query.result\', id, events }',
+    // (b) Success and denial share a correlated terminal sender. Only the
+    //     success branch supplies the canonical events field, never a count.
+    expect(relayHandlerSrc, 'query terminal sender must preserve the result fields').toContain(
+      "{ type: 'relay.query.result', id, ...result }",
+    );
+    expect(relayHandlerSrc, 'successful query must send its collected events').toContain(
+      'respond({ events })',
     );
     expect(relayHandlerSrc, 'relay-handler query events must be RelayEventResult records').toContain(
       'const events: RelayEventResult[] = []',
@@ -709,15 +780,19 @@ describe('NIP-5D conformance static guards', () => {
       'packages/runtime/README.md',
       'packages/shell/README.md',
     ] as const;
-    const exactHeads = ['5ac0490461ca6fec2f0d2e45b4835cf9bc08de24'] as const;
+    // NAP-INC master 005a70fd3e3f80f8221219c298c3a74170735b82 (napplet/naps#162): channel limits close with a reason,
+    // no runtime-consumed topics. Endpoint identifiers (kehto/web#331, 377bf939) are unchanged by it.
+    const exactHeads = ['005a70fd3e3f80f8221219c298c3a74170735b82'] as const;
 
     for (const file of docs) {
       const source = readRepoFile(file);
       for (const head of exactHeads) expect(source, `${file} must pin ${head}`).toContain(head);
+      expect(source, `${file} must not pin the superseded dTag-era INC source`).not.toContain('blob/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps/NAP-INC.md');
       expect(source, `${file} must retain exact stable convention identities`)
         .toMatch(/exact\s+stable\s+convention\s+topic\s+identity/i);
       expect(source, `${file} must retain opaque-topic routing`).toMatch(/opaque[\s\S]*`\?`[\s\S]*`#`/i);
-      expect(source, `${file} must describe runtime-attested dTags`).toMatch(/runtime-attested dTag/i);
+      expect(source, `${file} must describe runtime-attested endpoint identifiers`).toMatch(/runtime-attested endpoint identifier/i);
+      expect(source, `${file} must not describe dTag INC identity`).not.toMatch(/runtime-attested dTag/i);
       expect(source, `${file} must not retain the superseded INC authority`).not.toContain(
         '6461e4b37c29dc09a20dff35d9515889c4433874',
       );
@@ -740,7 +815,11 @@ describe('NIP-5D conformance static guards', () => {
     expect(shellReadme).toContain('both deliver one `IncEvent`');
 
     expect(incHandler).toContain('const subscribers = state.subscriptions.get(topic);');
-    expect(incHandler).toContain('sessionRegistry.getEntryByWindowId(windowId)?.dTag');
+    expect(incHandler).toContain('const sender = state.endpoints.idFor(windowId);');
+    expect(incHandler).toContain('const peerWindow = state.endpoints.resolve(m.target);');
+    expect(incHandler, 'INC wire identity must not come from a manifest dTag').not.toMatch(/\.dTag\b|getWindowIdByDTag/);
+    expect(readRepoFile('packages/runtime/src/inc-endpoints.ts')).toContain('hooks.crypto.randomUUID()');
+    expect(runtimeReadme).toContain('KEHTO_INC_DTAG_TARGET_RETIRED');
     expect(incHandler).toContain("type: 'inc.channel.opened'");
     expect(incHandler).not.toMatch(/topic\??\.startsWith\s*\(/);
     expect(namespace).toContain('INC subscriptions require a queryless topic identity');
@@ -755,8 +834,75 @@ describe('NIP-5D conformance static guards', () => {
   });
 });
 
-it('bounds the temporary intent delivery binding to the protected host', () => {
+it('records the retired local intent contract and the checked NAP-INTENT refs', () => {
   const policy = readFileSync('docs/policies/NIP-5D-CONFORMANCE.md', 'utf8');
   expect(policy).toContain('packages/services/src/intent-types.ts');
   expect(policy).toContain('fc121fc264615482143eda86125863d2e1f741a2');
+  expect(policy).toContain('74f9bf85ebb83b50b7b2ad8308a835d5f3113cd9');
+  expect(policy).toContain('kehto/web/issues/418');
+});
+
+// kehto/web#465. NIP-5D (nostr-protocol/nips#2303 @ dskvr/nips@f60550c3):
+// "Messages with an unrecognized `type` MUST be silently ignored." Behavioural,
+// not a source grep: every reference service, the runtime (with and without
+// ACL denial) and every NAP mock is driven with types its NAP does not define.
+describe('unrecognized message types get no reply (NIP-5D)', () => {
+  const quiet = () => vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const BUILT_IN = ['relay', 'count', 'identity', 'keys', 'media', 'notify', 'storage', 'inc', 'theme', 'config', 'resource',
+    'cvm', 'outbox', 'upload', 'intent', 'link', 'common', 'lists', 'serial', 'ble', 'webrtc', 'dm', 'fs', 'llm', 'gamepad', 'zzunregistered'];
+
+  it('has a probe for every reference service factory', () => {
+    expect(serviceFactoryExports().sort()).toEqual(Object.keys(SERVICE_PROBES).sort());
+  });
+
+  it.each(Object.entries(SERVICE_PROBES))('%s ignores unknown types', async (_name, { domain, build }) => {
+    const warn = quiet();
+    expect(await probeService(build(), domain)).toEqual([]);
+    warn.mockRestore();
+  });
+
+  it.each([false, true])('the runtime ignores unknown types in every domain (ACL blocked: %s)', async (blocked) => {
+    const warn = quiet();
+    const registry = Object.fromEntries(Object.values(SERVICE_PROBES).map(({ domain, build }) => [domain, build()]));
+    const ctx = createMockRuntimeAdapter({ services: registry });
+    const runtime = createRuntime(ctx.hooks);
+    runtime.sessionRegistry.register(PROBE_WINDOW, createNip5dSessionEntry(PROBE_WINDOW, 'probe', 'p'.repeat(64)));
+    if (blocked) runtime.aclState.block('', 'probe', 'p'.repeat(64));
+    for (const type of BUILT_IN.flatMap(unknownTypesFor)) {
+      runtime.handleMessage(PROBE_WINDOW, { type, id: `probe-${type}`, subId: 's1', sessionId: 's1' } as NappletMessage);
+    }
+    await settle();
+    expect(ctx.sent).toEqual([]);
+    runtime.destroy();
+    warn.mockRestore();
+  });
+
+  it('the shared ACL/firewall denial projection drops unknown types but keeps known ones', () => {
+    for (const type of BUILT_IN.flatMap(unknownTypesFor)) {
+      expect(createDenialResponse({ type, id: 'probe', subId: 's1' } as NappletMessage, 'firewall: blocked')).toBeNull();
+    }
+    // Defined requests keep a reply, and it is a type their NAP defines, never
+    // an invented `<type>.error` (the ungated domains: kehto/web#494). A denied
+    // `config.get` is silent on purpose: NAP-CONFIG gives `config.values` no
+    // failure shape (kehto/web#481), so it is not in this list.
+    for (const type of ['serial.open', 'ble.read', 'common.encodeNip19', 'lists.add', 'webrtc.open', 'link.open',
+      'gamepad.subscribe', 'keys.registerAction', 'config.registerSchema', 'notify.send', 'storage.get']) {
+      const reply = createDenialResponse({ type, id: 'probe' } as NappletMessage, 'firewall: blocked');
+      expect(reply, type).not.toBeNull();
+      expect(reply?.type, type).not.toMatch(/\.error$/);
+    }
+  });
+
+  it('every NAP mock ignores unknown types', async () => {
+    const env = createMockNapEnvironment();
+    const sent: NappletMessage[] = [];
+    for (const [domain, service] of Object.entries(env.services)) {
+      for (const type of unknownTypesFor(domain)) {
+        service.handleMessage(PROBE_WINDOW, { type, id: `probe-${type}` } as NappletMessage, (message) => sent.push(message));
+      }
+    }
+    await settle();
+    expect(env.serviceDomains.length).toBeGreaterThan(20);
+    expect(sent).toEqual([]);
+  });
 });

@@ -14,8 +14,8 @@ pnpm add @kehto/runtime
 
 ## Published Napplet Compatibility
 
-Peers admit `@napplet/core` `>=0.32.0 <0.39.0` and `@napplet/nap`
-`>=0.32.0 <0.38.0`; the runtime does not import the NAP-LLM types, so it keeps the older floor. Host packages develop and build on core 0.38.0 / nap 0.37.0; fixture napplets stay on the exact 0.32.0 line (shim 0.30.0, sdk 0.28.0, vite-plugin 0.16.2). The exact fixture-line convention contracts are core 0.32.0 /
+Peers admit `@napplet/core` `>=0.32.0 <0.47.0` and `@napplet/nap`
+`>=0.32.0 <0.46.0`; the runtime does not import the NAP-LLM types, so it keeps the older floor. Host packages develop and build on core 0.46.0 / nap 0.45.1; fixture napplets stay on the exact 0.32.0 line (shim 0.30.0, sdk 0.28.0, vite-plugin 0.16.2). The exact fixture-line convention contracts are core 0.32.0 /
 nap 0.32.0 from NAP-INTENT authority `5ac0490461ca6fec2f0d2e45b4835cf9bc08de24`,
 napplet/web#199 source `3037200c932488f14f7f369b8583c39c9c16510a` / merge
 `b3f0007867eac109fa4917fac9c285d3b7cc6155`, and Version Packages #198 release
@@ -137,6 +137,34 @@ The released `@napplet/nap@0.32.0` SDK accepts `EventTemplate`, while its
 `RelayPublishMessage.event` declaration still says `NostrEvent`; Kehto records
 that mismatch as upstream package drift and follows the NAP wire direction.
 
+## Napplet-directed relay destinations
+
+Configure `RuntimeAdapter.permissions` and a source-bound `permissionPrincipal`
+before accepting `relay.subscribe.relay` or Kehto's existing `relay.query.relay`
+extension. A hint that selects network transport is rejected when operation
+authority is absent. Unhinted host-tier routing remains available for migration
+and emits `FW-RELAY-NETWORK-LEGACY-001` once per runtime instance on network use.
+Local-only mock and shell-event reads remain quiet.
+
+The runtime validates WebSocket URLs, rejects credentials and fragments, and
+includes each canonical origin in the `relay.network` permission request.
+Subscribe envelopes and destination plans are detached before approval waits.
+Execution uses the exact approved relay URLs; revocation and source replacement
+retire the pending/live work. A host's explicit allow rule may authorize the
+origin without showing a prompt; an interface grant alone cannot do so.
+
+Relay-pool authentication remains a separate host policy. A network-origin grant
+does not authorize NIP-42 signing. Use a pool without automatic authentication
+for napplet-directed traffic; Kehto cannot remove authentication hooks installed
+inside a third-party pool. The built-in Paja pool has no automatic signer.
+See [relay destination policy](../../docs/firewall-approvals.md#relay-destination-policy).
+
+Authority: NAP-RELAY draft `napplet/naps#2` at
+`9f30b3505335a52c574ff570576687d6467021ff`. Scoped subscribe is canonical;
+query's relay field remains an existing Kehto extension, not a new wire API.
+Executing that extension emits `KEHTO_COMPAT_RELAY_QUERY_HINT` once per runtime;
+migrate to scoped `relay.subscribe` and close after EOSE. Canonical calls stay quiet.
+
 ## Identity and theme result policy
 
 This runtime follows NAP-IDENTITY and NAP-THEME at `napplet/naps` master
@@ -181,8 +209,22 @@ the protocol-defined correlated result wire: `outbox.query.result` with
 `events: []` and `error`. The runtime does not synthesize an
 `outbox.query.error` message.
 
-The installed `@napplet/nap@0.32.0` contract trails PR #106. The bounded local
-`@kehto/services` intent types and their removal condition are documented in
+## ACL denial wires
+
+ACL and legacy Firewall denials answer each recognized request on its owning
+NAP's failure wire, never an invented `<type>.error`. A denied `cvm.*` request
+gets its matching `.result` with `error: "policy denied"` (NAP-CVM #31 at
+`28cf1bdb`); `relay`, `outbox`, `upload`, `count`, `notify`, `dm`, `fs`,
+`keys`, `media` and `config` follow their own NAPs, and requests with no defined
+reply stay silent (including a denied `config.get`). The legacy Firewall gate
+uses the same rows for `common`, `lists`, `serial`, `ble`, `webrtc`, `link` and
+`gamepad`, which ACL does not gate. The per-type table, refs and
+spec-gap decisions are in
+[RUNTIME-SPEC.md](https://github.com/kehto/web/blob/main/RUNTIME-SPEC.md).
+
+The fixture-line `@napplet/nap@0.32.0` contract trails PR #106. Host packages
+take the intent types from `@napplet/core@0.41.0`, which `@kehto/services`
+re-exports; see the
 [conformance policy](https://github.com/kehto/web/blob/main/docs/policies/NIP-5D-CONFORMANCE.md).
 
 Phase 105 completed released package adoption and persistent installed-manifest
@@ -191,9 +233,9 @@ controllers for the live Paja host.
 ## NAP-INC Contract
 
 The active INC boundary follows merged
-[`naps/NAP-INC.md`](https://github.com/napplet/naps/blob/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps/NAP-INC.md)
+[`naps/NAP-INC.md`](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INC.md)
 on `napplet/naps` master
-`5ac0490461ca6fec2f0d2e45b4835cf9bc08de24`. The document remains marked
+`005a70fd3e3f80f8221219c298c3a74170735b82`. The document remains marked
 draft, but the merged path is the protocol authority.
 
 The released projection binding converts a convention query to a text payload
@@ -203,8 +245,37 @@ wire/discovery identity, prefix/wildcard/query-aware matching, generic or
 service-over-INC prefix dispatch, or runtime payload-kind inference. Arbitrary
 opaque topic strings, including `?` and `#`, are routed by their complete exact
 text. The runtime derives the
-**runtime-attested dTag** from the registered source; callers never supply a
+**runtime-attested endpoint identifier** from the registered source; callers never supply a
 sender, topic delivery excludes its source, and IDs/payloads are opaque.
+
+Channel limits follow napplet/naps#162: after open the runtime does not
+re-authorize or budget individual channel messages, and it never drops one
+silently. When the transport cannot hand an `inc.channel.event` to its
+recipient (`sendToNapplet` returns `false` or throws), that channel alone is
+closed and both endpoints get `inc.channel.closed` with
+`reason: "delivery failed"`. A broadcast delivers or closes each peer channel
+on its own and is not atomic. The runtime sets no payload size limit and
+passes each payload on by reference, so the carrier's value model decides
+equality. No topic is consumed by the runtime, whatever its prefix; shell
+features live in their own NAP domains.
+
+
+`target`, `sender`, and `peer` are runtime-assigned endpoint identifiers: opaque text, one per live registered
+endpoint, taken from the injected `crypto.randomUUID`, and carrying no manifest `d` tag, artifact hash, window ID,
+instance ID, or ordering. An identifier is assigned on first use, lasts until that registration is replaced or
+unregistered, and is never reused; a replacement registration is a new endpoint whose old channels close as
+`peer destroyed`. Root and snapshot manifests without a `d` tag get identifiers like any other endpoint. A `d` tag is
+never resolved as a channel target (`KEHTO_INC_DTAG_TARGET_RETIRED` in
+[the compatibility register](https://github.com/kehto/web/blob/main/docs/compatibility.md)). Napplets learn a peer
+from an attested `sender`/`peer`; a host selects one with `Runtime.getIncEndpointId(windowId)`.
+
+```ts
+// Host peer selection: hand napplet A the endpoint of the window the user picked.
+const target = runtime.getIncEndpointId(pickedWindowId);
+```
+
+Migration from `@kehto/runtime` 0.26 and earlier: stop passing a manifest `d` tag to `inc.channel.open` and stop
+comparing `sender`/`peer` with a `d` tag. Keep the `sender` of an `inc.event` (or a channel `peer`) and pass that back.
 
 Channels apply **open-time authorization** only: ACL and target liveness are
 checked at `inc.channel.open`, never per later message. The target receives
@@ -233,7 +304,24 @@ needs transport settlement before reporting the scoped publication outcome.
 
 `RuntimeAdapter.aclDefaultPolicy` (`'permissive' | 'restrictive'`) sets the ACL
 policy for identities with no stored entry. When set, it replaces the policy in
-persisted ACL state on load. Stored entries are kept as they are.
+persisted ACL state on load. Stored entries are kept as they are. With
+`RuntimeAdapter.permissions` it's a ceiling: an operation the ACL denies is refused
+with no prompt until the host grants the capability.
+
+Hosts opt into temporal protection with an explicitly constructed
+`PermissionAdapter.rateLimiter` or `promptRateLimiter` from `@kehto/rate-limit`.
+Hold the limiter to change its configuration. `legacyFirewall` is an explicit
+compatibility adapter for hosts without scoped permissions.
+
+`PermissionAdapter.defaultDecision(request, missing)` lets a host answer a request
+no stored decision covers without prompting. `allow` admits the request without
+writing a grant, so the rule is consulted again on every check and a default allow
+can't fill the grant table (kehto/web#513); `deny` refuses, and `ask` prompts. It runs
+before the prompt budget, and stored denials, the ACL ceiling and operation budgets
+still apply. Call `RuntimePermissions.rulesChanged()` after changing the rules so
+live work admitted under the old ones closes. `DEFAULT_RULE_GRANT_PREFIX` is
+deprecated (see `DEFAULT_RULE_GRANTS` in docs/compatibility.md). The rule model (`createPermissionRules`, `resolvePermissionRule`,
+`setPermissionRule`) is re-exported from `@kehto/firewall`.
 
 ## Quick Start
 
@@ -285,9 +373,8 @@ duplicate readiness signals cannot bypass the startup limit. Per-napplet rate
 limits remain shared across registrations and versions.
 
 Standalone registries accept an optional second `onRegister(windowId)` callback.
-The runtime uses it to call `firewallState.resetInitBudget(windowId)`, which removes
-only the selected startup counter and preserves policy and token buckets. Custom
-implementations of `FirewallStateContainer` must provide this method.
+Runtime retires a supplied limiter's startup lifecycle without resetting shared
+token budgets. No limiter means there are no temporal counters to retire.
 
 ### ACL state container
 - `createAclState` — persistence-backed wrapper around `@kehto/acl` state
@@ -307,10 +394,14 @@ implementations of `FirewallStateContainer` must provide this method.
 - `handleStorageNap` — canonical `storage.*` NIP-5D handler
 - `cleanupNappState` — remove persisted state when a napplet window closes
 
+### Unrecognized message types
+- `createUnrecognizedTypeDiagnostic` — host warning for a dropped type its NAP does not define (`[KEHTO_UNRECOGNIZED_MESSAGE_TYPE]`, once per domain/type, at most `UNRECOGNIZED_TYPE_WARNING_LIMIT` types per instance, no payloads). NIP-5D requires such messages to get no reply, including on the ACL denial path.
+
 ### Service dispatch
 - `routeServiceMessage` — policy-free domain selection primitive; never a fallback for untrusted ingress
 - `notifyServiceWindowDestroyed` — lifecycle fan-out to every service handler
 - Service-only NAP domains, including `dm` and `fs`, route through handlers registered with `runtime.registerService('<domain>', handler)`.
+- `RuntimeAdapter.services` is copied once at creation. Add later services with `registerService`, and check routing with `runtime.hasService('<domain>')`. A request for a domain with no handler is ignored on the wire (NIP-5D) and logged once as `[KEHTO_UNROUTED_SERVICE_DOMAIN]`.
 
 For domains outside the built-in dispatcher, handlers opt in with an exact
 `messageCapabilities` map (existing ACL capability or explicit `null` per inbound
@@ -350,11 +441,11 @@ MIT
 
 ## GAMEPAD integration
 
-This non-normative guidance defers to the living [NAP-GAMEPAD](https://github.com/napplet/naps/pull/108). Services export `createGamepadService` and `browserGamepadOptions`; shell exports `denyNappletControllerAccess`. Paja registers one host reader and deny native gamepad/HID/USB paths before frame execution. Source-bound subscriptions receive immediate full snapshots; only the visible host's input owner gets live controls. Focus loss supplies neutral controls and timestamp zero; unsubscribe, window destruction, and service removal release polling. Non-browser or denied native readers report the proposal's unavailable reasons. See [Controller input](https://github.com/kehto/web/blob/main/docs/gamepad.md).
+This non-normative guidance defers to the living [NAP-GAMEPAD](https://github.com/napplet/naps/pull/108). Services export `createGamepadService` and `browserGamepadOptions`; shell exports `denyNappletControllerAccess`. Paja registers one host reader and denies native gamepad/HID/USB paths before frame execution. Source-bound subscriptions receive immediate full snapshots; only the visible host's input owner gets live controls. Focus loss supplies neutral controls and timestamp zero; unsubscribe, window destruction, and service removal release polling. Non-browser or denied native readers report the proposal's unavailable reasons. See [Controller input](https://github.com/kehto/web/blob/main/docs/gamepad.md).
 
 ## LLM integration
 
-This non-normative guidance defers to the living [NAP-LLM](https://github.com/napplet/naps/pull/134) (checked at `5e93bdf`). Services export `createLlmService`, `LlmServiceError`, the provider mappers and `LLM_PROVIDER_PRESETS`; shell exports `getShellDomainState` and the `LlmHooks` adapter field; acl exports `llm:generate`. The runtime routes `llm.*` to one registered service and answers every sanctioned request with exactly one `llm.<op>.result`, shaping missing-service and ACL failures as `{ code: 'unsupported' }`. Hosts implement `LlmConnectionHost`; the service enforces schema, handle ownership, a per-window live-handle bound (`maxHandlesPerWindow`), consent before submission, duplicate ids, cancellation and deadline races, ordered deltas and safe errors, and passes `select`/`authorize` a `{ signal }` that withdraws stale prompts. `createHttpLlmProvider({ stream: true })` streams provider output into `llm.delta` as block start/delta/end events. Results carry `content` parts (text, thinking and tool calls); tool calls and results are validated and relayed, and Kehto never executes one. Advertisement stays binary on the wire while hosts report a third `unconfigured` state until the user adds a connection. See [Language models](https://github.com/kehto/web/blob/main/docs/llm.md).
+This non-normative guidance defers to the living [NAP-LLM](https://github.com/napplet/naps/pull/134) (checked at `5e93bdf`). Services export `createLlmService`, `LlmServiceError`, the provider mappers (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini `generateContent` dialects) and `LLM_PROVIDER_PRESETS`; shell exports `getShellDomainState` and the `LlmHooks` adapter field; acl exports `llm:generate`. The runtime routes `llm.*` to one registered service and answers every sanctioned request with exactly one `llm.<op>.result`, shaping missing-service and ACL failures as `{ code: 'unsupported' }`. Hosts implement `LlmConnectionHost`; the service enforces schema, handle ownership, a per-window live-handle bound (`maxHandlesPerWindow`), consent before submission, duplicate ids, cancellation and deadline races, ordered deltas and safe errors, and passes `select`/`authorize` a `{ signal }` that withdraws stale prompts. `createHttpLlmProvider({ stream: true })` streams provider output into `llm.delta` as block start/delta/end events. Results carry `content` parts (text, thinking and tool calls); tool calls and results are validated and relayed, and Kehto never executes one. Advertisement stays binary on the wire while hosts report a third `unconfigured` state until the user adds a connection. See [Language models](https://github.com/kehto/web/blob/main/docs/llm.md).
 
 ## Experimental x- domains
 
@@ -363,3 +454,61 @@ This non-normative guidance defers to the living [NAP-LLM](https://github.com/na
 declares host-initiated types sent through the handler's scoped
 `sendToEligibleNapplet` after session, domain-grant, block, ACL and firewall
 checks. See [Build an experimental NAP](https://kehto.github.io/web/docs/how-tos/experimental-nap.html).
+
+## Independent rate limits
+
+Rate limiting is optional and lives in `@kehto/rate-limit`, not runtime or Firewall.
+Supply `PermissionAdapter.rateLimiter` and/or `promptRateLimiter` to opt in;
+omitting either installs no default counters or limits for that traffic.
+
+```ts
+import { createRateLimiter, defaultRateLimitConfig } from '@kehto/rate-limit';
+const limiter = createRateLimiter(defaultRateLimitConfig());
+const permissions = { ...approvalAdapter, rateLimiter: limiter };
+limiter.setConfig({ ...limiter.config, unfocusedMultiplier: 0.5 });
+```
+
+Hold the limiter to inspect `config` or call `setConfig`, which validates without
+resetting counters. Runtime passes trusted identity/lifecycle observations and
+retires lifecycle counters on teardown. Approval, ACL and source checks remain
+independent. Without scoped permissions, hosts may explicitly install
+`legacyFirewall` from `@kehto/rate-limit/legacy`; the default installs neither.
+
+### Scoped approval integration
+
+Supply `RuntimeAdapter.permissions` and trusted `SessionEntry.permissionPrincipal`
+to enable shared approval for migrated service operations. Runtime exposes
+`permissions.grants`, `revoke`, `clear`, and `retryPersistence` for host settings.
+Persistent grants require successful durable writes; revocation failures disable
+access until recovery. Services use `ServiceRuntimeContext.authorizeOperation`
+and observe its cancellation signal. See [scoped approvals](../../docs/firewall-approvals.md)
+for adapter examples, lifetimes, failure handling, and the remaining migration scope.
+
+Use `runtime.permissions.admit` with a trusted provisional session before starting
+an app, then `isAdmissionCurrent` immediately before injecting the returned domains.
+Required denial blocks admission; optional denial narrows the result. Built-in
+interfaces require these grants. Declared service extensions use shared held
+approvals, immutable bounded requests, replay protection, and independent prompt
+budgets. Their `onPermissionDenied` hook owns any extension-specific error response.
+
+
+### Cancelling one approved operation
+
+Services may pass a request-owned signal as the fifth argument to
+`ServiceRuntimeContext.authorizeOperation(windowId, operation, requirements,
+execute, signal)`. Aborting it settles that request as `cancelled`, dismisses its
+prompt through the prompt signal, and aborts the signal passed to `execute`.
+Sibling requests keep their own lifetimes. Late approval answers cannot create
+grants; late action results are discarded. The service must still observe the
+execution signal before each later side effect and apply its protocol's
+cancellation response rules.
+
+A cancelled queued request settles immediately, but later equivalent requests
+still wait behind the active prompt. Retained queue entries count toward the
+queue bound until their predecessor settles. Request listeners are removed when
+the operation settles. An already-aborted signal never opens a prompt or invokes
+the action.
+
+Registered extensions revalidate their exact capability declaration after approval
+and before sending deferred replies. Replacing, removing, or changing that
+declaration invalidates the captured operation; a late answer grants nothing.

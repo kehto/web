@@ -1,6 +1,7 @@
 import type { NostrEvent, NostrFilter } from '@napplet/core';
 import type { RelayPoolLike } from '@kehto/shell';
 import type { OutboxRelayPool, RelayListEntry } from '@kehto/services';
+import type { ApprovalSignal } from '@kehto/runtime';
 import {
   createNip65Registry,
   selectReadRelays,
@@ -12,21 +13,25 @@ import { verifyEvent } from 'nostr-tools/pure';
 
 import { subscribePajaLive, queryPajaLive } from './browser-relay-transport.js';
 
-import type { PajaConfirmationHandler, PajaSignerProvider } from './browser-adapter.js';
+import type { PajaConfirmationHandler } from './browser-adapter.js';
 import type { PajaSimulation } from './simulation.js';
 import type { PajaSignerRequestContext } from './browser-signer-consent.js';
+import { getPajaSetting, getPajaSettingDefault } from './settings.js';
+import { KIND_CONTACT_LIST, KIND_GIFT_WRAP, KIND_RELAY_LIST, KIND_WEBRTC_SIGNAL } from './nostr-kinds.js';
 
-export const PAJA_NIP65_RELAY_LIST_KIND = 10_002;
-export const PAJA_CONTACT_LIST_KIND = 3;
-const PAJA_WEBRTC_SIGNAL_KIND = 25_050;
-const NIP17_GIFT_WRAP_KIND = 1_059;
+export const PAJA_NIP65_RELAY_LIST_KIND = KIND_RELAY_LIST;
+export const PAJA_CONTACT_LIST_KIND = KIND_CONTACT_LIST;
+const PAJA_WEBRTC_SIGNAL_KIND = KIND_WEBRTC_SIGNAL;
+const NIP17_GIFT_WRAP_KIND = KIND_GIFT_WRAP;
 /**
  * Maximum raw kind-3 candidates returned for verification. The newest candidates
  * (with event-ID tie-breaking) retain deterministic replacement while bounding
- * serial signature verification of untrusted relay input.
+ * serial signature verification of untrusted relay input. Built-in default; the
+ * effective bound is the `relay.contactListCandidateLimit` setting.
  */
-export const PAJA_CONTACT_LIST_CANDIDATE_LIMIT = 64;
-export const PAJA_LIVE_QUERY_WAIT_MS = 4_000;
+export const PAJA_CONTACT_LIST_CANDIDATE_LIMIT = getPajaSettingDefault('relay.contactListCandidateLimit');
+/** Built-in default live relay wait; the effective value is the `relay.liveQueryWaitMs` setting. */
+export const PAJA_LIVE_QUERY_WAIT_MS = getPajaSettingDefault('relay.liveQueryWaitMs');
 
 /**
  * Why Paja opened one relay read.
@@ -114,9 +119,11 @@ export interface PajaRelayBackend extends RelayPoolLike {
     filters: NostrFilter[],
     maxWaitMs?: number,
     context?: PajaRelayReadContext,
+    signal?: AbortSignal,
   ): Promise<NostrEvent[]>;
+  /** Per-relay outcomes; rejects with `publish denied` when the user declines the publish. */
   publishToRelays(relayUrls: string[], event: NostrEvent, context?: PajaSignerRequestContext): Promise<Record<string, boolean>>;
-  countWithRelay(relayUrls: string[], filters: NostrFilter[]): Promise<{ count: number; relay: string }>;
+  countWithRelay(relayUrls: string[], filters: NostrFilter[], signal?: ApprovalSignal): Promise<{ count: number; relay: string }>;
   /** Relay URLs on which nostr-tools actually observed an event. */
   observedRelayUrls(eventId: string): string[];
   /**
@@ -208,35 +215,46 @@ async function countLive(
   pool: SimplePool,
   relayUrls: string[],
   filters: NostrFilter[],
+  signal?: ApprovalSignal,
 ): Promise<{ count: number; relay: string }> {
   let failure: unknown = new Error('count unavailable');
   for (const relayUrl of relayUrls) {
+    if (signal?.aborted) throw new Error('count cancelled');
     const controller = new AbortController();
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    let rejectCancelled: ((reason: Error) => void) | undefined;
+    const cancelled = new Promise<never>((_resolve, reject) => { rejectCancelled = reject; });
+    const onAbort = () => { controller.abort(); rejectCancelled?.(new Error('count cancelled')); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort();
     const timedOut = new Promise<never>((_resolve, reject) => {
       timeout = setTimeout(() => {
         controller.abort();
         reject(new Error('count timeout'));
-      }, PAJA_LIVE_QUERY_WAIT_MS);
+      }, getPajaSetting('relay.liveQueryWaitMs'));
     });
     try {
       const relay = await Promise.race([
         pool.ensureRelay(relayUrl, {
-          connectionTimeout: PAJA_LIVE_QUERY_WAIT_MS,
+          connectionTimeout: getPajaSetting('relay.liveQueryWaitMs'),
           abort: controller.signal,
         }),
         timedOut,
+        cancelled,
       ]);
       const count = await Promise.race([
         relay.count(filters as Filter[], { id: null }),
         timedOut,
+        cancelled,
       ]);
       if (!Number.isSafeInteger(count) || count < 0) throw new Error('invalid count');
       return { count, relay: relayUrl };
     } catch (error) {
+      if (signal?.aborted) throw error;
       failure = error;
     } finally {
       if (timeout !== undefined) clearTimeout(timeout);
+      signal?.removeEventListener('abort', onAbort);
     }
   }
   throw failure;
@@ -301,13 +319,15 @@ export function createPajaRelayBackend(
     filters: NostrFilter[],
     maxWaitMs?: number,
     context: PajaRelayReadContext = { reason: 'host' },
+    signal?: AbortSignal,
   ): Promise<NostrEvent[]> => {
+    if (signal?.aborted) return [];
     const cached = collectMemoryEvents(cachedEvents(), filters);
     if (getSimulation().relay.mode !== 'live' || relayUrls.length === 0) return cached;
     const readContext = attributeAuthors(context, filters);
     observeRelayRequest(readContext, relayUrls);
-    const liveEvents = await queryPajaLive(livePool, relayUrls, filters, maxWaitMs ?? PAJA_LIVE_QUERY_WAIT_MS,
-      (event, source) => observeRelayEvent(readContext, relayUrls, event, source));
+    const liveEvents = await queryPajaLive(livePool, relayUrls, filters, maxWaitMs ?? getPajaSetting('relay.liveQueryWaitMs'),
+      (event, source) => observeRelayEvent(readContext, relayUrls, event, source), false, signal);
     const out = new Map<string, NostrEvent>();
     for (const event of [...cached, ...liveEvents]) out.set(event.id, event);
     return [...out.values()].sort((a, b) => b.created_at - a.created_at);
@@ -317,7 +337,7 @@ export function createPajaRelayBackend(
     if (signal?.aborted || getSimulation().relay.mode !== 'live' || relayUrls.length === 0) return cached;
     const readContext = attributeAuthors({ reason: 'host' }, filters);
     observeRelayRequest(readContext, relayUrls);
-    const liveEvents = await queryPajaLive(livePool, relayUrls, filters, maxWaitMs ?? PAJA_LIVE_QUERY_WAIT_MS,
+    const liveEvents = await queryPajaLive(livePool, relayUrls, filters, maxWaitMs ?? getPajaSetting('relay.liveQueryWaitMs'),
       (event, source) => observeRelayEvent(readContext, relayUrls, event, source), true, signal);
     const out = new Map<string, NostrEvent>();
     for (const event of [...cached, ...liveEvents]) out.set(event.id, event);
@@ -377,7 +397,7 @@ export function createPajaRelayBackend(
           if (getSimulation().relay.mode === 'live') observeRelayRequest(readContext, relayUrls);
           const liveSub = getSimulation().relay.mode === 'live'
             ? subscribePajaLive(livePool, relayUrls, filters, subscriber.next,
-                (event, source) => observeRelayEvent(readContext, relayUrls, event, source), PAJA_LIVE_QUERY_WAIT_MS)
+                (event, source) => observeRelayEvent(readContext, relayUrls, event, source), getPajaSetting('relay.liveQueryWaitMs'))
             : null;
           queueMicrotask(() => {
             if (subscribers.has(subscriber) && !liveSub) next('EOSE');
@@ -421,10 +441,11 @@ export function createPajaRelayBackend(
       if (getSimulation().relay.mode !== 'live') throw new Error('count unavailable');
       return (await countLive(livePool, relayUrls, normalizedFilters(filters))).count;
     },
-    async countWithRelay(relayUrls, filters) {
+    async countWithRelay(relayUrls, filters, signal) {
       if (getSimulation().relay.mode !== 'live') throw new Error('count unavailable');
+      if (signal?.aborted) throw new Error('count cancelled');
       observeRelayRequest(attributeAuthors({ reason: 'host' }, filters), relayUrls);
-      return countLive(livePool, relayUrls, normalizedFilters(filters));
+      return countLive(livePool, relayUrls, normalizedFilters(filters), signal);
     },
     observedRelayUrls(eventId) {
       return [...(livePool.seenOn?.get(eventId) ?? [])].map((relay) => relay.url);
@@ -437,7 +458,10 @@ export function createPajaRelayBackend(
     },
     query,
     async publishToRelays(relayUrls, event, signerContext) {
-      return (await attemptPublish(relayUrls, event, signerContext)).outcomes;
+      const attempt = await attemptPublish(relayUrls, event, signerContext);
+      // A declined publish is a shell refusal; relays that failed are not (kehto/web#460).
+      if (attempt.error === 'publish denied') throw new Error(attempt.error);
+      return attempt.outcomes;
     },
     async publishWebrtcSignal(relayUrls, event) {
       if (
@@ -520,33 +544,18 @@ function readAuthors(candidates: readonly string[]): string[] {
   return [...authors];
 }
 
-async function getSignerRelayUrls(
-  signerProvider: PajaSignerProvider | undefined,
-  direction: 'read' | 'write',
-): Promise<string[]> {
-  const signer = signerProvider?.getSigner();
-  if (!signer?.getRelays) return [];
-  try {
-    const relays = await signer.getRelays();
-    return dedupeRelayUrls(Object.entries(relays).flatMap(([url, permissions]) => {
-      if (direction === 'read' && permissions.read) return [url];
-      if (direction === 'write' && permissions.write) return [url];
-      return [];
-    }));
-  } catch {
-    return [];
-  }
-}
-
-async function getBootstrapRelayUrls(
+/**
+ * Return the Paja bootstrap relay set used to resolve an author's NIP-65 list.
+ *
+ * @param getSimulation - Active Paja simulation accessor.
+ * @param getHostRelayUrls - Optional scoped host relay source.
+ * @returns Deduplicated bootstrap read relay URLs.
+ */
+export function getPajaBootstrapRelayUrls(
   getSimulation: () => PajaSimulation,
-  signerProvider: PajaSignerProvider | undefined,
   getHostRelayUrls?: () => string[],
-): Promise<string[]> {
-  return dedupeRelayUrls([
-    ...(getHostRelayUrls?.() ?? getPajaRelayUrls(getSimulation())),
-    ...await getSignerRelayUrls(signerProvider, 'read'),
-  ]);
+): string[] {
+  return dedupeRelayUrls(getHostRelayUrls?.() ?? getPajaRelayUrls(getSimulation()));
 }
 
 /**
@@ -556,27 +565,26 @@ async function getBootstrapRelayUrls(
 export function createPajaContactListLoader(
   backend: PajaRelayBackend,
   getSimulation: () => PajaSimulation,
-  signerProvider?: PajaSignerProvider,
   getHostRelayUrls?: () => string[],
 ): (pubkey: string, signal?: AbortSignal) => Promise<NostrEvent[]> {
   return async (pubkey: string, signal?: AbortSignal): Promise<NostrEvent[]> => {
     if (!/^[0-9a-fA-F]{64}$/.test(pubkey) || signal?.aborted) return [];
-    const relayUrls = await getBootstrapRelayUrls(getSimulation, signerProvider, getHostRelayUrls);
+    const relayUrls = getPajaBootstrapRelayUrls(getSimulation, getHostRelayUrls);
     if (signal?.aborted) return [];
     const filters = [{
       kinds: [PAJA_CONTACT_LIST_KIND],
       authors: [pubkey],
-      limit: PAJA_CONTACT_LIST_CANDIDATE_LIMIT,
+      limit: getPajaSetting('relay.contactListCandidateLimit'),
     }];
     const contactQuery = contactListCandidateQueries.get(backend);
     const candidates = contactQuery
-      ? await contactQuery(relayUrls, filters, PAJA_LIVE_QUERY_WAIT_MS, signal)
-      : await backend.query(relayUrls, filters, PAJA_LIVE_QUERY_WAIT_MS);
+      ? await contactQuery(relayUrls, filters, getPajaSetting('relay.liveQueryWaitMs'), signal)
+      : await backend.query(relayUrls, filters, getPajaSetting('relay.liveQueryWaitMs'));
     if (signal?.aborted) return [];
     return candidates
       .filter((event) => event.kind === PAJA_CONTACT_LIST_KIND && event.pubkey.toLowerCase() === pubkey.toLowerCase())
       .sort((left, right) => right.created_at - left.created_at || left.id.localeCompare(right.id))
-      .slice(0, PAJA_CONTACT_LIST_CANDIDATE_LIMIT);
+      .slice(0, getPajaSetting('relay.contactListCandidateLimit'));
   };
 }
 
@@ -600,7 +608,6 @@ function contactPubkeys(event: NostrEvent | undefined): string[] {
 export function createPajaRelayListLoader(
   backend: PajaRelayBackend,
   getSimulation: () => PajaSimulation,
-  signerProvider?: PajaSignerProvider,
   getHostRelayUrls?: () => string[],
 ): (pubkeys: string[]) => Promise<Map<string, RelayListEntry>> {
   const registry = createNip65Registry();
@@ -608,15 +615,14 @@ export function createPajaRelayListLoader(
     const uniquePubkeys = [...new Set(pubkeys.filter((pubkey) => /^[0-9a-fA-F]{64}$/.test(pubkey)))];
     const missing = uniquePubkeys.filter((pubkey) => !registry.has(pubkey));
     if (missing.length > 0) {
-      const events = await backend.query(await getBootstrapRelayUrls(
+      const events = await backend.query(getPajaBootstrapRelayUrls(
         getSimulation,
-        signerProvider,
         getHostRelayUrls,
       ), [{
         kinds: [PAJA_NIP65_RELAY_LIST_KIND],
         authors: missing,
-        limit: Math.max(missing.length * 2, 10),
-      }], PAJA_LIVE_QUERY_WAIT_MS);
+        limit: Math.max(missing.length * 2, getPajaSetting('relay.missingProfileQueryMinimum')),
+      }], getPajaSetting('relay.liveQueryWaitMs'));
       for (const pubkey of missing) {
         const event = latestEvent(events, PAJA_NIP65_RELAY_LIST_KIND, pubkey);
         if (event) registry.ingest(event);
@@ -657,7 +663,6 @@ export function createPajaOutboxRelayPool(backend: PajaRelayBackend): OutboxRela
 export function createPajaIdentityProviders(
   backend: PajaRelayBackend,
   getSimulation: () => PajaSimulation,
-  signerProvider?: PajaSignerProvider,
 ): { getFollows(pubkey: string): Promise<string[]> } {
   const followsCache = new Map<string, string[]>();
   return {
@@ -665,11 +670,11 @@ export function createPajaIdentityProviders(
       if (!/^[0-9a-fA-F]{64}$/.test(pubkey)) return [];
       const cached = followsCache.get(pubkey);
       if (cached) return [...cached];
-      const events = await backend.query(await getBootstrapRelayUrls(getSimulation, signerProvider), [{
+      const events = await backend.query(getPajaBootstrapRelayUrls(getSimulation), [{
         kinds: [PAJA_CONTACT_LIST_KIND],
         authors: [pubkey],
         limit: 1,
-      }], PAJA_LIVE_QUERY_WAIT_MS);
+      }], getPajaSetting('relay.liveQueryWaitMs'));
       const follows = contactPubkeys(latestEvent(events, PAJA_CONTACT_LIST_KIND, pubkey));
       followsCache.set(pubkey, follows);
       return [...follows];
