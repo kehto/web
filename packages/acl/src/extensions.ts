@@ -38,11 +38,13 @@ export type ExtensionCapability = `x-${string}:${string}`;
  * adapter-owned names (`signer`, `perm`).
  */
 export const RESERVED_NAP_DOMAINS: readonly string[] = Object.freeze([
-  // napplet/naps registry (README.md at 43cb3a4)
+  // napplet/naps registry (README.md at 43cb3a4; rechecked against master 005a70f)
   'shell', 'intent', 'inc', 'theme', 'relay', 'identity', 'storage', 'keys', 'media',
   'notify', 'resource', 'config', 'upload', 'value', 'outbox', 'cvm', 'link', 'pow', 'display',
   // Kehto in-tree domains (draft or proposal NAPs)
   'common', 'lists', 'serial', 'ble', 'webrtc', 'dm', 'count', 'fs', 'gamepad', 'llm',
+  // Draft NAPs on the napplet/naps track at 005a70f (NAP-CATALOG #95, NAP-NAVIGATION #126)
+  'catalog', 'navigation',
   // Retired or adapter-owned names
   'signer', 'perm', 'napplet', 'x',
 ]);

@@ -123,3 +123,11 @@ describe('extension grants', () => {
     for (const [a, b] of vectors) expect(mergeExtensionDecisions(a, b)).toEqual(mergeExtensionDecisions(b, a));
   });
 });
+
+describe('reserved draft domains on the napplet/naps track (master 005a70f)', () => {
+  it('reserves catalog and navigation and their x- aliases', () => {
+    for (const domain of ['catalog', 'navigation', 'x-catalog', 'x-navigation']) {
+      expect(validateExtensionDomain(domain)).not.toBeNull();
+    }
+  });
+});
