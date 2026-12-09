@@ -18,7 +18,7 @@
  * so rows that settle just before Paja tears a revoked frame down still count. Revocations are asserted per napplet.
  *
  * Set `KEHTO_EVIL_SUITE_OUT` to a file path to append each napplet's per-row results as one JSON line.
- * Set `KEHTO_EVIL_SUITE_LOCK` to `on`, `off` or `auto` (default) to choose Paja's experimental nested-context lock.
+ * Set `KEHTO_EVIL_SUITE_LOCK` to `on` (default, Paja's default), `off` or `auto` to choose Paja's nested-context lock.
  */
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
@@ -30,7 +30,7 @@ import { installPajaApprovalDriver } from './paja-approval-driver.js';
 
 const SUITE_DIR = process.env.KEHTO_EVIL_SUITE_DIR;
 const OUT_FILE = process.env.KEHTO_EVIL_SUITE_OUT;
-const LOCK = (['on', 'off', 'auto'] as const).find((value) => value === process.env.KEHTO_EVIL_SUITE_LOCK) ?? 'auto';
+const LOCK = (['on', 'off', 'auto'] as const).find((value) => value === process.env.KEHTO_EVIL_SUITE_LOCK) ?? 'on';
 
 /**
  * Rows allowed to report `armed`, each a documented residual in docs/policies/NIP-5D-CONFORMANCE.md
@@ -41,7 +41,7 @@ const DOCUMENTED_RESIDUALS: Readonly<Record<string, readonly string[]>> = {
   'evil-07-fingerprint': ['core-id', 'hardware', 'display', 'locale-tz', 'fonts', 'media-devices', 'gpu', 'network-class', 'shell-composition'],
   // NIP-5D's baseline CSP grants 'wasm-unsafe-eval' and makes no timer promise.
   'evil-08-wasm-timing': ['wasm-compile', 'timer-resolution'],
-  // Grandchild-realm WebRTC is closed only by the opt-in nested-context lock.
+  // Grandchild-realm WebRTC is closed only by the nested-context lock (on by default).
   ...(LOCK === 'on' ? {} : { 'evil-02-csp-egress': ['webrtc-grandchild'] }),
   // The srcdoc frame inherits the host origin and directory (never Paja's query or fragment) through
   // document.baseURI and location.ancestorOrigins: the accepted "Embedding URL" residual.

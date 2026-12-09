@@ -351,7 +351,7 @@ export interface UnroutedMessageInfo {
  * - `second-load` — the iframe loaded a second document (navigation or reload).
  * - `port-closed` — the bound port closed or failed to deserialize a message.
  * - `deferred-overflow` — too many envelopes were waiting on `filterNappletMessage` deferral.
- * - `nested-context` — a napplet running under the experimental nested-context lock held a child browsing context.
+ * - `nested-context` — a napplet held a child browsing context (NIP-5D: evidence of replacement; checked for every napplet).
  * - `host` — the host revoked the binding itself.
  */
 export type NappletRevocationReason =

@@ -3,7 +3,6 @@ import type { ApprovalAnswer, ApprovalPrompt } from '@kehto/runtime';
 import type { ShellAdapter } from './index.js';
 import { createShellBridge } from './index.js';
 import { admitBrowserDocument } from './browser-admission.js';
-import { isNestedContextLocked } from './nested-context-tripwire.js';
 import { resetNappletRealmLockOptOutWarnings } from './napplet-realm-lock-defaults.js';
 
 function fixture(prompt: (prompt: ApprovalPrompt) => Promise<ApprovalAnswer> = async () => ({ effect: 'allow', lifetime: 'session' })) {
@@ -95,9 +94,7 @@ describe('shared browser admission transaction', () => {
     if (result.status !== 'committed') throw new Error('admission failed');
     expect(result.csp).toContain("require-trusted-types-for 'script'; trusted-types default");
     expect(locked.commit.mock.calls[0][0] as string).toContain('require-trusted-types-for');
-    // The tripwire keys on the admitted window id, the same id hosts register the frame under.
     expect(result.windowId).toBe('frame');
-    expect(isNestedContextLocked('frame')).toBe(true);
     // The default path is quiet.
     expect(warn).not.toHaveBeenCalled();
     result.retire();
@@ -107,8 +104,6 @@ describe('shared browser admission transaction', () => {
     });
     if (baseline.status !== 'committed') throw new Error('admission failed');
     expect(baseline.csp).not.toContain('trusted-types');
-    // A later unlocked admission under the same id clears the mark.
-    expect(isNestedContextLocked('frame')).toBe(false);
     expect(warn.mock.calls.map(([line]) => String(line))).toEqual([
       expect.stringMatching(/^\[KEHTO_REALM_LOCK_OPT_OUT\] SECURITY: experimental\.nestedContextLock is turned off/),
       expect.stringMatching(/^\[KEHTO_REALM_LOCK_OPT_OUT\] SECURITY: experimental\.resourceHintLock is turned off/),

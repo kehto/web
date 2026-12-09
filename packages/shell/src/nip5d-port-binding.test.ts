@@ -11,7 +11,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createShellBridge, NAPPLET_HELLO } from './shell-bridge.js';
 import { originRegistry } from './origin-registry.js';
-import { setNestedContextLocked } from './nested-context-tripwire.js';
 import type { NappletRevocation, ShellAdapter } from './types.js';
 
 const identity = { dTag: 'port-napp', aggregateHash: 'a'.repeat(64) };
@@ -327,37 +326,35 @@ describe('nested-context tripwire', () => {
     bridge.destroy();
   });
 
-  it('treats an observed frame with no options as locked: the lock is on by default', () => {
-    const { bridge, windowId, frame, revocations, setChildren } = lockedSetup(undefined);
-    setChildren(1);
-    frame.dispatchEvent(new Event('load'));
-    expect(revocations).toEqual([expect.objectContaining({ windowId, reason: 'nested-context' })]);
-    bridge.destroy();
-  });
+  it.each([['no options', undefined], ['lock off (ignored)', false]] as const)(
+    'trips for every napplet that holds a child frame, whatever the option (%s): NIP-5D requires detection',
+    (_label, lock) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { bridge, windowId, frame, revocations, setChildren } = lockedSetup(lock);
+      setChildren(1);
+      frame.dispatchEvent(new Event('load'));
+      expect(revocations).toEqual([expect.objectContaining({ windowId, reason: 'nested-context' })]);
+      const ignored = (): string[] => warn.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('KEHTO_OBSERVE_FRAME_LOCK_IGNORED'));
+      if (lock === false) {
+        // The retired opt-out is named, actionable, and warned once per page.
+        bridge.observeFrame(new EventTarget() as unknown as HTMLIFrameElement, 'another', { nestedContextLock: false });
+        expect(ignored()).toEqual([expect.stringMatching(/^\[KEHTO_OBSERVE_FRAME_LOCK_IGNORED\] observeFrame\(\{ nestedContextLock: false \}\) is ignored: .*Drop the option/)]);
+      } else {
+        expect(ignored()).toEqual([]);
+      }
+      bridge.destroy();
+      warn.mockRestore();
+    },
+  );
 
-  it('never trips when the host opts out (lock off)', async () => {
-    const { bridge, napplet, frame, revocations, setChildren } = lockedSetup(false);
-    setChildren(1);
+  it('does not trip a napplet without a child frame', async () => {
+    const { bridge, napplet, frame, revocations, setChildren } = lockedSetup(undefined);
+    setChildren(0);
     frame.dispatchEvent(new Event('load'));
     napplet.postMessage({ type: 'shell.ready' });
     await flush();
     expect(revocations).toEqual([]);
     bridge.destroy();
     napplet.close();
-  });
-
-  it('keeps an admission opt-out when the host later observes the frame without options', async () => {
-    const context = setup();
-    setNestedContextLocked(context.windowId, false);
-    const frame = new EventTarget();
-    context.bridge.observeFrame(frame as unknown as HTMLIFrameElement, context.windowId);
-    context.hello();
-    (context.win as unknown as { length: number }).length = 1;
-    frame.dispatchEvent(new Event('load'));
-    context.napplet.postMessage({ type: 'shell.ready' });
-    await flush();
-    expect(context.revocations).toEqual([]);
-    context.bridge.destroy();
-    context.napplet.close();
   });
 });

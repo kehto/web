@@ -6,7 +6,6 @@ import { renderNappletNamespacePrelude, type NappletNamespacePreludeOptions } fr
 import { nappletMarkupHasFrame } from './napplet-frame-scan.js';
 import { nappletMarkupHasResourceHint } from './napplet-hint-scan.js';
 import { resolveNappletRealmLocks, warnNappletRealmLockOptOut } from './napplet-realm-lock-defaults.js';
-import { setNestedContextLocked } from './nested-context-tripwire.js';
 
 /** A required interface conflicts with direct browser authority. */
 export interface BrowserAdmissionOmission {
@@ -157,7 +156,6 @@ export async function admitBrowserDocument(request: BrowserAdmissionRequest): Pr
       : domains.includes('resource') ? 'mediated-resource' : 'isolated';
     const approvedCsp = buildApprovedNappletCsp({ mode, remoteSources: remote.sources, baseOrigin: request.baseOrigin });
     const lockRealm = locks.nestedContextLock || locks.resourceHintLock;
-    setNestedContextLocked(entry.windowId, locks.nestedContextLock);
     const csp = lockRealm ? `${approvedCsp}; ${TRUSTED_TYPES_DIRECTIVES}` : approvedCsp;
     const compat = request.compat ? { compat: request.compat } : {};
     const srcdoc = insertNappletHead(request.verifiedHtml,

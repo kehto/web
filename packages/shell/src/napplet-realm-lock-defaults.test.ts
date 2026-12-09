@@ -47,10 +47,10 @@ describe('realm locks are on by default (KEHTO_REALM_LOCK_OPT_OUT)', () => {
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(new RegExp(`^\\[${REALM_LOCK_OPT_OUT_WARNING_ID}\\] SECURITY: experimental\\.nestedContextLock is turned off`));
     expect(lines[0]).toContain('NOT isolated');
-    expect(lines[0]).toContain('Remove "nestedContextLock: false" to restore the default');
+    expect(lines[0]).toContain('Set experimental.nestedContextLock to true (or leave it out; Paja: --nested-context-lock on) to restore the default');
     expect(lines[0]).toContain('Warned once per lock per page');
     expect(lines[1]).toMatch(/experimental\.resourceHintLock is turned off/);
-    expect(lines[1]).toContain('Remove "resourceHintLock: false"');
+    expect(lines[1]).toContain('Set experimental.resourceHintLock to true');
   });
 
   it('warns only for the lock that was turned off', () => {

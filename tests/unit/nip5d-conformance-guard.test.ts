@@ -263,6 +263,11 @@ describe('NIP-5D conformance static guards', () => {
     expect(prelude).toContain("experimental?.nestedContextLock === true ? nappletFrameLock.toString() : null");
     expect(paja).toContain('config.experimental?.nestedContextLock');
     expect(paja).toContain('?? DEFAULT_NESTED_CONTEXT_LOCK_SETTING;');
+    // NIP-5D (nips#2303 at a3b2cfbe) makes the child-context tripwire a MUST: it runs for every napplet, so a
+    // lock opt-out lifts only prevention.
+    const transport = removeComments(readRepoFile('packages/shell/src/nip5d-transport.ts'));
+    expect(transport).toContain('return hasNestedContext(win);');
+    expect(transport).not.toContain('isNestedContextLocked');
     // Development targets run under the same default as resolved napplets.
     expect(paja).toContain('assertNappletHasNoFrame(fetched.html);');
     expect(policy).toContain('### Nested browsing contexts');

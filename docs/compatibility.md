@@ -859,10 +859,13 @@ Paja (`--nested-context-lock` defaults to `on`, not `auto`). The old unlocked
 behavior is retained as an explicit opt-out:
 
 - `@kehto/shell`: a flag set to `false`. Old behavior: an omitted flag meant
-  off. Replacement: omit the flag (or pass `true`). `observeFrame` without an
-  option now counts the frame as locked unless admission recorded an opt-out;
-  hosts that prepare an opted-out `srcdoc` themselves pass
-  `{ nestedContextLock: false }` there too.
+  off. Replacement: omit the flag (or pass `true`). The opt-out lifts only the
+  prevention (Trusted Types CSP, prelude locks, byte scans), the NIP-5D SHOULD.
+  The nested-context tripwire is the NIP-5D MUST (nostr-protocol/nips#2303 at
+  `a3b2cfbe`), so it now runs for every observed frame.
+  `NappletFrameObservation.nestedContextLock` (shipped) is deprecated and
+  ignored; passing `false` logs `[KEHTO_OBSERVE_FRAME_LOCK_IGNORED]` once per
+  page (`nip5d-transport.ts`, `warnIgnoredObservationOptOut`).
 - Paja: `off` or `auto` from the CLI, the config file or the Security sidebar.
 
 Warning sites: `packages/shell/src/napplet-realm-lock-defaults.ts`
@@ -879,8 +882,8 @@ Regression tests: `packages/shell/src/napplet-realm-lock-defaults.test.ts`
 (resolver, default-on srcdoc, byte scans, identifier, actionable text,
 once-per-lock frequency, no napplet content), `browser-admission.test.ts`
 (default lock, quiet default, warned opt-out, static markup refused),
-`nip5d-port-binding.test.ts` (observeFrame default, explicit opt-out, admission
-opt-out kept), `packages/paja/src/options.test.ts` and `cli.test.ts` (default
+`nip5d-port-binding.test.ts` (tripwire with no option and with the ignored
+`false`, its once-per-page warning, no trip without a child), `packages/paja/src/options.test.ts` and `cli.test.ts` (default
 `on`, stderr warning only for `off`/`auto`), `browser-security-settings.test.ts`
 (effective setting), `browser-target-frame.test.ts` (locked by default, opt-out
 loads unlocked), `tests/unit/nip5d-conformance-guard.test.ts` (static guard) and
@@ -893,6 +896,23 @@ frame or a `dns-prefetch` / `preconnect` / `prerender` link is refused, and one
 that registers its own `default` Trusted Types policy collides (see
 `NIP5D_TRUSTED_TYPES_REQUIRED`). Breaking 0.x minor for `@kehto/shell` and
 `@kehto/paja`.
+
+Diagnostic and coverage limits:
+
+- Hosts without a `DOMParser` (Node, workers) scan with the conservative lexical
+  backstop, so default `prepareNappletSrcdoc` there refuses a bundle that merely
+  mentions a frame or hint tag in a script string. Browser hosts parse
+  accurately. Prepare the srcdoc in a browser realm, or opt out for a trusted
+  bundle.
+- The low-level renderers (`renderNappletNamespacePrelude`,
+  `injectNappletNamespacePrelude`, `renderNappletCspMeta`, `buildNappletCsp`)
+  stay literal: an omitted flag means off there. Only the host entry points
+  apply the default, so a host composing its own srcdoc from them is not locked
+  and gets no warning; use `prepareNappletSrcdoc` or `admitBrowserDocument`.
+- A frame loaded by URL (`iframe.src`) carries no in-realm lock; `observeFrame`
+  still applies the nested-context tripwire.
+- `NappletFrameObservation.nestedContextLock: true` is harmless and not warned:
+  it asks for what now always happens.
 
 Reason for retention: some napplets cannot run under Trusted Types (Angular, or
 a napplet that legitimately ships a hint link), and a host that fully trusts one

@@ -6,11 +6,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import { startPajaServer, type PajaServer } from '../../packages/paja/dist/index.js';
 import { nappletFrame, openFlowTarget, startFlowTarget, type FlowTarget } from './helpers/paja-flows.js';
+import { installPajaApprovalDriver } from './paja-approval-driver.js';
 
 type LockSetting = 'on' | 'off' | 'auto' | undefined;
 
-async function start(setting: LockSetting): Promise<{ target: FlowTarget; runtime: PajaServer }> {
-  const target = await startFlowTarget([]);
+async function start(setting: LockSetting, domains: readonly string[] = []): Promise<{ target: FlowTarget; runtime: PajaServer }> {
+  const target = await startFlowTarget(domains);
   const runtime = await startPajaServer({
     options: {
       targetUrl: target.url,
@@ -75,15 +76,15 @@ test('locks every napplet by default, quietly', async ({ page }, testInfo) => {
   }
 });
 
-test('opting out shows a strong warning in the sidebar and console, and the napplet is unlocked', async ({ page }, testInfo) => {
+test('opting out shows a strong warning, lifts the in-realm lock, and the NIP-5D tripwire still revokes a child frame', async ({ page }, testInfo) => {
   const warnings: string[] = [];
   page.on('console', (message) => { if (message.type() === 'warning') warnings.push(message.text()); });
-  const { target, runtime } = await start('off');
+  const { target, runtime } = await start('off', ['storage']);
   try {
+    await installPajaApprovalDriver(page);
     await page.setViewportSize({ width: 1280, height: 900 });
     await openFlowTarget(page, runtime);
     expect(await nappletSrcdoc(page)).not.toContain('trusted-types');
-    expect(await tryCreateIframe(page)).toMatch(/^iframe created/);
     await expect(page.locator('#paja-nested-context-lock option[value=""]')).toHaveText('Host default (off)');
     const banner = page.locator('#paja-nested-context-lock-warning');
     await expect(banner).toBeVisible();
@@ -92,6 +93,15 @@ test('opting out shows a strong warning in the sidebar and console, and the napp
     expect(warnings.some((line) => line.startsWith('[KEHTO_PAJA_FRAME_LOCK_WEAKENED] SECURITY WARNING'))).toBe(true);
     expect(warnings.some((line) => line.startsWith('[KEHTO_REALM_LOCK_OPT_OUT] SECURITY: experimental.nestedContextLock is turned off'))).toBe(true);
     await captureSecurity(page, 'opted-out', testInfo);
+    // Prevention is off, so napplet script can mint a child; detection is a NIP-5D MUST and stays on, so the next
+    // envelope from the napplet's port revokes it (nostr-protocol/nips#2303 at a3b2cfbe).
+    expect(await tryCreateIframe(page)).toMatch(/^iframe created/);
+    await nappletFrame(page).locator('body').evaluate(() => {
+      void (window as unknown as { napplet: { storage: { getItem(key: string): Promise<unknown> } } }).napplet.storage.getItem('probe').catch(() => undefined);
+    }).catch(() => undefined);
+    await expect.poll(() => page.evaluate(() => (window.__KEHTO_PAJA__?.getState().messageLog ?? [])
+      .filter((entry) => entry.type === 'paja.napplet.revoked')
+      .map((entry) => /"reason":"([a-z-]+)"/.exec(String(entry.preview))?.[1] ?? 'unknown'))).toContain('nested-context');
   } finally {
     await runtime.close();
     await target.close();

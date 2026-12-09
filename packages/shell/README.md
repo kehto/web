@@ -445,10 +445,10 @@ namespace-prefixed frame and link tags, and inspect `DOMParser` results, which
 otherwise mint frames past the nested-context lock through XSLT or XML parsing
 (prefixes, DTD entities). Under the nested-context
 lock the bridge revokes a napplet whose Window holds a child frame
-(`nested-context`). An observed frame counts as locked unless admission
-recorded an opt-out; hosts that prepare an opted-out `srcdoc` themselves pass
-`observeFrame(frame, windowId, { nestedContextLock: false })`
-(`NappletFrameObservation`). See the
+(`nested-context`) for every observed frame, whatever the locks say: NIP-5D
+([nips#2303 at `a3b2cfbe`](https://github.com/nostr-protocol/nips/pull/2303))
+requires that detection, so an opt-out lifts only the prevention.
+`NappletFrameObservation.nestedContextLock` is deprecated and ignored. See the
 [NIP-5D conformance policy](https://github.com/kehto/web/blob/main/docs/policies/NIP-5D-CONFORMANCE.md#resource-hints).
 
 ## GAMEPAD integration

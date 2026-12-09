@@ -79,9 +79,9 @@ const unlocked = prepareNappletSrcdoc(verifiedHtml, {
 While a lock is on, `prepareNappletSrcdoc` and `admitBrowserDocument` scan the
 verified bytes themselves (`assertNappletHasNoFrame`,
 `assertNappletHasNoResourceHint`); call those first if you want the error before
-any other work. `bridge.observeFrame` treats a frame as locked unless admission
-recorded an opt-out, so hosts that prepare an opted-out srcdoc themselves also
-pass `{ nestedContextLock: false }` there.
+any other work. Opting out lifts only the prevention: `bridge.observeFrame`
+always revokes a napplet that holds a child frame, because NIP-5D requires that
+detection (nostr-protocol/nips#2303 at `a3b2cfbe`).
 
 ### In Paja (developers)
 

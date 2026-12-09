@@ -23,7 +23,7 @@ export interface ResolvedNappletRealmLocks {
 type RealmLockName = keyof ResolvedNappletRealmLocks;
 
 const LOST_PROTECTION: Readonly<Record<RealmLockName, string>> = {
-  nestedContextLock: 'it can now create iframes, whose fresh realms escape the napplet CSP and the capability sweep (a live RTCPeerConnection included), and exfiltrate private data',
+  nestedContextLock: 'nothing prevents it creating iframes, whose fresh realms escape the napplet CSP and the capability sweep (a live RTCPeerConnection included); the shell revokes a napplet only after it sees a child, which has already run and may already have exfiltrated private data',
   resourceHintLock: 'it can now add <link rel="dns-prefetch" | "preconnect" | "prerender">, which browsers act on outside the napplet CSP, and leak data in a host name or URL',
 };
 
@@ -67,7 +67,7 @@ export function warnNappletRealmLockOptOut(
   for (const name of Object.keys(LOST_PROTECTION) as RealmLockName[]) {
     if (locks[name] || warned.has(name)) continue;
     warned.add(name);
-    warn(`[${REALM_LOCK_OPT_OUT_WARNING_ID}] SECURITY: experimental.${name} is turned off, so this napplet is NOT isolated: ${LOST_PROTECTION[name]}. Only do this for a napplet you fully trust. Remove "${name}: false" to restore the default. Warned once per lock per page; see docs/compatibility.md.`);
+    warn(`[${REALM_LOCK_OPT_OUT_WARNING_ID}] SECURITY: experimental.${name} is turned off, so this napplet is NOT isolated: ${LOST_PROTECTION[name]}. Only do this for a napplet you fully trust. Set experimental.${name} to true (or leave it out; Paja: --nested-context-lock on) to restore the default. Warned once per lock per page; see docs/compatibility.md.`);
   }
 }
 

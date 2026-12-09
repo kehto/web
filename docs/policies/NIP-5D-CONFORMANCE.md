@@ -197,7 +197,10 @@ iframe) and the prelude unit tests in
 
 ### Nested browsing contexts
 
-Spec-gap decision (defense-in-depth beyond the current NIP-5D text).
+Conformance, checked against nostr-protocol/nips#2303 at `a3b2cfbe`: a napplet
+MUST NOT create a child browsing context; a shell MUST treat one as replacement
+(the tripwire below, always on) and SHOULD refuse frame markup and prevent
+scripted creation (the lock, this section).
 **On by default** in `prepareNappletSrcdoc`, `admitBrowserDocument`,
 `observeFrame` and Paja, via the experimental namespace flag
 `experimental.nestedContextLock` (see [Experimental namespace](./EXPERIMENTAL.md)).
@@ -266,15 +269,14 @@ this enumeration is an argument, not a proof: its residual is a browser
 implementation bug *or a platform element source the enumeration has not
 named*, which is why the tripwire below exists.
 
-**Tripwire backstop.** Under the lock a napplet has no legitimate child frame,
-so the shell revokes the binding (`NappletRevocationReason` `nested-context`)
-when the napplet Window reports `length > 0`. The check runs on events the
-transport already handles, the frame's `load` and each envelope from the bound
-port, so there is no polling, and it never runs for napplets a host opted out.
-`admitBrowserDocument` records its decision itself; `observeFrame` treats a frame
-as locked unless admission recorded an opt-out, so hosts that call
-`prepareNappletSrcdoc` with the lock off also pass
-`bridge.observeFrame(frame, windowId, { nestedContextLock: false })`. Detection,
+**Tripwire.** NIP-5D (nostr-protocol/nips#2303 at `a3b2cfbe`) says a napplet
+MUST NOT create a child browsing context and a shell MUST treat one as evidence
+of replacement, so the shell revokes the binding (`NappletRevocationReason`
+`nested-context`) whenever the napplet Window reports `length > 0`, for every
+napplet, locked or not. The check runs on events the transport already handles,
+the frame's `load` and each envelope from the bound port, so there is no
+polling. A host cannot turn it off: `observeFrame`'s `nestedContextLock` option
+is deprecated and ignored (`KEHTO_OBSERVE_FRAME_LOCK_IGNORED`). Detection,
 not prevention: a child created and removed between two of those events goes
 unseen, and one that is seen has already run once.
 
@@ -313,7 +315,7 @@ under the lock; the native `createPolicy` stays out of reach), the prelude unit 
 
 Spec-gap decision (defense-in-depth beyond the current NIP-5D text, which says
 nothing about resource hints; checked against nostr-protocol/nips#2303 at
-`f60550c`). **On by default**, via `experimental.resourceHintLock`; setting it
+`a3b2cfbe`). **On by default**, via `experimental.resourceHintLock`; setting it
 to `false` logs the same `[KEHTO_REALM_LOCK_OPT_OUT]` warning.
 
 CSP3 (w3c/webappsec-csp editor's draft at `e3461f7`) gives `prefetch` and
