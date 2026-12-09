@@ -1,5 +1,14 @@
 # @kehto/conformance
 
+## 0.2.2
+
+### Patch Changes
+
+- 006a8dc: The legacy-firewall reference gate now applies the same default-on realm locks (Trusted Types CSP and prelude locks) as canonical admission, so both shell variants run probes under the napplet iframe security policy.
+- Updated dependencies [006a8dc]
+- Updated dependencies [006a8dc]
+  - @kehto/shell@0.38.0
+
 ## 0.2.1
 
 ### Patch Changes
