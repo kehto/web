@@ -166,11 +166,6 @@ function observeFrameLoads(
   return () => frame.removeEventListener('load', onLoad);
 }
 
-/** Tripwire backstop for the nested-context lock: a locked napplet Window that holds a child frame. */
-function tripsNestedContext(win: Window | null): boolean {
-  return hasNestedContext(win);
-}
-
 /**
  * Why a window-level message must revoke instead of binding a port, or null for a valid first hello.
  * NIP-5D: `napplet.hello` is the only window-level message a napplet sends, once, with exactly one port.
@@ -238,7 +233,7 @@ function observeNappletFrame(
   warnIgnoredObservationOptOut(observation);
   const stopLoads = observeFrameLoads(frame, () => revoke('second-load'));
   const onLoad = (): void => {
-    if (tripsNestedContext(originRegistry.getIframeWindow(windowId))) revoke('nested-context');
+    if (hasNestedContext(originRegistry.getIframeWindow(windowId))) revoke('nested-context');
   };
   frame.addEventListener('load', onLoad);
   return () => {
@@ -384,7 +379,7 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     const isCurrent = (): boolean => currentBinding(windowId) === binding;
     port.onmessage = (portEvent: MessageEvent) => {
       if (!isCurrent()) return;
-      if (tripsNestedContext(binding.sourceWindow)) revokeNapplet(windowId, 'nested-context');
+      if (hasNestedContext(binding.sourceWindow)) revokeNapplet(windowId, 'nested-context');
       else dispatchEnvelope(windowId, binding, portEvent.data);
     };
     // A host that already unregistered the window closed this port itself;
