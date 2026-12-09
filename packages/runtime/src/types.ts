@@ -460,6 +460,11 @@ export interface AclEntryExternal {
   capabilities: Capability[];
   blocked: boolean;
   stateQuota?: number;
+  /**
+   * Explicit experimental extension decisions (`x-<domain>:<action>` → granted).
+   * Absent capabilities follow the default policy.
+   */
+  extensions?: Record<string, boolean>;
 }
 
 /**

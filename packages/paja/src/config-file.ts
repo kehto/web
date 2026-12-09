@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, isAbsolute, resolve } from 'node:path';
+
+import { rebasePajaExtensions } from './extensions.js';
 
 import type { PajaRawOptions } from './options.js';
 import type { PajaSimulationRawOptions } from './simulation.js';
@@ -28,7 +30,11 @@ export function loadPajaConfigFile(configPath: string): PajaRawOptions {
     throw new PajaSimulationError('simulation.firewall was removed; approve exact scopes in Paja Firewall grants.');
   }
 
-  return parsed as PajaRawOptions;
+  const raw = parsed as PajaRawOptions;
+  // Extension module paths are relative to the config file, not the cwd.
+  const extensions = rebasePajaExtensions(raw.extensions, (modulePath) =>
+    isAbsolute(modulePath) ? modulePath : resolve(dirname(resolved), modulePath));
+  return extensions ? { ...raw, extensions } : raw;
 }
 
 /**
@@ -62,6 +68,7 @@ export function mergePajaRawOptions(
     configPath: override.configPath ?? base.configPath,
     experimental: override.experimental ?? base.experimental,
     simulation: mergeSimulationOptions(base.simulation, override.simulation),
+    ...(override.extensions ?? base.extensions ? { extensions: override.extensions ?? base.extensions } : {}),
     ...(base.settings || override.settings ? { settings: { ...base.settings, ...override.settings } } : {}),
   };
 }

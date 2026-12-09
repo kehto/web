@@ -1,5 +1,6 @@
 import type { NappletMessage } from '@napplet/core';
 import type { Capability } from '@kehto/acl/capabilities';
+import type { ExtensionCapability } from '@kehto/acl';
 import type { PermissionRequirement } from '@kehto/firewall';
 import type { ApprovalFailure, ApprovalOutcome, ApprovalSignal } from './approval-coordinator.js';
 import type { ServiceDescriptor } from './types.js';
@@ -76,7 +77,7 @@ export interface ServiceRuntimeContext {
    * @param capability - Capability to check for that source.
    * @returns `true` when the live source currently holds the grant.
    */
-  hasCapability(windowId: string, capability: Capability): boolean;
+  hasCapability(windowId: string, capability: Capability | ExtensionCapability): boolean;
   /**
    * Send a runtime-originated message after current recipient policy checks.
    *
@@ -128,7 +129,11 @@ export interface ServiceHandler {
   /**
    * Explicit inbound types for a domain outside the built-in dispatcher.
    * Each own key is an exact `domain.action` type; its value is an existing
-   * ACL capability or explicit `null` for no additional capability requirement.
+   * ACL capability, an `x-<domain>:<action>` extension capability owned by the
+   * same `x-` domain, or explicit `null` for no additional capability requirement.
+   * `x-` domains accept only their own capabilities or `null`. Their reply is
+   * exactly one `<type>.result` (carry errors inside it); `.error` envelopes and
+   * repeated sends are dropped, so use `pushCapabilities` for anything else.
    * Omission keeps non-built-in services attachment-only. Built-in NAP routes
    * ignore this map and retain their canonical capability mapping.
    *
@@ -137,13 +142,20 @@ export interface ServiceHandler {
    * neither injects a namespace binding nor grants any capability. The handler
    * owns payload validation and its extension's response contract.
    */
-  messageCapabilities?: Readonly<Record<string, Capability | null>>;
+  messageCapabilities?: Readonly<Record<string, Capability | ExtensionCapability | null>>;
   /**
    * Shell -> napplet push types for a custom domain: exact type -> recipient ACL
-   * capability or explicit `null`. `sendToEligibleNapplet` delivers declared types
-   * to live, unblocked, `isDomainAllowed`-granted sources; built-ins keep their map.
+   * capability or explicit `null`. `sendToEligibleNapplet` delivers declared
+   * types to live, unblocked, `isDomainAllowed`-granted sources whose current
+   * grant holds the capability. Built-in domains keep their canonical map.
+   *
+   * For an experimental `x-` domain each key must be in the handler's own
+   * domain and each value an own-domain `x-<domain>:<action>` capability or
+   * `null`; the push goes only through this handler's own context. Pushes are
+   * host-initiated: they run no approval prompt, rate budget or legacy firewall
+   * evaluation. Undeclared types and other handlers' `x-` domains are never pushed.
    */
-  pushCapabilities?: Readonly<Record<string, Capability | null>>;
+  pushCapabilities?: Readonly<Record<string, Capability | ExtensionCapability | null>>;
   /**
    * Attach this handler to one runtime instance.
    *
@@ -175,5 +187,5 @@ export interface ServiceHandler {
    */
   onWindowDestroyed?(windowId: string): void;
   /** Revoke live output when this endpoint loses a capability or is blocked. */
-  onCapabilityRevoked?(windowId: string, capability: Capability | null): void;
+  onCapabilityRevoked?(windowId: string, capability: Capability | ExtensionCapability | null): void;
 }

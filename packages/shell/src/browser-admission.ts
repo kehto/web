@@ -36,6 +36,11 @@ export interface BrowserAdmissionRequest {
   readonly experimental?: NappletNamespacePreludeOptions['experimental'];
   /** Compatibility layers to keep for this napplet; each is on unless `false`. */
   readonly compat?: NappletNamespacePreludeOptions['compat'];
+  /**
+   * Experimental `x-` domain bindings (see `getShellExtensionBindings`). Only
+   * bindings for admitted domains are rendered, in the host-owned prelude.
+   */
+  readonly extensions?: NappletNamespacePreludeOptions['extensions'];
   /** True only while this exact frame generation remains the active source. */
   readonly isCurrentSource: () => boolean;
   /** Navigation, closure, or replacement cancellation. */
@@ -151,8 +156,9 @@ export async function admitBrowserDocument(request: BrowserAdmissionRequest): Pr
     setNestedContextLocked(entry.windowId, request.experimental?.nestedContextLock === true);
     const csp = lockRealm ? `${approvedCsp}; ${TRUSTED_TYPES_DIRECTIVES}` : approvedCsp;
     const compat = request.compat ? { compat: request.compat } : {};
+    const extensions = request.extensions ? { extensions: request.extensions } : {};
     const srcdoc = insertNappletHead(request.verifiedHtml,
-      cspMeta(csp) + renderNappletNamespacePrelude({ domains, ...(lockRealm ? { experimental: request.experimental } : {}), ...compat }));
+      cspMeta(csp) + renderNappletNamespacePrelude({ domains, ...(lockRealm ? { experimental: request.experimental } : {}), ...compat, ...extensions }));
     unsubscribe = permissions.subscribeInvalidation(() => {
       if (!permissions.isAdmissionCurrent(entry.windowId, admission) || !request.isCurrentSource()) retire();
     });

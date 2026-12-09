@@ -62,6 +62,7 @@ pnpm add @kehto/runtime @kehto/acl @napplet/core @napplet/nap
 | Session and manifests | `createSessionRegistry`, `createNappKeyRegistry`, `createManifestCache`, `SessionRegistry`, `NappKeyRegistry`, `ManifestCache` |
 | State and replay | `createAclState`, `handleStorageNap`, `cleanupNappState`, `createReplayDetector`, `createEventBuffer`, `matchesFilter`, `matchesAnyFilter`, `RING_BUFFER_SIZE` |
 | Service dispatch | `routeServiceMessage`, `notifyServiceWindowDestroyed`, `ServiceHandler`, `ServiceRegistry`, `ServiceInfo` |
+| Experimental extensions | `AclCapability`, `ExtensionCapability`, `ServiceHandler.pushCapabilities`, `EXTENSION_DOMAIN_PREFIX`, `RESERVED_NAP_DOMAINS`, `isExtensionDomain`, `isExtensionCapability`, `validateExtensionDomain`, `validateExtensionCapability` |
 | Unrecognized types | `createUnrecognizedTypeDiagnostic`, `KEHTO_UNRECOGNIZED_MESSAGE_TYPE`, `UNRECOGNIZED_TYPE_WARNING_LIMIT`, `IgnoreUnrecognizedType`, `UnrecognizedTypeDiagnosticOptions` |
 | Re-exports | `Capability`, `ALL_CAPABILITIES`, `ServiceDescriptor` |
 
@@ -200,6 +201,16 @@ owns the extension's protocol and, for browsers, its pre-execution binding.
 `routeServiceMessage` bypasses policy and must not handle untrusted ingress.
 See [Register a service](/how-tos/register-service#domains-outside-the-built-in-dispatcher)
 for examples, lifecycle rules, and specification bounds.
+
+### Experimental x- domains
+
+For `x-` domains, `messageCapabilities` may also name the domain's own
+`x-<domain>:<action>` capabilities. `pushCapabilities` declares host-initiated
+types, which the handler sends through its own `sendToEligibleNapplet` after
+the session, domain-grant, block and ACL checks. Pushes are host-initiated, like every custom-domain push: they run no approval prompt, rate budget or legacy firewall evaluation, and a revoked permission invalidates the source instead. With `RuntimeAdapter.permissions`, an `x-` request is approved as an interface grant on its own domain, and an `x-` handler's `authorizeOperation` covers only its own domain on windows granted to it. An `x-` reply is
+exactly one `<type>.result`, with errors carried inside it. Each attached
+handler receives its own scoped context. See
+[Build an experimental NAP](https://kehto.github.io/web/docs/how-tos/experimental-nap.html).
 
 ## API Reference
 

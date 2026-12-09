@@ -3,6 +3,7 @@ import {
   assertNappletHasNoFrame,
   assertNappletHasNoResourceHint,
   denyNappletControllerAccess,
+  getShellExtensionBindings,
   denyNappletReferrer,
   hasNappletFramePolicy,
   originRegistry,
@@ -183,6 +184,7 @@ export async function navigateFrame(
     recordPajaFrameDeclarations(frame, declarations.required, declarations.optional, !local || declared);
     return admitPajaFrame({
       frame, config, generation, runtime, identity, environment,
+      extensions: getShellExtensionBindings(adapter.extensions, environment.capabilities.domains),
       verifiedHtml: resolvedTarget.indexHtml,
       required: declarations.required,
       optional: local && !declared ? environment.capabilities.domains : declarations.optional,
@@ -212,6 +214,7 @@ export async function navigateFrame(
   recordPajaFrameDeclarations(frame, declarations.required, declarations.optional, declared);
   return admitPajaFrame({
     frame, config, generation, runtime, identity, environment,
+    extensions: getShellExtensionBindings(adapter.extensions, environment.capabilities.domains),
     verifiedHtml: isolated ? fetched.html : injectBaseHref(fetched.html, targetUrl.href),
     required: declarations.required,
     optional: declared ? declarations.optional : environment.capabilities.domains,
@@ -235,11 +238,13 @@ interface PajaFrameAdmission {
   readonly baseOrigin?: string;
   readonly experimental?: { readonly nestedContextLock?: boolean; readonly resourceHintLock?: boolean };
   readonly launch: PajaFrameLaunch;
+  /** Experimental `x-` bindings; only admitted domains reach the host-owned prelude. */
+  readonly extensions?: ReturnType<typeof getShellExtensionBindings>;
 }
 
 async function admitPajaFrame(options: PajaFrameAdmission): Promise<string | null> {
   const { frame, config, generation, runtime, identity, environment, verifiedHtml,
-    required, optional, remoteSources, baseOrigin, experimental, launch } = options;
+    required, optional, remoteSources, baseOrigin, experimental, launch, extensions } = options;
   const { windowId, isCurrent, onRegistered, signal, revokeNapplet } = launch;
   if (!identity.permissionPrincipal) throw new Error('Paja source has no trusted permission principal');
   const sourceWindowId = windowId ?? `${config.window.id}:${generation}`;
@@ -254,7 +259,7 @@ async function admitPajaFrame(options: PajaFrameAdmission): Promise<string | nul
     runtime, entry, verifiedHtml, available: environment.capabilities.domains,
     required, optional,
     remoteSources: remoteSources ?? (config.csp?.connectOrigins ?? []).map((origin) => ({ directive: 'connect-src' as const, origin })),
-    baseOrigin, experimental,
+    baseOrigin, experimental, extensions,
     isCurrentSource: current, signal,
     commit(srcdoc, admitted) {
       if (!current()) throw new Error('Paja source changed before admission commit');

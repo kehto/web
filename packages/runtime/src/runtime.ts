@@ -1,6 +1,6 @@
 
 import { createDispatch, type NappletMessage, type NostrEvent, type NapHandler, type NapDomain } from '@napplet/core';
-import { ALL_CAPABILITIES, type Capability } from '@kehto/acl/capabilities';
+import type { Capability } from '@kehto/acl/capabilities';
 import { permissionLimits } from '@kehto/firewall';
 import type { PermissionRequirement } from '@kehto/firewall';
 
@@ -9,13 +9,14 @@ import type {
   ServiceHandler, ServiceRegistry, ServiceInfo, ServiceRuntimeContext,
 } from './types.js';
 import { createServiceExtensionRouter } from './service-extensions.js';
+import { createServiceRuntimeContext } from './service-context.js';
 import { createWindowDestroyTracker, notifyServicePermissionRevoked, type WindowDestroyTracker } from './service-dispatch.js';
 import { createSessionRegistry, type SessionRegistry } from './session-registry.js';
-import { createAclState, type AclStateContainer } from './acl-state.js';
+import { createAclState, type AclCapability, type AclStateContainer } from './acl-state.js';
 import type { LegacyFirewallAdapter } from './legacy-firewall-adapter.js';
 import { createFirewallGate, createDenialResponse, createLegacyIgnoredWarning } from './legacy-firewall-gate.js';
 import { createPermissionRuntime, type RuntimePermissions } from './permission-runtime.js';
-import type { ApprovalSignal } from './approval-coordinator.js';
+import type { ApprovalOutcome, ApprovalSignal } from './approval-coordinator.js';
 import { createManifestCache, type ManifestCache } from './manifest-cache.js';
 import { createReplayDetector, type ReplayDetector } from './replay.js';
 import { createEventBuffer, RING_BUFFER_SIZE, type EventBuffer, type SubscriptionEntry } from './event-buffer.js';
@@ -363,80 +364,6 @@ function createInjectedEvent(hooks: RuntimeAdapter, topic: string, payload: unkn
   };
 }
 
-/**
- * Recipient capability for a shell -> napplet push into a custom domain, or
- * `undefined` when no authorized push route exists. Mirrors the inbound
- * extension router: the domain must be a registered service whose handler
- * declares the exact type in `pushCapabilities` with an existing capability
- * or an explicit `null`.
- */
-function resolveExtensionPushCapability(
-  domain: string,
-  type: string,
-  serviceRegistry: ServiceRegistry,
-  registeredServices: Map<string, ServiceInfo>,
-): Capability | null | undefined {
-  if (!/^[a-z][a-z0-9-]*$/.test(domain) || !Object.hasOwn(serviceRegistry, domain) || !registeredServices.has(domain)) {
-    return undefined;
-  }
-  const policies = serviceRegistry[domain].pushCapabilities;
-  if (!policies || !Object.hasOwn(policies, type)) return undefined;
-  const capability = policies[type];
-  if (capability !== null && !ALL_CAPABILITIES.includes(capability)) return undefined;
-  return capability;
-}
-
-function createServiceRuntimeContext(context: RuntimeInstanceContext): ServiceRuntimeContext {
-  const { aclState, builtInDomains, hooks, registeredServices, serviceRegistry, sessionRegistry } = context;
-  const isDomainAllowed = hooks.isDomainAllowed;
-  const sendToNapplet = hooks.sendToNapplet;
-  return Object.freeze({
-    resolveDTag(windowId: string): string | undefined {
-      return sessionRegistry.getEntryByWindowId(windowId)?.dTag;
-    },
-    listWindowIds(): readonly string[] {
-      return Object.freeze(
-        sessionRegistry.getAllEntries().map((entry) => entry.windowId),
-      );
-    },
-    hasCapability(windowId: string, capability: Capability): boolean {
-      const entry = sessionRegistry.getEntryByWindowId(windowId);
-      return !!entry && aclState.check('', entry.dTag, entry.aggregateHash, capability);
-    },
-    sendToEligibleNapplet(windowId: string, message: NappletMessage): boolean {
-      const entry = sessionRegistry.getEntryByWindowId(windowId);
-      if (!entry || typeof message.type !== 'string') return false;
-      const dotIndex = message.type.indexOf('.');
-      if (dotIndex <= 0) return false;
-      const domain = message.type.slice(0, dotIndex);
-      try {
-        if (!builtInDomains.has(domain)) {
-          // Custom-domain pushes need the same explicit host grant as inbound
-          // extension routing; an absent hook never means permission-free.
-          if (hooks.isDomainAllowed?.(windowId, domain) !== true) return false;
-          const capability = resolveExtensionPushCapability(domain, message.type, serviceRegistry, registeredServices);
-          if (capability === undefined || aclState.isBlocked('', entry.dTag, entry.aggregateHash)) return false;
-          if (capability !== null && !aclState.check('', entry.dTag, entry.aggregateHash, capability)) return false;
-          sendToNapplet(windowId, message);
-          return true;
-        }
-        if (isDomainAllowed && !isDomainAllowed(windowId, domain)) return false;
-        const { recipientCap } = resolveCapabilitiesNap(message);
-        // NAP-GAMEPAD requires source/domain isolation; its ACL checks are optional.
-        // Do not fabricate a gamepad:read capability absent from the proposal.
-        if (!recipientCap && message.type !== 'gamepad.state') return false;
-        if (recipientCap && !aclState.check('', entry.dTag, entry.aggregateHash, recipientCap as Capability)) {
-          return false;
-        }
-        sendToNapplet(windowId, message);
-        return true;
-      } catch {
-        return false;
-      }
-    },
-  });
-}
-
 function createRuntimeInstance(context: RuntimeInstanceContext): Runtime {
   const {
     aclState, firewallState, eventBuffer, hooks, incRuntime, manifestCache, registeredServices,
@@ -445,16 +372,23 @@ function createRuntimeInstance(context: RuntimeInstanceContext): Runtime {
   const undeclaredServiceConsents = new Set<string>();
   const attachedServices = new Map<string, ServiceHandler>();
   const serviceLifetimes = new Map<string, object>();
-  const serviceContext = createServiceRuntimeContext(context);
 
   function attachService(name: string, handler: ServiceHandler): void {
     attachedServices.set(name, handler);
     const lifetime = {};
     serviceLifetimes.set(name, lifetime);
+    const serviceContext = createServiceRuntimeContext(context, name, handler);
+    // An x- handler authorizes only on windows its context can see, and only for
+    // its own domain; it cannot ask for another domain's grants.
+    const scoped = name.startsWith('x-');
     const boundContext: ServiceRuntimeContext = context.permissions ? Object.freeze({ ...serviceContext,
       maxPermissionRequirements: permissionLimits(hooks.permissions).maxRequirements,
       authorizeOperation<T>(windowId: string, operation: string, requirements: readonly PermissionRequirement[],
-        execute: (signal: ApprovalSignal) => T | Promise<T>, signal?: ApprovalSignal) {
+        execute: (signal: ApprovalSignal) => T | Promise<T>, signal?: ApprovalSignal): Promise<ApprovalOutcome<T>> {
+        if (scoped && (serviceContext.resolveDTag(windowId) === undefined
+          || !Array.isArray(requirements) || requirements.some((item) => item?.domain !== name))) {
+          return Promise.resolve({ status: 'denied' });
+        }
         return context.permissions!.run(windowId, operation, requirements, () => serviceLifetimes.get(name) === lifetime, execute, 'operation', signal);
       },
     }) : serviceContext;
@@ -578,6 +512,14 @@ function createRuntimePermissions(
   });
 }
 
+/** Tell services a capability (or, with `null`, everything) was revoked; x- services hear only blocks and their own capabilities. */
+function notifyCapabilityRevoked(serviceRegistry: ServiceRegistry, windowId: string, capability: AclCapability | null): void {
+  for (const [serviceName, service] of Object.entries(serviceRegistry)) {
+    if (serviceName.startsWith('x-') && capability !== null && !capability.startsWith(`${serviceName}:`)) continue;
+    service.onCapabilityRevoked?.(windowId, capability);
+  }
+}
+
 /**
  * Create a runtime instance with dependency injection via hooks.
  *
@@ -620,9 +562,7 @@ export function createRuntime(hooks: RuntimeAdapter): Runtime {
     for (const entry of sessionRegistry.getAllEntries()) {
       if (entry.dTag === mutation.dTag && entry.aggregateHash === mutation.aggregateHash) {
         permissions?.cancelWindow(entry.windowId);
-        for (const service of Object.values(serviceRegistry)) {
-          service.onCapabilityRevoked?.(entry.windowId, mutation.type === 'block' ? null : mutation.capability);
-        }
+        notifyCapabilityRevoked(serviceRegistry, entry.windowId, mutation.type === 'block' ? null : mutation.capability);
         if (mutation.type === 'block' || mutation.capability === 'relay:read') {
           revokeRelaySubscriptions({ hooks, serviceRegistry, subscriptions }, entry.windowId);
           incRuntime?.revokeWindow(entry.windowId);

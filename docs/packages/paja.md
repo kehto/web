@@ -64,7 +64,8 @@ app package's development scripts.
 | Host page | `renderPajaHtml`, bundled `/__kehto/browser-host.js` runtime bootstrap |
 | Runtime pointers | `decodePajaPointer`, `resolvePajaPointer`, `findPajaPointerReplacements`, `PajaPointerNotFoundError`, `PajaRelayUnreachableError`, `injectPajaRuntimeCsp`, `PAJA_NAPPLET_MANIFEST_KIND`, `PAJA_NAPPLET_MANIFEST_KINDS` |
 | Local files | `createPajaLocalTarget`, `isPajaLocalTarget`, `isPajaLocalHtmlFile`, `readNappletIdMeta`, `findRelativeAssetReferences`, `PAJA_LOCAL_SINGLE_FILE_HINT`, `PajaLocalTarget`, `PajaLocalFileInput`, `PajaRuntimeTarget` |
-| Parity metadata | `PAJA_UPSTREAM_WEB_DOMAINS`, `PAJA_ADVERTISED_DOMAINS`, `PAJA_HANDSHAKE_DOMAINS`, `PAJA_COMPATIBILITY_ALIASES`, `PAJA_REQUIRED_SERVICES`, `getMissingAdvertisedDomains`, `getMissingServices` |
+| Parity metadata | `PAJA_UPSTREAM_WEB_DOMAINS`, `PAJA_ADVERTISED_DOMAINS`, `PAJA_HANDSHAKE_DOMAINS`, `PAJA_COMPATIBILITY_ALIASES`, `PAJA_REQUIRED_SERVICES`, `getMissingAdvertisedDomains`, `getMissingServices`, `getUnexpectedAdvertisedDomains` |
+| Experimental extensions | `PajaExtensionContext`, `PajaExtensionFactory`, `PajaExtensionModule`, `PajaExtensionSetting`, `PajaExtensionRawOption`, `PajaExtensionOption`, `PajaHostExtensionConfig`, `PajaExtensionConfigError`, `normalizePajaExtensions`, `rebasePajaExtensions`, `createPajaHostExtensions`, `pajaExtensionUrl` |
 | Readiness | `waitForTargetUrl`, `ReadinessError`, `WaitForTargetUrlOptions`, `ReadinessFetch` |
 | Server | `startPajaServer`, `PajaServer`, `PajaServerOptions` |
 | Target CORS | `probeTargetCors`, `classifyTargetCors`, `PAJA_TARGET_CORS_HINT`, `PajaTargetCorsDiagnostic`, `PajaTargetCorsStatus`, `PajaTargetCorsFetch` |
@@ -1128,6 +1129,20 @@ policy in their drafts (NAP-FS `bd1b9e9`, NAP-WEBRTC `fb4dd6f`, NAP-RESOURCE
 | `server.resourceProxyPreflightMaxAgeSeconds` | Standalone resource proxy preflight cache | 600 s | 0–86400 |
 | `server.targetNoticeTimeoutMs` | Target network notice timeout | 2000 ms | 100–60000 |
 | `server.discoveryGraceMs` | Managed command URL discovery grace | 1000 ms | 0–60000 |
+
+## Experimental extensions
+
+The config's `extensions` list loads experimental `x-` NAP modules. Paths are
+relative to the config file. Each module default-exports `(context) =>
+ShellExtension` and may export `settings`. Extension domains share the
+Interfaces tri-state toggles, add ACL toggles and an Extensions settings
+section, and log `paja.extension.*` messages. `deniedDTags` withholds a domain
+from those targets. Requests to an extension domain go through Paja's Firewall
+permissions as an interface grant on that domain.
+**No secrets in config `settings`**: Paja serves them unauthenticated in
+`/__kehto/config.json` and the host HTML, so enter API keys and tokens in the
+Extensions sidebar. See
+[Build an experimental NAP](https://kehto.github.io/web/docs/how-tos/experimental-nap.html).
 
 ## Environment Simulation
 

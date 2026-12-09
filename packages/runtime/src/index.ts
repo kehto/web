@@ -49,7 +49,7 @@ export { createSessionRegistry, createNappKeyRegistry } from './session-registry
 export type { SessionRegistry, NappKeyRegistry } from './session-registry.js';
 
 export { createAclState } from './acl-state.js';
-export type { AclMutation, AclMutationObserver, AclStateContainer } from './acl-state.js';
+export type { AclCapability, AclMutation, AclMutationObserver, AclStateContainer } from './acl-state.js';
 
 export type { LegacyFirewallAdapter, LegacyFirewallObservation } from './legacy-firewall-adapter.js';
 export type { TemporalPolicy, TemporalObservation, TemporalDecision } from './temporal-policy.js';
@@ -100,5 +100,7 @@ export {
 export type { IgnoreUnrecognizedType, UnrecognizedTypeDiagnosticOptions } from './unrecognized-type.js';
 
 export type { Capability } from '@kehto/acl/capabilities';
+export type { ExtensionCapability } from '@kehto/acl';
+export { EXTENSION_DOMAIN_PREFIX, RESERVED_NAP_DOMAINS, isExtensionCapability, isExtensionDomain, validateExtensionCapability, validateExtensionDomain } from '@kehto/acl';
 export { ALL_CAPABILITIES } from '@kehto/acl/capabilities';
 export type { ServiceDescriptor } from './types.js';

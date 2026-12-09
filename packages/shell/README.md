@@ -482,3 +482,12 @@ Both standard Web Crypto paths remain quiet. Identifier generation is host
 implementation policy: no NAP wire message, source-trust rule, or readiness
 rule changes. Source-bound identity and optional shell readiness are unchanged
 (NAP-SHELL at `napplet/naps` `377bf939c6c906817084b43dd21d424de646dbc2`).
+
+## Experimental NAPs
+
+Declare experimental `x-` domains with `ShellAdapter.extensions` (validated by
+`defineShellExtension`). They are advertised, granted, routed, narrowed by
+`resolveEnvironment` and reported by `getShellDomainState` like built-ins. Pass
+`getShellExtensionBindings(hooks.extensions, domains)` to the prelude's
+`extensions` option. The package also ships the `kehto-experimental-nap` agent
+skill under `skills/`. See [Build an experimental NAP](https://kehto.github.io/web/docs/how-tos/experimental-nap.html).

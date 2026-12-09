@@ -1,6 +1,13 @@
 import { normalizePajaResourceProxyUrl } from './browser-resource-proxy-setting.js';
 import type { NappletCspOptions } from '@kehto/shell';
 import {
+  createPajaHostExtensions,
+  normalizePajaExtensions,
+  type PajaExtensionOption,
+  type PajaExtensionRawOption,
+  type PajaHostExtensionConfig,
+} from './extensions.js';
+import {
   normalizePajaSimulation,
   type PajaSimulation,
   type PajaSimulationRawOptions,
@@ -51,6 +58,8 @@ export interface PajaRawOptions {
   readonly experimental?: PajaExperimentalConfig;
   /** Simulation controls for injected shell domains. */
   readonly simulation?: PajaSimulationRawOptions;
+  /** Experimental `x-` NAP extension modules (see docs/how-tos/experimental-nap.md). */
+  readonly extensions?: readonly PajaExtensionRawOption[];
   /** Overrides for registered Paja settings, keyed by setting key. */
   readonly settings?: Readonly<Record<string, unknown>>;
 }
@@ -88,6 +97,8 @@ export interface PajaOptions {
   readonly configPath?: string;
   /** Normalized simulation model. */
   readonly simulation: PajaSimulation;
+  /** Experimental `x-` NAP extension modules. */
+  readonly extensions: readonly PajaExtensionOption[];
   /** Normalized experimental policies. */
   readonly experimental: PajaExperimentalConfig;
   /** Validated setting overrides from the config file. */
@@ -138,6 +149,8 @@ export interface PajaHostConfig {
     readonly sidePanels: false;
   };
   readonly simulation: PajaSimulation;
+  /** Experimental `x-` NAP extension modules served by the Paja server. */
+  readonly extensions?: readonly PajaHostExtensionConfig[];
 }
 
 /** Thrown when raw Paja options cannot be normalized. */
@@ -213,6 +226,12 @@ export function normalizePajaOptions(raw: PajaRawOptions): PajaOptions {
   const command = normalizeCommand(raw.command);
   const configPath = raw.configPath?.trim();
   const simulation = normalizePajaSimulation(raw.simulation);
+  let extensions: readonly PajaExtensionOption[];
+  try {
+    extensions = normalizePajaExtensions(raw.extensions);
+  } catch (error) {
+    throw new PajaOptionsError(error instanceof Error ? error.message : String(error));
+  }
   const experimental = normalizePajaExperimental(raw.experimental);
   const settings = normalizePajaConfigSettings(raw.settings);
 
@@ -224,6 +243,7 @@ export function normalizePajaOptions(raw: PajaRawOptions): PajaOptions {
     readyTimeoutMs,
     configPath: configPath && configPath.length > 0 ? configPath : undefined,
     simulation,
+    extensions,
     experimental,
     settings,
     mode: command ? 'managed-command' : 'external-target',
@@ -245,6 +265,7 @@ export function createPajaHostConfig(
   const settings = browserSettings(options.settings);
   return {
     ...base,
+    ...(options.extensions.length > 0 ? { extensions: createPajaHostExtensions(options.extensions) } : {}),
     ...(options.experimental ? { experimental: options.experimental } : {}),
     ...(settings ? { settings } : {}),
     target: {
