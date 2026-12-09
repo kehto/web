@@ -18,7 +18,7 @@ import type { Runtime } from '@kehto/runtime';
 import { isPajaLocalTarget, readDevelopmentDomains, type PajaRuntimeTarget } from './local-target.js';
 import { developmentRemoteSources, hostRemoteSources } from './target-cors.js';
 import { planTargetNetwork } from './target-network.js';
-import type { PajaHostConfig, PajaNestedContextLockSetting } from './options.js';
+import { DEFAULT_NESTED_CONTEXT_LOCK_SETTING, type PajaHostConfig, type PajaNestedContextLockSetting } from './options.js';
 import { readStoredNestedContextLockSetting } from './browser-security-settings.js';
 import { recordPajaFrameDeclarations } from './browser-frame-reinjection.js';
 import type { PajaShellEnvironment } from './parity.js';
@@ -159,16 +159,12 @@ export async function navigateFrame(
       required: resolvedTarget.manifest.requires, optional: resolvedTarget.manifest.optional ?? [],
     };
     const declared = declarations.required.length > 0 || declarations.optional.length > 0;
-    // Resolve the experimental nested-browsing-context lock (opt-in) for this
+    // Resolve the frame-creation lock (the realm locks, on by default) for this
     // napplet. Precedence: a per-origin host-GUI override wins, else the
-    // serialized host config (CLI / config file), else `auto`. `on`/`off` are
-    // explicit; `auto` applies the lock only to a napplet offered a
-    // privacy-sensitive NAP domain, where exfiltration by an untrusted app has
-    // real consequences. See docs/policies/EXPERIMENTAL.md.
-    const lockSetting = readStoredNestedContextLockSetting()
-      ?? config.experimental?.nestedContextLock
-      ?? 'auto';
-    const nestedContextLock = resolveNestedContextLock(lockSetting, environment.capabilities.domains);
+    // serialized host config (CLI / config file), else `on`. `off` and `auto`
+    // weaken it and are warned about; `auto` applies the lock only to a napplet
+    // offered a privacy-sensitive NAP domain. See docs/policies/EXPERIMENTAL.md.
+    const nestedContextLock = resolveFrameLock(config, environment.capabilities.domains);
     // When locked: reject a napplet whose own markup declares a nested browsing
     // context before any approval prompt or document. The prelude's Trusted Types
     // policy and factory pins close every scripted iframe path, but static
@@ -186,7 +182,7 @@ export async function navigateFrame(
       verifiedHtml: resolvedTarget.indexHtml,
       required: declarations.required,
       optional: local && !declared ? environment.capabilities.domains : declarations.optional,
-      ...(nestedContextLock ? { experimental: { nestedContextLock: true, resourceHintLock: true } } : {}),
+      experimental: realmLocks(nestedContextLock),
       launch,
     });
   }
@@ -209,6 +205,11 @@ export async function navigateFrame(
   // runs as a closed snapshot of the fetched bytes: no dev origin, no base URL.
   // Host-configured origins still reach admission, which then refuses them.
   const isolated = planTargetNetwork(fetched.html).mode === 'isolated';
+  // Development targets get the same default-on locks as resolved napplets, so
+  // a napplet is developed under the policy it will run under.
+  const nestedContextLock = resolveFrameLock(config, environment.capabilities.domains);
+  if (nestedContextLock) assertNappletHasNoFrame(fetched.html);
+  if (nestedContextLock) assertNappletHasNoResourceHint(fetched.html);
   recordPajaFrameDeclarations(frame, declarations.required, declarations.optional, declared);
   return admitPajaFrame({
     frame, config, generation, runtime, identity, environment,
@@ -217,8 +218,26 @@ export async function navigateFrame(
     optional: declared ? declarations.optional : environment.capabilities.domains,
     remoteSources: isolated ? hostRemoteSources(config.csp) : developmentRemoteSources(targetUrl, config.csp),
     ...(isolated ? {} : { baseOrigin: targetUrl.origin }),
+    experimental: realmLocks(nestedContextLock),
     launch,
   });
+}
+
+/** The effective lock setting for this load: GUI override, else host config, else `on`. */
+function resolveFrameLock(config: PajaHostConfig, grantedDomains: readonly string[]): boolean {
+  const setting = readStoredNestedContextLockSetting()
+    ?? config.experimental?.nestedContextLock
+    ?? DEFAULT_NESTED_CONTEXT_LOCK_SETTING;
+  return resolveNestedContextLock(setting, grantedDomains);
+}
+
+/**
+ * Both realm locks follow the one Paja decision and are always passed
+ * explicitly, so an unlocked load reaches the shell as an opt-out and logs
+ * `[KEHTO_REALM_LOCK_OPT_OUT]`.
+ */
+function realmLocks(locked: boolean): { readonly nestedContextLock: boolean; readonly resourceHintLock: boolean } {
+  return { nestedContextLock: locked, resourceHintLock: locked };
 }
 
 interface PajaFrameAdmission {
@@ -303,8 +322,8 @@ const PRIVACY_SENSITIVE_DOMAINS: ReadonlySet<string> = new Set(['dm']);
 
 /**
  * Resolve the dev-facing nested-context-lock setting to a boolean for one
- * napplet. `on`/`off` are explicit; `auto` locks only when the napplet is
- * granted a privacy-sensitive domain.
+ * napplet. `on` (the default) and `off` are explicit; `auto` locks only when the
+ * napplet is granted a privacy-sensitive domain.
  *
  * @param setting - The dev's `on` | `off` | `auto` choice.
  * @param grantedDomains - NAP domains the shell exposes to this napplet.
