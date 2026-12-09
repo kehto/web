@@ -128,7 +128,8 @@ then validates the result with the shell extension policy. Here is what you see:
 - **Messages** logs `paja.extension.loaded`, `paja.extension.error` and
   `paja.extension.configured`, alongside the `x-echo.*` traffic.
 - `deniedDTags` withholds the domain from those targets through
-  `resolveEnvironment`, and `--firewall-mode deny` drops its requests.
+  `resolveEnvironment`. Paja's Firewall permissions panel approves or denies
+  the domain as an interface grant on its first request.
 
 **Trust boundary.** An extension module runs in the Paja host page itself, not
 in the napplet iframe. It is host code, as trusted as Paja and its config. Only

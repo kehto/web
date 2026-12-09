@@ -1137,8 +1137,8 @@ relative to the config file. Each module default-exports `(context) =>
 ShellExtension` and may export `settings`. Extension domains share the
 Interfaces tri-state toggles, add ACL toggles and an Extensions settings
 section, and log `paja.extension.*` messages. `deniedDTags` withholds a domain
-from those targets. `--firewall-mode` / `simulation.firewall.mode` now pins the
-development target's firewall policy (`allow` or `deny`).
+from those targets. Requests to an extension domain go through Paja's Firewall
+permissions as an interface grant on that domain.
 **No secrets in config `settings`**: Paja serves them unauthenticated in
 `/__kehto/config.json` and the host HTML, so enter API keys and tokens in the
 Extensions sidebar. See

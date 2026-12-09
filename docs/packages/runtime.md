@@ -207,7 +207,7 @@ for examples, lifecycle rules, and specification bounds.
 For `x-` domains, `messageCapabilities` may also name the domain's own
 `x-<domain>:<action>` capabilities. `pushCapabilities` declares host-initiated
 types, which the handler sends through its own `sendToEligibleNapplet` after
-the session, domain-grant, block and ACL checks. Pushes are admitted on the napplet's firewall policy (`deny`/`ask` drop them silently); they do not consume its request rate budget or run content matchers. An `x-` reply is
+the session, domain-grant, block and ACL checks. Pushes are host-initiated, like every custom-domain push: they run no approval prompt, rate budget or legacy firewall evaluation, and a revoked permission invalidates the source instead. With `RuntimeAdapter.permissions`, an `x-` request is approved as an interface grant on its own domain, and an `x-` handler's `authorizeOperation` covers only its own domain on windows granted to it. An `x-` reply is
 exactly one `<type>.result`, with errors carried inside it. Each attached
 handler receives its own scoped context. See
 [Build an experimental NAP](https://kehto.github.io/web/docs/how-tos/experimental-nap.html).
