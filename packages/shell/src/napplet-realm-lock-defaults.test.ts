@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { prepareNappletSrcdoc, REALM_LOCK_OPT_OUT_WARNING_ID, resolveNappletRealmLocks } from './index.js';
 import { resetNappletRealmLockOptOutWarnings, warnNappletRealmLockOptOut } from './napplet-realm-lock-defaults.js';
 
@@ -7,7 +7,7 @@ const FRAME = '<html><body><iframe srcdoc="x"></iframe></body></html>';
 const HINT = '<html><head><link rel="dns-prefetch" href="//leak.example"></head><body></body></html>';
 
 describe('realm locks are on by default (KEHTO_REALM_LOCK_OPT_OUT)', () => {
-  let warn: ReturnType<typeof vi.spyOn>;
+  let warn: MockInstance<typeof console.warn>;
   beforeEach(() => {
     resetNappletRealmLockOptOutWarnings();
     warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -43,7 +43,7 @@ describe('realm locks are on by default (KEHTO_REALM_LOCK_OPT_OUT)', () => {
     for (let index = 0; index < 3; index += 1) {
       prepareNappletSrcdoc(PLAIN, { domains: [], experimental: { nestedContextLock: false, resourceHintLock: false } });
     }
-    const lines = warn.mock.calls.map(([line]) => String(line));
+    const lines = warn.mock.calls.map(([line]: unknown[]) => String(line));
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(new RegExp(`^\\[${REALM_LOCK_OPT_OUT_WARNING_ID}\\] SECURITY: experimental\\.nestedContextLock is turned off`));
     expect(lines[0]).toContain('NOT isolated');
