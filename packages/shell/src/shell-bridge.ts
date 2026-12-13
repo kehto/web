@@ -145,7 +145,8 @@ export interface ShellBridge {
   /**
    * Watch a napplet iframe for a second `load`, which NIP-5D treats as
    * evidence that the verified document was replaced. Call after the frame is
-   * in the DOM and before assigning its `srcdoc`/`src`.
+   * in the DOM and before assigning its `srcdoc`. A missing embedding policy
+   * revokes the registration, removes the frame and throws.
    *
    * It also revokes the binding (`nested-context`) when the frame's Window
    * holds a child browsing context, checked on `load` and on each envelope from
@@ -158,6 +159,9 @@ export interface ShellBridge {
    * @returns A function that stops watching
    * @example
    * ```ts
+   * assertNappletFramePolicy(document);
+   * const frame = document.createElement('iframe');
+   * frame.sandbox.add('allow-scripts');
    * document.body.append(frame);
    * originRegistry.register(frame.contentWindow!, windowId, identity);
    * const stop = bridge.observeFrame(frame, windowId);
@@ -165,7 +169,7 @@ export interface ShellBridge {
    * ```
    */
   observeFrame(
-    frame: Pick<HTMLIFrameElement, 'addEventListener' | 'removeEventListener'>,
+    frame: HTMLIFrameElement,
     windowId: string,
     options?: NappletFrameObservation,
   ): () => void;

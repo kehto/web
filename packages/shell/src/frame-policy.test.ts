@@ -14,6 +14,10 @@ describe('napplet frame policy', () => {
   it('finds the directive alone or within a larger policy, and nothing weaker', () => {
     expect(hasNappletFramePolicy(host("frame-src 'none'"))).toBe(true);
     expect(hasNappletFramePolicy(host("img-src 'self'; frame-src 'none'"))).toBe(true);
+    expect(hasNappletFramePolicy(host("FrAmE-SrC\t'NONE'"))).toBe(true);
+    expect(hasNappletFramePolicy(host("frame-src *; frame-src 'none'"))).toBe(false);
+    expect(hasNappletFramePolicy(host("frame-src 'none' https:"))).toBe(false);
+    expect(hasNappletFramePolicy(host("frame-src *", "frame-src 'none'"))).toBe(true);
     expect(hasNappletFramePolicy(host())).toBe(false);
     expect(hasNappletFramePolicy(host("frame-src 'self'"))).toBe(false);
   });

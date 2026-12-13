@@ -53,13 +53,7 @@ test('nap-inc: inc.subscribe envelope dispatched and fixture sentinel reaches re
   await expect(statusLocator).toContainText('ready', { timeout: 8_000 });
 
   // Trigger the emit button — dispatches inc.emit envelope to the harness.
-  // Button clicks via frame.evaluate because sandboxed iframes are cross-origin.
-  const frame = page.frames().find(f => f.url().includes('/nap-inc/'));
-  if (frame) {
-    await frame.evaluate(() => {
-      (document.getElementById('nap-inc-emit-btn') as HTMLButtonElement | null)?.click();
-    });
-  }
+  await page.frameLocator(`#${windowId}`).locator('#nap-inc-emit-btn').click();
 
   await page.waitForFunction(
     (wid) => window.__getNapMessage__(wid, 'inc.emit') !== null,

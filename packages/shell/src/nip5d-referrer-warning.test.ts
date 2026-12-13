@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** A minimal iframe stand-in: observeFrame only listens for `load` and reads attributes. */
 function hostDocument(...metas: string[]) {
-  return { querySelectorAll: (selector: string) => (selector.startsWith('meta[name') ? metas.map((content) => ({ content })) : []) };
+  return { querySelectorAll: (selector: string) => (selector.startsWith('meta[name') ? metas.map((content) => ({ content })) : [{ content: "frame-src 'none'" }]) };
 }
 
 function frame(referrerpolicy?: string, ownerDocument: unknown = hostDocument('no-referrer')) {

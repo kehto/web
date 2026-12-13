@@ -1,6 +1,7 @@
 import type { PermissionAdmission, Runtime, SessionEntry } from '@kehto/runtime';
 import { buildApprovedNappletCsp, classifyBrowserRemoteSources, TRUSTED_TYPES_DIRECTIVES } from './napplet-csp.js';
 import type { BrowserLaunchMode, BrowserRemoteSource } from './napplet-csp.js';
+import { hasNappletFramePolicy } from './frame-policy.js';
 import { insertNappletHead } from './napplet-head.js';
 import { renderNappletNamespacePrelude, type NappletNamespacePreludeOptions } from './napplet-namespace.js';
 import { nappletMarkupHasFrame } from './napplet-frame-scan.js';
@@ -15,6 +16,8 @@ export interface BrowserAdmissionOmission {
 
 /** Trusted inputs to one provisional-session and executable-byte transaction. */
 export interface BrowserAdmissionRequest {
+  /** Embedding document with frame-src 'none' in place before iframe creation. */
+  readonly hostDocument: Pick<Document, 'querySelectorAll'>;
   /** Runtime that owns the source, approval coordinator, and grant store. */
   readonly runtime: Pick<Runtime, 'sessionRegistry' | 'permissions' | 'destroyWindow'>;
   /** Host-attested source identity; its principal must bind this artifact hash. */
@@ -81,7 +84,7 @@ function cspMeta(csp: string): string {
  * @example
  * ```ts
  * const result = await admitBrowserDocument({
- *   runtime, entry, verifiedHtml, available, required, optional,
+ *   hostDocument: frame.ownerDocument, runtime, entry, verifiedHtml, available, required, optional,
  *   remoteSources: [], isCurrentSource: () => frame.isConnected,
  *   commit: (srcdoc) => { frame.srcdoc = srcdoc; },
  *   onRetire: () => { frame.removeAttribute('srcdoc'); },
@@ -93,6 +96,8 @@ export async function admitBrowserDocument(request: BrowserAdmissionRequest): Pr
   const failed = (status: Exclude<BrowserAdmissionResult['status'], 'committed'>,
     deniedRequired: readonly string[] = []): BrowserAdmissionResult => ({ status, deniedRequired, omittedOptional });
   const { runtime, entry } = request;
+  const protectedHost = () => request.hostDocument && hasNappletFramePolicy(request.hostDocument);
+  if (!protectedHost()) return failed('invalid');
   const permissions = runtime.permissions;
   if (!permissions) return failed('unavailable');
   if (!entry?.permissionPrincipal || !entry.windowId || typeof request.verifiedHtml !== 'string') return failed('invalid');
@@ -172,6 +177,10 @@ export async function admitBrowserDocument(request: BrowserAdmissionRequest): Pr
     const result: BrowserAdmissionCommit = {
       windowId: entry.windowId, domains, mode, csp, omittedOptional,
     };
+    if (!protectedHost()) {
+      retire();
+      return failed('invalid');
+    }
     committed = true;
     const commitResult: unknown = request.commit(srcdoc, result);
     if (commitResult && typeof commitResult === 'object' && 'then' in commitResult) throw new TypeError('Frame commit must be synchronous');

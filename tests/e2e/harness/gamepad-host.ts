@@ -1,5 +1,5 @@
 /** Browser focus/Permissions-Policy fixture; controller samples are supplied by the test. */
-import { createShellBridge, denyNappletControllerAccess, denyNappletReferrer, originRegistry, prepareNappletSrcdoc } from '@kehto/shell';
+import { assertNappletFramePolicy, createShellBridge, denyNappletControllerAccess, denyNappletReferrer, originRegistry, prepareNappletSrcdoc } from '@kehto/shell';
 import { browserGamepadOptions, createGamepadService, type GamepadPadSample } from '@kehto/services';
 import { createMockHooks } from '@test/helpers';
 
@@ -10,6 +10,7 @@ const service = createGamepadService({ ...browserGamepadOptions(window, target =
 const hooks = createMockHooks().hooks;
 hooks.services = { ...hooks.services, gamepad: service };
 hooks.capabilities = { resolveEnvironment: () => ({ domains: ['gamepad'], services: ['gamepad'] }) };
+hooks.onNappletRevoked = ({ windowId }) => document.getElementById(windowId)?.remove();
 const bridge = createShellBridge(hooks);
 window.addEventListener('message', bridge.handleMessage);
 const documentHtml = `<!doctype html><html><body><button id="focus">Focus controller</button><script>
@@ -18,6 +19,7 @@ window.napplet.gamepad.onChange(state => window.states.push(state));
 try { navigator.getGamepads(); window.nativeResult = 'allowed'; } catch (error) { window.nativeResult = error.name; }
 </script></body></html>`;
 for (const id of ['one', 'two']) {
+  assertNappletFramePolicy(document);
   const frame = document.createElement('iframe');
   frame.id = id; frame.sandbox.add('allow-scripts'); denyNappletControllerAccess(frame); denyNappletReferrer(frame);
   document.body.appendChild(frame);

@@ -22,7 +22,7 @@ function harness() {
   const source = {} as Window;
   const frame = { hidden: false, contentWindow: source, sandbox: { add: vi.fn() }, remove: vi.fn(),
     getAttribute: () => null, setAttribute: vi.fn() };
-  vi.stubGlobal('document', { createElement: () => frame });
+  vi.stubGlobal('document', { querySelectorAll: () => [{ content: "frame-src 'none'" }], createElement: () => frame });
   vi.stubGlobal('window', { setTimeout: (run: () => void, ms: number) => setTimeout(run, ms), clearTimeout: (id: number) => clearTimeout(id) });
   const launcherFrames = new Map<Window, LauncherEntry>();
   const windowIds: string[] = [];

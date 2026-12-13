@@ -26,7 +26,7 @@ export type { NappletCompatOptions } from './napplet-compat.js';
 export type { NappletExperimentalOptions } from './napplet-experimental.js';
 export { REALM_LOCK_OPT_OUT_WARNING_ID, resolveNappletRealmLocks } from './napplet-realm-lock-defaults.js';
 export type { ResolvedNappletRealmLocks } from './napplet-realm-lock-defaults.js';
-export { hasNappletFramePolicy, NAPPLET_FRAME_POLICY, renderNappletFramePolicyMeta } from './frame-policy.js';
+export { assertNappletFramePolicy, installNappletFramePolicy, hasNappletFramePolicy, NAPPLET_FRAME_POLICY, renderNappletFramePolicyMeta } from './frame-policy.js';
 export {
   denyNappletReferrer, hasNappletReferrerPolicy, hasNappletReferrerPolicyMeta, NAPPLET_REFERRER_POLICY, renderNappletHostBase, renderNappletReferrerPolicyMeta,
 } from './napplet-url-privacy.js';

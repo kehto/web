@@ -13,6 +13,7 @@
  */
 import {
   buildNappletCsp,
+  hasNappletFramePolicy,
   renderNappletCspMeta,
   renderNappletNamespacePrelude,
   resolveNappletRealmLocks,
@@ -38,12 +39,13 @@ function insertHead(html: string, content: string): string {
  * @returns A committed source with a retirement handle, or a closed failure.
  * @example
  * ```ts
- * const result = await admitLegacyDocument({ runtime, entry, verifiedHtml, available, required, optional,
+ * const result = await admitLegacyDocument({ hostDocument: frame.ownerDocument, runtime, entry, verifiedHtml, available, required, optional,
  *   remoteSources: [], isCurrentSource: () => frame.isConnected, commit, onRetire });
  * ```
  */
 export async function admitLegacyDocument(request: BrowserAdmissionRequest): Promise<BrowserAdmissionResult> {
   const { runtime, entry } = request;
+  if (!hasNappletFramePolicy(request.hostDocument)) return { status: 'invalid', deniedRequired: [], omittedOptional: [] };
   const missing = request.required.filter((domain) => !request.available.includes(domain));
   if (missing.length) return { status: 'denied', deniedRequired: missing, omittedOptional: [] };
   if (!request.isCurrentSource()) return { status: 'cancelled', deniedRequired: [], omittedOptional: [] };

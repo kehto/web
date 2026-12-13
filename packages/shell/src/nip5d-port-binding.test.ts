@@ -48,6 +48,13 @@ function makeFrameWindow(): Window & { postMessage: ReturnType<typeof vi.fn> } {
   return { postMessage: vi.fn() } as unknown as Window & { postMessage: ReturnType<typeof vi.fn> };
 }
 
+function observedFrame() {
+  return Object.assign(new EventTarget(), {
+    ownerDocument: { querySelectorAll: () => [{ content: "frame-src 'none'" }] },
+    remove: vi.fn(),
+  });
+}
+
 function nextMessage(port: MessagePort): Promise<unknown> {
   return new Promise((resolve) => {
     port.addEventListener('message', (event) => resolve(event.data), { once: true });
@@ -211,7 +218,7 @@ describe('NIP-5D port-bound identity', () => {
 
   it('revokes on a second iframe load observed by the host', () => {
     const { bridge, windowId, hello, revocations } = setup();
-    const frame = new EventTarget();
+    const frame = observedFrame();
     bridge.observeFrame(frame as unknown as HTMLIFrameElement, windowId);
     hello();
     frame.dispatchEvent(new Event('load'));
@@ -296,9 +303,22 @@ describe('nested-context tripwire', () => {
   beforeEach(() => originRegistry.clear());
   afterEach(() => originRegistry.clear());
 
+  it('revokes and refuses to observe a frame without a protected host', () => {
+    const { bridge, windowId, win, hello, revocations } = setup();
+    const frame = observedFrame();
+    frame.ownerDocument.querySelectorAll = () => [];
+    expect(() => bridge.observeFrame(frame as unknown as HTMLIFrameElement, windowId)).toThrow(/frame-src/);
+    expect(frame.remove).toHaveBeenCalledOnce();
+    expect(originRegistry.getWindowId(win)).toBeUndefined();
+    hello();
+    expect(originRegistry.getPort(windowId)).toBeUndefined();
+    expect(revocations).toHaveLength(1);
+    bridge.destroy();
+  });
+
   function lockedSetup(nestedContextLock: boolean | undefined) {
     const context = setup();
-    const frame = new EventTarget();
+    const frame = observedFrame();
     context.bridge.observeFrame(frame as unknown as HTMLIFrameElement, context.windowId, nestedContextLock === undefined ? undefined : { nestedContextLock });
     context.hello();
     return { ...context, frame, setChildren: (count: number) => { (context.win as unknown as { length: number }).length = count; } };
@@ -337,7 +357,7 @@ describe('nested-context tripwire', () => {
       const ignored = (): string[] => warn.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('KEHTO_OBSERVE_FRAME_LOCK_IGNORED'));
       if (lock === false) {
         // The retired opt-out is named, actionable, and warned once per page.
-        bridge.observeFrame(new EventTarget() as unknown as HTMLIFrameElement, 'another', { nestedContextLock: false });
+        bridge.observeFrame(observedFrame() as unknown as HTMLIFrameElement, 'another', { nestedContextLock: false });
         expect(ignored()).toEqual([expect.stringMatching(/^\[KEHTO_OBSERVE_FRAME_LOCK_IGNORED\] observeFrame\(\{ nestedContextLock: false \}\) is ignored: .*Drop the option/)]);
       } else {
         expect(ignored()).toEqual([]);
