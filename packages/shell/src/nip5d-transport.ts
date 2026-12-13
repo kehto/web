@@ -211,6 +211,25 @@ function warnWithoutRevocationHook(hooks: ShellAdapter): void {
   );
 }
 
+/** Check the host document and remember which element to remove on a fault. */
+function createFrameObserver(
+  observed: WeakMap<Window, HTMLIFrameElement>,
+  revokeNapplet: Nip5dTransport['revokeNapplet'],
+): Nip5dTransport['observeFrame'] {
+  return (frame, windowId, observation = {}) => {
+    try {
+      assertNappletFramePolicy(frame.ownerDocument);
+    } catch (error) {
+      revokeNapplet(windowId);
+      frame.remove();
+      throw error;
+    }
+    const win = originRegistry.getIframeWindow(windowId);
+    if (win) observed.set(win, frame);
+    return observeNappletFrame(frame, windowId, observation, (reason) => revokeNapplet(windowId, reason));
+  };
+}
+
 /** Watch one frame: a second load revokes, and so does a child frame at load. */
 function observeNappletFrame(
   frame: HTMLIFrameElement,
@@ -423,23 +442,6 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     registerSourceSession(sessionContext(options, windowId, binding));
   }
 
-  function observeFrame(
-    frame: HTMLIFrameElement,
-    windowId: string,
-    observation: NappletFrameObservation = {},
-  ): () => void {
-    try {
-      assertNappletFramePolicy(frame.ownerDocument);
-    } catch (error) {
-      revokeNapplet(windowId);
-      frame.remove();
-      throw error;
-    }
-    const win = originRegistry.getIframeWindow(windowId);
-    if (win) observed.set(win, frame);
-    return observeNappletFrame(frame, windowId, observation, (reason) => revokeNapplet(windowId, reason));
-  }
-
   function destroy(): void {
     // Shutdown closes every bound port; those frames can never be re-bound.
     for (const [windowId, binding] of bindings) {
@@ -449,6 +451,7 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     bindings.clear();
   }
 
+  const observeFrame = createFrameObserver(observed, revokeNapplet);
   const handleMessage = windowMessageHandler(hooks, currentBinding, revokeNapplet, bindPort);
   return { handleMessage, revokeNapplet, releaseDeferred, observeFrame, destroy };
 }

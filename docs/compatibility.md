@@ -862,7 +862,9 @@ behavior is retained as an explicit opt-out:
   off. Replacement: omit the flag (or pass `true`). The opt-out lifts only the
   prevention (Trusted Types CSP, prelude locks, byte scans), the NIP-5D SHOULD.
   The nested-context tripwire is the NIP-5D MUST (nostr-protocol/nips#2303 at
-  `a3b2cfbe`), so it now runs for every observed frame.
+  `c56ab13d`), so it runs at hello, load, port delivery and deferred dispatch.
+  The embedding document's frame restriction and native WebRTC lockdown
+  stay mandatory even with both prevention options off.
   `NappletFrameObservation.nestedContextLock` (shipped) is deprecated and
   ignored; passing `false` logs `[KEHTO_OBSERVE_FRAME_LOCK_IGNORED]` once per
   page (`nip5d-transport.ts`, `warnIgnoredObservationOptOut`).
@@ -909,8 +911,10 @@ Diagnostic and coverage limits:
   stay literal: an omitted flag means off there. Only the host entry points
   apply the default, so a host composing its own srcdoc from them is not locked
   and gets no warning; use `prepareNappletSrcdoc` or `admitBrowserDocument`.
-- A frame loaded by URL (`iframe.src`) carries no in-realm lock; `observeFrame`
-  still applies the nested-context tripwire.
+- Loading a napplet from a network URL via `iframe.src` is no longer supported.
+  Set `frame-src 'none'` before creating frames, pass the owning document to
+  admission as `hostDocument`, observe the actual iframe and use verified
+  `srcdoc`. Missing policy fails closed. See the [host policy](./policies/NIP-5D-CONFORMANCE.md).
 - `NappletFrameObservation.nestedContextLock: true` is harmless and not warned:
   it asks for what now always happens.
 
