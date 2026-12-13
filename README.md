@@ -165,4 +165,6 @@ accepts legacy aggregate events through an isolated compatibility adapter.
 Existing `aggregateHash` host/cache/ACL fields carry the verified artifact hash
 for current events; legacy identities keep their original aggregate. Both paths
 verify signatures and bytes before runtime injection and `srcdoc` execution.
+Browser hosts must enforce `frame-src 'none'` on the embedding page before
+creating frames. See the [shell setup](packages/shell/README.md#nip-5d-port-bound-transport).
 For the schema and removal boundary, see [event migration](docs/migrations/NIP-5D-EVENT-SCHEMA.md).

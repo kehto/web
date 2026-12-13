@@ -15,7 +15,11 @@ kehto conformance --ui --exec "pnpm build --watch"   # live web UI
 Exit codes: `0` all applicable checks passed, `1` an error-severity check
 failed, `2` usage or harness error.
 
-Programmatic use in a browser page:
+Run the Kehto target on a dedicated browser page. Before creating probes it
+installs `frame-src 'none'` for the whole page, including unrelated frames.
+The report checks that policy and native WebRTC isolation at script startup.
+
+Programmatic use in a browser page
 
 ```ts
 import { runConformance } from '@kehto/conformance';

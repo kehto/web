@@ -14,6 +14,15 @@ messages cannot override it. The reference LINK service uses this shared path.
 See [scoped approvals](/firewall-approvals) for lifetimes, persistence, and
 host migration status.
 
+Before creating frames, call `installNappletFramePolicy(document)` on a
+dedicated page or put `renderNappletFramePolicyMeta()` in its head and call
+`assertNappletFramePolicy(document)`. Both paths enforce `frame-src 'none'`
+for the whole document. Header-only deployments also need a matching meta
+for Kehto's checks. Pass `hostDocument: frame.ownerDocument` to admission.
+Missing policy yields `invalid`. `observeFrame` requires the actual iframe
+and removes it on failure. Native WebRTC globals are disabled before handoff.
+A failure stops parsing, while shell-mediated connections remain available.
+
 The bridge exposes runtime admission through `bridge.runtime.permissions`.
 `admitBrowserDocument` performs provisional registration, `admit`, CSP/namespace
 preparation, and the final currentness check before a synchronous frame commit.
@@ -92,6 +101,7 @@ pnpm add @kehto/shell @kehto/runtime @kehto/acl @napplet/core @napplet/nap nostr
 | Protocol and capability types | `NostrEvent`, `NostrFilter`, `NappletMessage`, `Capability`, `ALL_CAPABILITIES` |
 | Shell init and bootstrap | `buildShellCapabilities`, `injectNappletNamespacePrelude`, `renderNappletNamespacePrelude`, `NappletNamespacePreludeOptions` |
 | Verified documents and CSP | `prepareNappletSrcdoc`, `NappletSrcdocOptions`, `buildNappletCsp`, `renderNappletCspMeta`, `injectNappletCsp`, `NappletCspOptions`, `NappletCspDirectives`, `NappletCspDirective` |
+| Embedding policy | `installNappletFramePolicy`, `assertNappletFramePolicy`, `hasNappletFramePolicy`, `renderNappletFramePolicyMeta`, `NAPPLET_FRAME_POLICY` |
 | Browser admission and approval | `admitBrowserDocument`, `BrowserAdmissionRequest`, `BrowserAdmissionResult`, `BrowserAdmissionCommit`, `BrowserAdmissionOmission`, `BrowserLaunchMode`, `BrowserRemoteSource`, `createBrowserApprovalUi`, `BrowserApprovalUi`, `BrowserApprovalUiOptions`, `BrowserApprovalRules`, `BROWSER_APPROVAL_UI_STYLES` |
 | Registries and caches | `sessionRegistry`, `nappKeyRegistry`, `originRegistry`, `manifestCache`, `audioManager`, `PendingUpdate`, `ManifestCacheEntry`, `AudioSource` |
 | Enforcement re-exports | `FirewallEvent`, `FirewallPersistence`, `createEnforceGate`, `createNapEnforceGate`, `formatDenialReason`, `EnforceResult`, `EnforceConfig`, `NapEnforceConfig`, `IdentityResolver`, `AclChecker`, `NapMessage` |

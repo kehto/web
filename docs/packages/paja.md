@@ -16,6 +16,12 @@ Firewall approval prompts remain visible when the development console or its
 Firewall section is collapsed. Grant management stays in the sidebar; napplet
 execution still waits for the user's admission decision.
 
+The host head sets `frame-src 'none'` before the first napplet frame.
+Paja checks the policy before creating each tab, replacement or intent
+launcher, including when a development origin has network access.
+Frames run via `srcdoc`. A detected child frame revokes the napplet even
+if the developer disabled child-frame prevention.
+
 Paja's WebRTC controller snapshots the host-selected signaling relays before
 approval. It has no configured ICE/TURN endpoints by default and rejects opaque
 injected peer factories that cannot declare their destinations.

@@ -10,7 +10,8 @@ LINK service consumes these approvals. See [the approval guide](../../docs/firew
 for configuration and host migration status.
 
 `admitBrowserDocument()` is the shared launch transaction for verified artifacts
-and explicit development targets. It registers a provisional source, obtains
+and explicit development targets. Pass `hostDocument: frame.ownerDocument`.
+The embedding policy must already be in place before frame creation. It registers a provisional source, obtains
 runtime interface and directive-specific browser-source approval, then supplies a prepared
 `srcdoc` with the admitted namespace and a closed default-deny CSP to one
 synchronous `commit` callback. Hosts must retire the returned source on navigation
@@ -178,16 +179,21 @@ survives same-frame navigation, but the port lives only in the verified document
   demand.
 - `ShellBridge.observeFrame(frame, windowId)` watches for the second load. Call
   it after the frame is in the DOM and before assigning `srcdoc`.
-- Load counting cannot see a napplet that navigates its frame before its own
-  first `load`: only the replacement fires `load`, and browsers fire no
-  MessagePort `close` event. Lock the frame instead: put
-  `renderNappletFramePolicyMeta()` (`Content-Security-Policy: frame-src 'none'`,
-  exported as `NAPPLET_FRAME_POLICY`) in the host page `<head>`, or send the
-  equivalent HTTP header. Browsers check every navigation of a child frame
-  against the embedding page's `frame-src`, including one the frame starts
-  itself, while an unfetched `srcdoc` still loads. `hasNappletFramePolicy(document)`
-  reports whether the meta element is present, and `observeFrame` warns once
-  when it is not. This is host page policy, not napplet protocol surface.
+- Before creating any frame, set `frame-src 'none'` on the **host page**.
+  Render `renderNappletFramePolicyMeta()` in the head, or call
+  `installNappletFramePolicy(document)` once on a dedicated page. This
+  restriction affects all frames on the page. A response header is valid
+  under NIP-5D, but Kehto needs the matching meta because page scripts cannot
+  inspect the original headers. Use the installer to add it.
+  `assertNappletFramePolicy(document)` checks the declaration before frame
+  creation. `observeFrame` now revokes, removes and throws if it is missing.
+  This prevents network navigation before the first load, even for a napplet
+  with direct network grants.
+- A port can identify only one napplet. The bridge checks for children at
+  hello, load, port delivery and deferred dispatch, then removes any revoked
+  frame the host left connected. The prelude disables native WebRTC before
+  handoff. If that fails, it stops parsing and the shell rejects the hello.
+  The shell can still offer the mediated `webrtc` domain.
 - `originRegistry.register()` throws for a `Window` that already handed over (or
   lost) its port. Create a fresh iframe for every reload or navigation.
 - `ShellAdapter.onNappletMessage(windowId, message)` observes each port envelope

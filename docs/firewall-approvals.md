@@ -287,7 +287,9 @@ Paja's live development target is an unsigned principal bound to its exact URL
 and fetched-byte SHA-256; local files use a separate development principal.
 Relay and Blossom hints and preferences cannot create grants or direct browser
 authority. A new development loader must call `admitBrowserDocument` with a
-fresh development principal and the same currentness checks.
+fresh development principal, `hostDocument: frame.ownerDocument` and the same
+currentness checks. Enforce `frame-src 'none'` on the embedding page before
+creating the frame, even when a direct connection is approved.
 
 The shared CSP starts with `default-src 'none'`. A verified artifact
 has no direct remote browser sources and can use the mediated `resource`
