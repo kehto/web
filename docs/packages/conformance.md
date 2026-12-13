@@ -163,6 +163,14 @@ requires `permissions`, so a host on the legacy gate binds identity at
 `napplet.hello` instead; the first-party target does the same for this scoped
 session only. A target without the method skips the check.
 
+A reply with the matching request ID can end the wait early. For a request
+without an ID the probe observes the entire window (`3 × settleMs`, 360 ms
+by default). Under [NAP-GAMEPAD at 0b28f77](https://github.com/napplet/naps/blob/0b28f77e3dfa0f07dd7c0f9d61a7090ee99f3a5e/naps/NAP-GAMEPAD.md)
+the binding can subscribe at startup. Its initial `gamepad.state` can arrive
+before the firewall receives the probe's own `gamepad.subscribe`. The check
+uses the host's rejection count, backend calls and reply types after blocking
+the endpoint. An initial snapshot alone cannot establish a denial.
+
 `nip5d/hello-fault` needs `TargetSession.loadFaultedProbe(spec, fault)`. The
 target loads a probe whose frame commits one `BootstrapFault` from a host-owned
 script placed ahead of its own bootstrap and outside the verified bytes:

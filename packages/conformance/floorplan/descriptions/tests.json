@@ -34,7 +34,7 @@
     },
     "src/scenarios/firewall-denial.test.ts": {
       "name": "Denial verdict tests",
-      "description": "Checks the expected result for silence and explicit denial replies."
+      "description": "Checks that an initial controller update cannot hide a missed block, a service call or an unexpected reply."
     },
     "src/ui/render.test.ts": {
       "name": "Report display tests",
