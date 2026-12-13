@@ -27,6 +27,10 @@
     "src/browser-upload.ts": {
       "name": "Blossom uploads",
       "description": "Uploads napplet files to Blossom servers chosen by the host, enforcing size and type limits."
+    },
+    "src/resource-address.ts": {
+      "name": "Public address rules",
+      "description": "Checks whether a destination is public before a resource request can proceed."
     }
   }
 }

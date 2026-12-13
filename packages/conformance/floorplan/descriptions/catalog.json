@@ -1,0 +1,36 @@
+{
+  "files": {
+    "scripts/generate-inventory.ts": {
+      "name": "Inventory builder",
+      "description": "Reads installed NAP declarations to refresh the list of messages under test."
+    },
+    "src/authority.ts": {
+      "name": "Pinned specifications",
+      "description": "Links check results to the exact NIP and NAP revisions used to judge them."
+    },
+    "src/catalog/domains.ts": {
+      "name": "Domain coverage",
+      "description": "Records which domains Kehto can offer and why others are absent."
+    },
+    "src/catalog/field-drift.ts": {
+      "name": "Payload comparison",
+      "description": "Finds fields that differ between the specification and the packaged types."
+    },
+    "src/catalog/inventory.generated.ts": {
+      "name": "Recorded messages",
+      "description": "Stores the generated list of protocol messages for the installed package revision."
+    },
+    "src/catalog/inventory.ts": {
+      "name": "Operation inventory",
+      "description": "Organizes known operations and identifies missing coverage."
+    },
+    "src/catalog/nap-type-fields.ts": {
+      "name": "Field reader",
+      "description": "Extracts payload fields from published NAP types."
+    },
+    "src/catalog/nap-types-parser.ts": {
+      "name": "Message reader",
+      "description": "Finds message types and their directions in TypeScript declarations."
+    }
+  }
+}

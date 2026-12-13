@@ -1,0 +1,44 @@
+{
+  "files": {
+    "src/catalog/field-drift.test.ts": {
+      "name": "Field comparison tests",
+      "description": "Checks optional fields, alternatives and payload type differences."
+    },
+    "src/catalog/inventory.test.ts": {
+      "name": "Inventory tests",
+      "description": "Detects missing messages or an unexpected package version."
+    },
+    "src/cli.test.ts": {
+      "name": "Command tests",
+      "description": "Checks supported arguments and rejects invalid combinations."
+    },
+    "src/engine.test.ts": {
+      "name": "Runner tests",
+      "description": "Checks that both variants run and only error-level failures determine the verdict."
+    },
+    "src/kehto/domains/cvm-backend.test.ts": {
+      "name": "Tool identity tests",
+      "description": "Compares the test tool's calculated hash with its pinned value."
+    },
+    "src/kehto/domains/webrtc-backend.test.ts": {
+      "name": "WebRTC data tests",
+      "description": "Checks byte decoding and rejection of malformed messages."
+    },
+    "src/mutations.ts": {
+      "name": "Deliberate faults",
+      "description": "Breaks one host behavior at a time and names the checks that should detect it."
+    },
+    "src/reporters/reporters.test.ts": {
+      "name": "Report consistency tests",
+      "description": "Compares counts and failures across all three output formats."
+    },
+    "src/scenarios/firewall-denial.test.ts": {
+      "name": "Denial verdict tests",
+      "description": "Checks the expected result for silence and explicit denial replies."
+    },
+    "src/ui/render.test.ts": {
+      "name": "Report display tests",
+      "description": "Checks that the verdict, coverage and transcript appear in the report."
+    }
+  }
+}

@@ -91,6 +91,42 @@
     "tests/perm-namespace.test.ts": {
       "name": "Domain-only posture tests",
       "description": "Checks the shell answers only bare domain membership and sends no sandbox details."
+    },
+    "src/hello-broadcast-targets.test.ts": {
+      "name": "Early broadcast tests",
+      "description": "Checks that a listening napplet can receive updates as soon as it hands over its port."
+    },
+    "src/inc-unbound-port.test.ts": {
+      "name": "Unavailable peer tests",
+      "description": "Checks that opening a channel to a napplet waits for its port to become available."
+    },
+    "src/napplet-hint-scan.test.ts": {
+      "name": "Network hint tests",
+      "description": "Checks which link hints cause the host to reject markup before loading."
+    },
+    "src/napplet-realm-lock-defaults.test.ts": {
+      "name": "Sandbox default tests",
+      "description": "Checks that both locks start enabled and each opt-out warns only once."
+    },
+    "src/napplet-realm-lock.test.ts": {
+      "name": "Sandbox script tests",
+      "description": "Checks how the injected script blocks child frames and early connections."
+    },
+    "src/napplet-url-privacy.test.ts": {
+      "name": "Host address tests",
+      "description": "Checks the frame and page rules that hide the host address."
+    },
+    "src/nip5d-referrer-warning.test.ts": {
+      "name": "Referrer warning tests",
+      "description": "Checks that missing referrer protection produces one actionable warning."
+    },
+    "src/nip5d-revocation-hook-warning.test.ts": {
+      "name": "Removal warning tests",
+      "description": "Checks that the shell still revokes a napplet and warns when the host lacks a removal hook."
+    },
+    "src/shell-late-services.test.ts": {
+      "name": "Late service tests",
+      "description": "Checks that changes to registered services reach the list advertised to napplets."
     }
   }
 }

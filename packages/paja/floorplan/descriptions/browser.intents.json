@@ -51,6 +51,18 @@
     "src/intent-link.ts": {
       "name": "Intent link format",
       "description": "Creates and parses Paja's shareable intent deep links, capped at a configurable size, without running them."
+    },
+    "src/browser-intent-discovery-host.ts": {
+      "name": "Handler search controls",
+      "description": "Searches permitted relays for apps that can open a shared request."
+    },
+    "src/browser-intent-handlers-panel.ts": {
+      "name": "Installed app choices",
+      "description": "Lists installed apps by the requests they handle and shows which app opens each by default."
+    },
+    "src/intent-handler-discovery.ts": {
+      "name": "Handler discovery",
+      "description": "Verifies advertised handlers and drops unsigned or mismatched offers."
     }
   }
 }

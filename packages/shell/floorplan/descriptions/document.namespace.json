@@ -6,11 +6,11 @@
     },
     "src/napplet-experimental.ts": {
       "name": "Experimental switches",
-      "description": "Lists opt-in, off-by-default host hardening switches, such as locking nested frames, that may change without notice."
+      "description": "Lets a host opt out of child frame and network hint prevention while mandatory checks stay active."
     },
     "src/napplet-namespace.ts": {
-      "name": "window.napplet script",
-      "description": "Generates the one self-contained script placed before a napplet's code that gives it window.napplet for each offered domain."
+      "name": "Injected helper script",
+      "description": "Disables native WebRTC before handing the shell a private port and exposing the granted domains."
     }
   }
 }

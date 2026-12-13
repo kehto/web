@@ -1,0 +1,112 @@
+{
+  "files": {
+    "src/kehto/domains/ble.ts": {
+      "name": "Bluetooth service",
+      "description": "Provides repeatable responses for device selection and Bluetooth connections."
+    },
+    "src/kehto/domains/common.ts": {
+      "name": "Nostr helpers service",
+      "description": "Provides repeatable responses for encoding and decoding Nostr identifiers."
+    },
+    "src/kehto/domains/config.ts": {
+      "name": "Configuration service",
+      "description": "Provides repeatable responses for reading and changing settings."
+    },
+    "src/kehto/domains/count.ts": {
+      "name": "Event counts service",
+      "description": "Provides repeatable responses for counting events matching a filter."
+    },
+    "src/kehto/domains/cvm.ts": {
+      "name": "ContextVM service",
+      "description": "Provides repeatable responses for finding and calling the test echo tool."
+    },
+    "src/kehto/domains/dm.ts": {
+      "name": "Direct messages service",
+      "description": "Provides repeatable responses for private message delivery."
+    },
+    "src/kehto/domains/fs.ts": {
+      "name": "File access service",
+      "description": "Provides repeatable responses for file and folder operations."
+    },
+    "src/kehto/domains/gamepad.ts": {
+      "name": "Controllers service",
+      "description": "Provides repeatable responses for gamepad samples and connection changes."
+    },
+    "src/kehto/domains/identity.ts": {
+      "name": "Identity service",
+      "description": "Provides repeatable responses for reading the current user profile."
+    },
+    "src/kehto/domains/index.ts": {
+      "name": "Test service list",
+      "description": "Orders the service modules used by the full profile."
+    },
+    "src/kehto/domains/intent.ts": {
+      "name": "App requests service",
+      "description": "Provides repeatable responses for choosing a handler and delivering an app request."
+    },
+    "src/kehto/domains/keys.ts": {
+      "name": "Keyboard shortcuts service",
+      "description": "Provides repeatable responses for registering shortcuts and delivering key presses."
+    },
+    "src/kehto/domains/link.ts": {
+      "name": "External links service",
+      "description": "Provides repeatable responses for opening a requested address."
+    },
+    "src/kehto/domains/lists.ts": {
+      "name": "Nostr lists service",
+      "description": "Provides repeatable responses for selecting and retrieving lists."
+    },
+    "src/kehto/domains/llm.ts": {
+      "name": "Language models service",
+      "description": "Provides repeatable responses for model discovery and generated replies."
+    },
+    "src/kehto/domains/media.ts": {
+      "name": "Media playback service",
+      "description": "Provides repeatable responses for playback controls and session events."
+    },
+    "src/kehto/domains/memory-relay.ts": {
+      "name": "Shared test relay",
+      "description": "Keeps events in memory for relay and outbox tests."
+    },
+    "src/kehto/domains/notify.ts": {
+      "name": "Notifications service",
+      "description": "Provides repeatable responses for notifications and user actions."
+    },
+    "src/kehto/domains/outbox.ts": {
+      "name": "Outbox service",
+      "description": "Provides repeatable responses for looking up signed events by identifier."
+    },
+    "src/kehto/domains/relay.ts": {
+      "name": "Relay access service",
+      "description": "Provides repeatable responses for subscriptions and event publication."
+    },
+    "src/kehto/domains/resource.ts": {
+      "name": "Resource access service",
+      "description": "Provides repeatable responses for retrieving bytes from approved addresses."
+    },
+    "src/kehto/domains/serial.ts": {
+      "name": "Serial devices service",
+      "description": "Provides repeatable responses for opening a serial session and exchanging data."
+    },
+    "src/kehto/domains/sessions.ts": {
+      "name": "Device sessions",
+      "description": "Assigns predictable session identifiers and tracks open device connections."
+    },
+    "src/kehto/domains/theme.ts": {
+      "name": "Appearance service",
+      "description": "Provides repeatable responses for reading colors and receiving theme changes."
+    },
+    "src/kehto/domains/types.ts": {
+      "name": "Service contract",
+      "description": "Describes the services and controls each domain supplies to a test session."
+    },
+    "src/kehto/domains/upload.ts": {
+      "name": "File uploads service",
+      "description": "Provides repeatable responses for sending file bytes to a Blossom server."
+    },
+    "src/kehto/domains/webrtc.ts": {
+      "name": "WebRTC service",
+      "description": "Provides repeatable responses for exchanging data over shell-managed connections."
+    }
+  }
+}

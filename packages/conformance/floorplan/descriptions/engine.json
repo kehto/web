@@ -1,0 +1,28 @@
+{
+  "files": {
+    "src/engine.ts": {
+      "name": "Run coordinator",
+      "description": "Runs both shell variants and counts the outcomes by severity."
+    },
+    "src/index.ts": {
+      "name": "Library exports",
+      "description": "Exposes the runner, probe definitions, reports and contract references."
+    },
+    "src/model.ts": {
+      "name": "Result records",
+      "description": "Defines check results, evidence, coverage and the combined verdict."
+    },
+    "src/scenario.ts": {
+      "name": "Scenario helpers",
+      "description": "Collects probe reports and applies several checks to shared evidence."
+    },
+    "src/target.ts": {
+      "name": "Host contract",
+      "description": "Describes how a test host creates sessions, loads probes and reports frame evidence."
+    },
+    "src/version.ts": {
+      "name": "Package version",
+      "description": "Reads the conformance version recorded at build time."
+    }
+  }
+}

@@ -25,7 +25,8 @@
         "src/config-file.ts",
         "src/node-compat.d.ts",
         "src/host-page.ts",
-        "tsup.config.ts"
+        "tsup.config.ts",
+        "src/server-resource-proxy.ts"
       ]
     },
     {
@@ -38,7 +39,11 @@
         "src/options.ts",
         "src/simulation.ts",
         "src/multiplayer-config.ts",
-        "src/parity.ts"
+        "src/parity.ts",
+        "src/cvm-registry-config.ts",
+        "src/nostr-kinds.ts",
+        "src/settings-registry.ts",
+        "src/settings.ts"
       ]
     },
     {
@@ -83,14 +88,17 @@
       "parent": "browser",
       "label": "Napplet loading",
       "kind": "feature",
-      "summary": "Turns a dev-server URL, a dropped HTML file or a Nostr napplet pointer into verified bytes, then places them in a sandboxed iframe and binds its NIP-5D identity.",
+      "summary": "Checks the host page before opening frames, verifies signed downloads and loads each target through a sandboxed document.",
       "paths": [
         "src/runtime-resolver.ts",
         "src/local-target.ts",
         "src/browser-local-loader.ts",
         "src/browser-target-frame.ts",
         "src/browser-target-diagnostics.ts",
-        "src/browser-nip5d-host.ts"
+        "src/browser-nip5d-host.ts",
+        "src/target-network.ts",
+        "src/runtime-pointer-outcome.ts",
+        "src/runtime-pointer-replacements.ts"
       ]
     },
     {
@@ -154,7 +162,8 @@
         "src/browser-upload.ts",
         "src/browser-fs.ts",
         "src/browser-fs-support.ts",
-        "src/browser-resource.ts"
+        "src/browser-resource.ts",
+        "src/resource-address.ts"
       ]
     },
     {
@@ -192,7 +201,8 @@
         "src/browser-catalog-intent-service.ts",
         "src/installed-napplet-catalog.ts",
         "src/intent-link.ts",
-        "src/intent-launcher.ts"
+        "src/intent-launcher.ts",
+        "src/intent-handler-discovery.ts"
       ]
     },
     {
@@ -207,7 +217,9 @@
         "src/browser-devtools.ts",
         "src/browser-relay-panel.ts",
         "src/browser-sidebar-sections.ts",
-        "src/browser-gamepad-indicators.ts"
+        "src/browser-gamepad-indicators.ts",
+        "src/message-log-outcome.ts",
+        "src/render-scheduler.ts"
       ]
     },
     {
@@ -336,7 +348,7 @@
         },
         {
           "node": "src/browser-target-frame.ts",
-          "note": "Navigates a fresh sandboxed iframe via srcdoc and registers its identity with the shell."
+          "note": "Checks the frame policy before launch, registers the verified identity and assigns the prepared HTML through srcdoc."
         },
         {
           "node": "src/browser-nip5d-host.ts",

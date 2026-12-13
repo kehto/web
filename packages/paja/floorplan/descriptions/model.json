@@ -19,6 +19,22 @@
     "src/simulation.ts": {
       "name": "Simulated environment",
       "description": "Turns flags or config into a complete simulated setup: identity, relays, storage, uploads, theme, config values and enabled domains."
+    },
+    "src/cvm-registry-config.ts": {
+      "name": "ContextVM registry settings",
+      "description": "Reads pinned tool families and handles the earlier multiplayer registry option."
+    },
+    "src/nostr-kinds.ts": {
+      "name": "Nostr event numbers",
+      "description": "Names the event kinds that Paja reads and publishes."
+    },
+    "src/settings-registry.ts": {
+      "name": "Settings limits",
+      "description": "Lists adjustable settings with their defaults and allowed ranges."
+    },
+    "src/settings.ts": {
+      "name": "Active settings",
+      "description": "Validates overrides and supplies the effective value for each setting."
     }
   }
 }

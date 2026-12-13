@@ -35,6 +35,10 @@
     "tsup.config.ts": {
       "name": "Build setup",
       "description": "Builds the Node entry points and, separately, the self-contained browser-host.js bundle with all Kehto and napplet code inlined."
+    },
+    "src/server-resource-proxy.ts": {
+      "name": "Shared resource proxy",
+      "description": "Retrieves allowed resources for both the Paja server and the standalone proxy."
     }
   }
 }
