@@ -68,6 +68,45 @@ test.describe('conformance mutation self-tests (kehto/web#187)', () => {
     expect(names).toEqual(MUTATION_NAMES);
   });
 
+  test('the startup gamepad snapshot cannot finish a delayed Firewall subscription', async ({ page }) => {
+    // The binding subscribes on injection. Hold just the probe's second send
+    // so the collector can deliver its report ahead of that port message.
+    await page.addInitScript(() => {
+      const post = MessagePort.prototype.postMessage;
+      let subscriptions = 0;
+      MessagePort.prototype.postMessage = function (this: MessagePort, message: unknown, transfer = []) {
+        if ((message as { type?: string } | null)?.type === 'gamepad.subscribe' && ++subscriptions === 2
+          && document.querySelector('meta[content="Reference probe: firewall-gamepad"]')) {
+          setTimeout(() => Reflect.apply(post, this, [message, transfer]), 45);
+          return;
+        }
+        Reflect.apply(post, this, [message, transfer]);
+      };
+    });
+    await page.goto(server.url);
+    const evidence = await page.evaluate(async () => {
+      type Api = typeof import('../../packages/conformance/src/browser.js');
+      const api = (window as unknown as { __kehtoConformance: Api }).__kehtoConformance;
+      const run = await api.runKehtoConformance({ profile: 'full', domains: ['gamepad'] });
+      return run.checks.filter((check) => check.id === 'catalog/firewall-denial').map((check) => ({
+        variant: check.variant,
+        status: check.status,
+        snapshots: run.transcript
+          .filter((entry) => entry.variant === check.variant && entry.endpoint.startsWith('fw-')
+            && entry.tap === 'host' && entry.direction === 'runtime->napplet')
+          .map((entry) => entry.envelope),
+      }));
+    });
+    expect(evidence.map((row) => row.variant)).toEqual(['full/shell-present', 'full/shell-absent']);
+    for (const row of evidence) {
+      expect(row.status).toBe('pass');
+      expect(row.snapshots).toContainEqual(expect.objectContaining({ type: 'gamepad.state', available: true }));
+      expect(row.snapshots).toContainEqual(expect.objectContaining({
+        type: 'gamepad.state', available: false, reason: 'blocked', focused: false, pads: [],
+      }));
+    }
+  });
+
   for (const name of MUTATION_NAMES) {
     test(`${name} fails only its intended checks`, async ({ page }) => {
       const result = await runMutation(page, server.url, name);
