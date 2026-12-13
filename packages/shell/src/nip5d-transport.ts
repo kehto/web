@@ -21,7 +21,7 @@ import { hasNappletReferrerPolicy, hasNappletReferrerPolicyMeta, NAPPLET_REFERRE
 import type { Runtime } from '@kehto/runtime';
 import type { NappletMessage } from '@napplet/core';
 import { hasNestedContext } from './nested-context-tripwire.js';
-import { originRegistry } from './origin-registry.js';
+import { isClaimedPort, originRegistry } from './origin-registry.js';
 import { handleShellReady, registerSourceSession, type ShellReadyState } from './shell-ready.js';
 import type { NappletMessageDecision, NappletRevocationReason, ShellAdapter, UnroutedMessageInfo } from './types.js';
 
@@ -170,6 +170,7 @@ function helloFailure(event: MessageEvent, alreadyBound: boolean): NappletRevoca
  */
 function closeTransferredPorts(event: MessageEvent): void {
   for (const port of event.ports ?? []) {
+    if (isClaimedPort(port)) continue;
     try {
       port.close();
     } catch {
@@ -246,6 +247,34 @@ function sessionContext(
   };
 }
 
+function windowMessageHandler(
+  hooks: ShellAdapter,
+  currentBinding: (id: string) => PortBinding | undefined,
+  revokeNapplet: Nip5dTransport['revokeNapplet'],
+  bindPort: (id: string, source: Window, origin: string, port: MessagePort) => void,
+): Nip5dTransport['handleMessage'] {
+  return function handleMessage(event: MessageEvent): void {
+    const sourceWindow = event.source as Window | null;
+    if (!sourceWindow) {
+      reportUnrouted(hooks, event, 'no-source-window');
+      return;
+    }
+    const windowId = originRegistry.getWindowId(sourceWindow);
+    if (!windowId) {
+      reportUnrouted(hooks, event, 'unregistered-window');
+      return;
+    }
+
+    const bound = Boolean(currentBinding(windowId) || originRegistry.getPort(windowId));
+    const failure = rejectWindowMessage(event, bound);
+    if (failure) revokeNapplet(windowId, failure);
+    else if (hasNestedContext(sourceWindow)) {
+      closeTransferredPorts(event);
+      revokeNapplet(windowId, 'nested-context');
+    } else bindPort(windowId, sourceWindow, event.origin, event.ports[0]);
+  };
+}
+
 /**
  * Create the port-bound transport for one bridge/runtime pair.
  *
@@ -260,6 +289,7 @@ function sessionContext(
 export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTransport {
   const { hooks, runtime, state: shellReadyState } = options;
   const bindings = new Map<string, PortBinding>();
+  const observed = new WeakMap<Window, HTMLIFrameElement>();
 
   /** The live binding for a window; drops bindings whose port the host already unregistered. */
   function currentBinding(windowId: string): PortBinding | undefined {
@@ -274,7 +304,8 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
 
   function revokeNapplet(windowId: string, reason: NappletRevocationReason = 'host'): void {
     const binding = currentBinding(windowId);
-    const registered = originRegistry.getIframeWindow(windowId) !== null;
+    const registered = originRegistry.getIframeWindow(windowId);
+    const frame = registered && observed.get(registered);
     if (!binding && !registered) return;
     bindings.delete(windowId);
     if (binding) binding.port.onmessage = null;
@@ -289,6 +320,9 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
       hooks.onNappletRevoked?.({ windowId, reason, detail: REVOCATION_DETAIL[reason] });
     } catch {
       // A misbehaving host hook must not keep a revoked binding alive.
+    } finally {
+      // Hosts may replace the revoked frame in their hook. Remove any survivor.
+      if (frame?.isConnected) frame.remove();
     }
   }
 
@@ -341,6 +375,10 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     if (!binding) return 0;
     let released = 0;
     while (binding.deferred.length > 0 && currentBinding(windowId) === binding) {
+      if (hasNestedContext(binding.sourceWindow)) {
+        revokeNapplet(windowId, 'nested-context');
+        break;
+      }
       const envelope = binding.deferred.shift() as NappletMessage;
       if (!registerSourceSession(sessionContext(options, windowId, binding))) continue;
       runtime.handleMessage(windowId, envelope);
@@ -351,7 +389,7 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
 
   function bindPort(windowId: string, sourceWindow: Window, origin: string, port: MessagePort): void {
     if (!originRegistry.bindPort(windowId, port)) {
-      port.close();
+      if (!isClaimedPort(port)) port.close();
       revokeNapplet(windowId, 'second-hello');
       return;
     }
@@ -384,24 +422,6 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     registerSourceSession(sessionContext(options, windowId, binding));
   }
 
-  function handleMessage(event: MessageEvent): void {
-    const sourceWindow = event.source as Window | null;
-    if (!sourceWindow) {
-      reportUnrouted(hooks, event, 'no-source-window');
-      return;
-    }
-    const windowId = originRegistry.getWindowId(sourceWindow);
-    if (!windowId) {
-      reportUnrouted(hooks, event, 'unregistered-window');
-      return;
-    }
-
-    const bound = Boolean(currentBinding(windowId) || originRegistry.getPort(windowId));
-    const failure = rejectWindowMessage(event, bound);
-    if (failure) revokeNapplet(windowId, failure);
-    else bindPort(windowId, sourceWindow, event.origin, event.ports[0]);
-  }
-
   function observeFrame(
     frame: HTMLIFrameElement,
     windowId: string,
@@ -414,6 +434,8 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
       frame.remove();
       throw error;
     }
+    const win = originRegistry.getIframeWindow(windowId);
+    if (win) observed.set(win, frame);
     return observeNappletFrame(frame, windowId, observation, (reason) => revokeNapplet(windowId, reason));
   }
 
@@ -426,5 +448,6 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     bindings.clear();
   }
 
+  const handleMessage = windowMessageHandler(hooks, currentBinding, revokeNapplet, bindPort);
   return { handleMessage, revokeNapplet, releaseDeferred, observeFrame, destroy };
 }

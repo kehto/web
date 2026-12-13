@@ -51,6 +51,7 @@ function makeFrameWindow(): Window & { postMessage: ReturnType<typeof vi.fn> } {
 function observedFrame() {
   return Object.assign(new EventTarget(), {
     ownerDocument: { querySelectorAll: () => [{ content: "frame-src 'none'" }] },
+    isConnected: true,
     remove: vi.fn(),
   });
 }
@@ -316,6 +317,35 @@ describe('nested-context tripwire', () => {
     bridge.destroy();
   });
 
+  it('refuses a second presenter without closing the original binding', async () => {
+    const first = setup('first');
+    const second = setup('second');
+    first.hello();
+    const port = originRegistry.getPort(first.windowId)!;
+    expect(originRegistry.bindPort(second.windowId, port)).toBe(false);
+    second.hello([port]);
+    expect(second.revocations).toHaveLength(1);
+    expect(originRegistry.getWindowId(second.win)).toBeUndefined();
+    expect(originRegistry.getPort(first.windowId)).toBe(port);
+    const reply = nextMessage(first.napplet);
+    first.napplet.postMessage({ type: 'shell.ready' });
+    await expect(reply).resolves.toMatchObject({ type: 'shell.init' });
+    first.bridge.destroy();
+    second.bridge.destroy();
+  });
+
+  it('closes the transferred port before admitting a hello with a child already present', () => {
+    const { bridge, win, windowId, hello, revocations } = setup();
+    Object.defineProperty(win, 'length', { value: 1 });
+    const port = new MessageChannel().port2;
+    const close = vi.spyOn(port, 'close');
+    hello([port]);
+    expect(close).toHaveBeenCalledOnce();
+    expect(revocations).toEqual([expect.objectContaining({ reason: 'nested-context' })]);
+    expect(bridge.runtime.sessionRegistry.getEntryByWindowId(windowId)).toBeUndefined();
+    bridge.destroy();
+  });
+
   function lockedSetup(nestedContextLock: boolean | undefined) {
     const context = setup();
     const frame = observedFrame();
@@ -325,7 +355,8 @@ describe('nested-context tripwire', () => {
   }
 
   it('revokes a locked napplet whose Window holds a child frame on its next port envelope', async () => {
-    const { bridge, windowId, napplet, revocations, setChildren } = lockedSetup(true);
+    const { bridge, windowId, napplet, frame, revocations, setChildren } = lockedSetup(true);
+    const close = vi.spyOn(originRegistry.getPort(windowId)!, 'close');
     setChildren(0);
     napplet.postMessage({ type: 'shell.ready' });
     await flush();
@@ -335,6 +366,9 @@ describe('nested-context tripwire', () => {
     await flush();
     expect(revocations).toEqual([expect.objectContaining({ windowId, reason: 'nested-context' })]);
     expect(originRegistry.getPort(windowId)).toBeUndefined();
+    expect(bridge.runtime.sessionRegistry.getEntryByWindowId(windowId)).toBeUndefined();
+    expect(close).toHaveBeenCalledOnce();
+    expect(frame.remove).toHaveBeenCalledOnce();
     bridge.destroy();
   });
 
