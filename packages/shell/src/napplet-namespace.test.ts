@@ -2498,15 +2498,29 @@ describe('NIP-5D direct WebRTC egress neutering', () => {
     const names = [
       'RTCPeerConnection', 'RTCDataChannel', 'RTCSessionDescription', 'RTCIceCandidate',
       'RTCRtpSender', 'webkitRTCPeerConnection', 'mozRTCPeerConnection',
+      'webkitRTCSessionDescription', 'mozRTCSessionDescription', 'webkitRTCIceCandidate', 'mozRTCIceCandidate',
     ];
     for (const name of names) realm[name] = function FakeRtc() {};
 
     runPrelude(renderNappletNamespacePrelude({ domains: ['shell'] }), target);
 
-    for (const name of names) expect(realm[name], name).toBeUndefined();
+    for (const name of names) {
+      expect(Object.getOwnPropertyDescriptor(realm, name), name).toMatchObject({
+        value: undefined, configurable: false, writable: false,
+      });
+    }
     expect(Object.keys(realm).filter((key) => key.startsWith('RTC'))).toEqual([]);
     // Unrelated globals are left alone.
     expect(typeof realm.MessageChannel).toBe('function');
+  });
+
+  it('stops parsing and faults the handoff if a WebRTC constructor cannot be disabled', () => {
+    const target = Object.assign(createPreludeTestWindow(), { stop: vi.fn() });
+    Object.defineProperty(target, 'RTCPeerConnection', { value: class {}, configurable: false });
+    runPrelude(renderNappletNamespacePrelude({ domains: ['webrtc'] }), target);
+    expect(target.stop).toHaveBeenCalledOnce();
+    expect(target.hellos).toEqual([{ message: { type: 'napplet.hello' }, targetOrigin: '*', transfer: [] }]);
+    expect(target.napplet).toBeUndefined();
   });
 
   it('pins the neutered constructors so napplet code cannot restore them', () => {
