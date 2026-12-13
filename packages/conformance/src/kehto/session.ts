@@ -105,6 +105,7 @@ function endpointFor(state: SessionState, input: {
       const entry = state.bridge.runtime.sessionRegistry.getEntryByWindowId(id);
       const endpointId = state.backends.incEndpointId(state.bridge, id);
       return {
+        ...(channel ? { framePolicyBeforeCreation: channel.framePolicyBeforeCreation } : {}),
         sandbox: frame?.getAttribute('sandbox') ?? '',
         src: frame?.getAttribute('src') ?? null,
         srcdoc: frame?.srcdoc ?? '',

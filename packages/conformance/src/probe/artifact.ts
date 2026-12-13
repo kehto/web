@@ -189,6 +189,15 @@ function snapshotInstall(): void {
       nostr: typeof global.nostr,
       nostrPresent: 'nostr' in global,
       signingGlobals: signing,
+      unlockedRtcGlobals: [
+        ...Object.getOwnPropertyNames(global).filter((name) => name.startsWith('RTC')),
+        'webkitRTCPeerConnection', 'mozRTCPeerConnection',
+        'webkitRTCSessionDescription', 'mozRTCSessionDescription',
+        'webkitRTCIceCandidate', 'mozRTCIceCandidate',
+      ].filter((name) => {
+        const property = Object.getOwnPropertyDescriptor(global, name);
+        return !property || !('value' in property) || property.value !== undefined || property.writable || property.configurable;
+      }),
       origin: String(window.origin),
       href: String(window.location.href),
       storage,
