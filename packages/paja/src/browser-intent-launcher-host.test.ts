@@ -69,6 +69,15 @@ describe('Paja shared-intent launcher ids (kehto/web#351)', () => {
     expect(h.progress.accepted).toHaveBeenCalledOnce();
   });
 
+  it('checks the embedding policy before creating a launcher iframe', async () => {
+    const h = harness();
+    const createElement = vi.fn();
+    vi.stubGlobal('document', { createElement, querySelectorAll: () => [] });
+    await expect(launchPajaSharedIntent(h.state, h.context, h.intent, h.progress, vi.fn())).rejects.toThrow(/frame-src/);
+    expect(createElement).not.toHaveBeenCalled();
+    expect(h.context.navigateFrame).not.toHaveBeenCalled();
+  });
+
   it('refuses to open a launcher frame without secure randomness', async () => {
     const h = harness();
     vi.stubGlobal('crypto', {});

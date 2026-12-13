@@ -190,8 +190,9 @@ survives same-frame navigation, but the port lives only in the verified document
   This prevents network navigation before the first load, even for a napplet
   with direct network grants.
 - A port can identify only one napplet. The bridge checks for children at
-  hello, load, port delivery and deferred dispatch, then removes any revoked
-  frame the host left connected. The prelude disables native WebRTC before
+  hello, load, port delivery and deferred dispatch, and removes a faulted
+  frame if the host left it connected. On deliberate retirement the host
+  manages the blank slot and replaces it before relaunch. The prelude disables native WebRTC before
   handoff. If that fails, it stops parsing and the shell rejects the hello.
   The shell can still offer the mediated `webrtc` domain.
 - `originRegistry.register()` throws for a `Window` that already handed over (or

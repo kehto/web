@@ -354,6 +354,16 @@ describe('nested-context tripwire', () => {
     return { ...context, frame, setChildren: (count: number) => { (context.win as unknown as { length: number }).length = count; } };
   }
 
+  it('leaves the frame slot to the host on deliberate retirement', () => {
+    const { bridge, windowId, napplet, frame } = lockedSetup(undefined);
+    bridge.revokeNapplet(windowId, 'host');
+    expect(originRegistry.getPort(windowId)).toBeUndefined();
+    expect(bridge.runtime.sessionRegistry.getEntryByWindowId(windowId)).toBeUndefined();
+    expect(frame.remove).not.toHaveBeenCalled();
+    bridge.destroy();
+    napplet.close();
+  });
+
   it('revokes a locked napplet whose Window holds a child frame on its next port envelope', async () => {
     const { bridge, windowId, napplet, frame, revocations, setChildren } = lockedSetup(true);
     const close = vi.spyOn(originRegistry.getPort(windowId)!, 'close');

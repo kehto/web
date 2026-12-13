@@ -586,7 +586,9 @@ Authority: [NIP-5D at
   closes the port. It also revokes the binding, sessions, subscriptions and
   frozen environment, and calls `ShellAdapter.onNappletRevoked` so the host
   removes the frame. The bridge removes a still-connected observed frame
-  even if that hook fails. `originRegistry.register` refuses a spent `Window`. Hosts
+  on a protocol fault even if that hook fails. On deliberate retirement
+  the host can keep a blank slot until it replaces the spent frame.
+  `originRegistry.register` refuses a spent `Window`. Hosts
   create a fresh iframe for every navigation; Paja and the e2e harness do.
 - Bootstrap faults, checked against [NIP-5D at
   `15b70445009c0eda10e71afea9426d4d21c77577`](https://github.com/nostr-protocol/nips/blob/15b70445009c0eda10e71afea9426d4d21c77577/5D.md)
@@ -598,8 +600,8 @@ Authority: [NIP-5D at
   later hello could then come from napplet code. After the handoff, every
   rejected window-level message closes the ports it carried too. Paja's
   launcher host messages count only once the launcher's port is bound; before
-  that they reach the bridge as a fault. `@kehto/shell` doesn't own the frame
-  element, so removal is the host's `onNappletRevoked`. A host without that
+  that they reach the bridge as a fault. The host can replace the frame in
+  `onNappletRevoked` before the bridge checks for removal. A host without that
   hook gets one console warning naming it. Regression:
   `packages/shell/src/nip5d-port-binding.test.ts` (port closure for each
   fault, no later bind),

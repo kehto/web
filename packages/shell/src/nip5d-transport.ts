@@ -321,8 +321,9 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     } catch {
       // A misbehaving host hook must not keep a revoked binding alive.
     } finally {
-      // Hosts may replace the revoked frame in their hook. Remove any survivor.
-      if (frame?.isConnected) frame.remove();
+      // The host owns deliberate retirement and may reuse the blank slot.
+      // On a fault, remove the old frame even if the hook failed.
+      if (reason !== 'host' && frame?.isConnected) frame.remove();
     }
   }
 

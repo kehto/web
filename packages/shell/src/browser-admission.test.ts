@@ -58,6 +58,22 @@ describe('shared browser admission transaction', () => {
     expect(f.runtime.sessionRegistry.getEntryByWindowId('frame')).toBeUndefined();
   });
 
+  it('retires the provisional session if the host loses its policy during consent', async () => {
+    let protectedHost = true;
+    const f = fixture(async () => {
+      protectedHost = false;
+      return { effect: 'allow', lifetime: 'session' };
+    });
+    const hostDocument = {
+      querySelectorAll: () => protectedHost ? [{ content: "frame-src 'none'" }] : [],
+    } as unknown as Document;
+    const result = await admitBrowserDocument({ ...f.options, hostDocument, required: ['theme', 'resource'] });
+    expect(result.status).toBe('invalid');
+    expect(f.commit).not.toHaveBeenCalled();
+    expect(f.runtime.sessionRegistry.getEntryByWindowId('frame')).toBeUndefined();
+    f.runtime.destroy();
+  });
+
   it('holds executable bytes until one current launch decision commits exact namespace and CSP', async () => {
     let answer!: (value: ApprovalAnswer) => void;
     let shown!: () => void;
