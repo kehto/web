@@ -81,11 +81,36 @@ tags, so this is a bounded Kehto policy for the legacy adapter (kehto/web#525):
 
 ### Shell CSP enforcement
 
-CSP authority is [NIP-5D at
-`24711d9c47bbdd07908bf1d52bf677d9cbc530f0`](https://github.com/dskvr/nips/blob/24711d9c47bbdd07908bf1d52bf677d9cbc530f0/5D.md).
-The composition was also checked against [NAP-SHELL on master at
-`a040914b4bbd3a5cd8a14b0f316a723c968ebfb2`](https://github.com/napplet/naps/blob/a040914b4bbd3a5cd8a14b0f316a723c968ebfb2/naps/NAP-SHELL.md).
-CSP is a NIP-5D web-binding concern; it adds no NAP domain, message, or permission.
+The [NIP-5D browser contract](https://github.com/dskvr/nips/blob/c56ab13d448b9995db58885813e9901569a96218/5D.md)
+was checked on 2026-12-13 against [NAP-SHELL](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-SHELL.md)
+and [NAP-WEBRTC PR 59](https://github.com/napplet/naps/blob/fb4dd6f0e6294e1837733d2af61931e3e114bd97/naps/NAP-WEBRTC.md).
+The browser requirements are independent of optional shell readiness. No new
+NAP domain, message or permission is involved.
+
+Before creating **any** napplet iframe the embedding document must enforce
+`frame-src 'none'`. A direct connection grant cannot relax this rule.
+A network navigation can start before the first load event, when counting
+loads and watching the private port cannot detect a replacement in time.
+The host policy blocks the request while verified `srcdoc` still loads.
+
+Render `renderNappletFramePolicyMeta()` in the head or use
+`installNappletFramePolicy(document)` on a dedicated host page. This also
+gives header-only deployments an enforcing meta element that Kehto can check.
+The browser applies multiple policies together. Within each policy the first
+`frame-src` wins. A body meta, a report-only policy or a source list combining
+`'none'` with another source cannot satisfy the check. Do not rely on editing a
+parsed meta in place. The [CSP specification](https://www.w3.org/TR/CSP3/#meta-element)
+allows the browser to ignore that change. After checking the declaration,
+`assertNappletFramePolicy` inserts a fresh enforcing meta once per live document.
+
+Paja renders the policy before its initial frame. Its tabs, replacements and
+intent launcher check it before creation. The conformance stage installs it
+before its collector and probes. The browser harness fetches prepared test
+fixtures and assigns `srcdoc`. Admission checks `hostDocument` before grants
+and again before commit. Observation refuses an unprotected frame, revokes
+its registration and removes it. Browser regressions in
+`tests/e2e/nip5d-port-binding.spec.ts` observe real CSP violations and zero
+navigation requests before and after the first load.
 
 `@kehto/shell` owns CSP preparation. Paja's admitted verified and development
 launches use `admitBrowserDocument` with the closed approved-browser policy;
@@ -99,7 +124,7 @@ relay and Blossom hints do not grant iframe network access, and legacy
 
 | Requirement | Shell treatment | Host choice |
 | --- | --- | --- |
-| CSP first in head before authored resources (SHOULD) | Enforced by preparation, without searching authored comments/scripts for insertion points | No opt-out on this path |
+| CSP first in head before authored resources (MUST) | Enforced by preparation, without searching authored comments/scripts for insertion points | No opt-out on this path |
 | Exact granted connection origins; avoid wildcard/scheme-wide sources (MAY/SHOULD) | Explicit HTTP(S)/WS(S) origins only; normalize, deduplicate, validate | Grant origins; narrow `connect-src`, including `'none'` |
 | No broad `'unsafe-eval'` merely for WASM (MUST NOT) | Always rejected as Kehto policy | Keep or remove the default `'wasm-unsafe-eval'` |
 | Verify artifacts before policy injection, exclude injection from hashes (MUST) | Reference hosts resolve and verify before preparing a rendered copy | Keep original verified bytes and identity; preparation does not authenticate raw HTML |
@@ -143,57 +168,19 @@ still requires the host isolation work tracked in the Firewall migration.
 
 ### Direct WebRTC egress
 
-Spec-gap decision (defense-in-depth beyond the current NIP-5D text). No CSP
-directive covers WebRTC: `connect-src 'none'` does not stop `RTCPeerConnection`,
-so an opaque-origin napplet can open a data channel and exfiltrate with no
-policy recourse. Validated by [napplet/evil](https://github.com/napplet/evil)
-finding #1 and described in [Delta Chat's webxdc security
-write-up](https://delta.chat/en/2023-05-22-webxdc-security). The proposed W3C
-`webrtc` CSP directive (`block`/`allow`) is not reliably implemented and is not
-enforceable from a `<meta>` policy, so CSP cannot close this today.
+NIP-5D requires browser shells to disable native WebRTC in the napplet
+realm. Neither `connect-src 'none'` nor the sandbox reliably restricts it.
+Before handoff, the injected prelude sets every own `RTC*` global and both
+`webkit` and `moz` aliases for `RTCPeerConnection`, `RTCSessionDescription`
+and `RTCIceCandidate` to non-writable, non-configurable `undefined`.
+A failed definition stops parsing and sends a portless hello so the ordinary
+bootstrap-fault path removes the frame without granting a session. The
+bootstrap stays outside the verified bytes. NAP-WEBRTC connections still run
+in the shell realm and the granted `window.napplet.webrtc` interface is unchanged.
 
-Kehto's injected prelude removes the whole WebRTC constructor surface from the
-napplet realm before any napplet script runs: every global whose name starts
-with `RTC` (`RTCPeerConnection`, `RTCDataChannel`, `RTCSessionDescription`,
-`RTCIceCandidate`, `RTCRtp*`, …) plus the legacy `webkit`/`moz`-prefixed aliases,
-each set to a non-writable, non-configurable `undefined`. NAP-WEBRTC is unaffected: its `RTCPeerConnection`
-runs in the shell realm (`packages/paja/src/browser-webrtc.ts`), and the napplet
-reaches it only through the mediated `window.napplet.webrtc` domain, never the
-raw constructor.
-
-Bounded limitation, not yet closed: nested browsing contexts. The napplet CSP
-already carries `child-src 'none'` and `frame-src 'none'`, which block every
-fetched child frame (`data:`, `blob:`, `http(s):`), but `about:srcdoc` and
-`about:blank` documents involve no navigation request, so those directives never
-apply to them. This is the same browser behaviour the host-page `frame-src`
-lock (`NAPPLET_FRAME_POLICY`) relies on to let the verified napplet `srcdoc`
-load. A `srcdoc` or `about:blank` grandchild therefore loads, inherits the
-napplet CSP (which has no WebRTC directive), and runs in a fresh realm the
-prelude sweep never touched, so it has a working `RTCPeerConnection`. Measured
-in Chromium 147 with the napplet CSP in place: a `data:` grandchild is blocked
-with a `frame-src` violation, while a `srcdoc` grandchild loads and
-`createDataChannel()` succeeds (napplet/evil finding #9).
-
-Upstream fix: a shipped `webrtc` CSP directive. Unlike the prelude sweep, an
-inherited CSP reaches every `srcdoc` and `about:blank` descendant, so it is the
-only mechanism that closes the nested-realm case for good. Kehto cannot ship
-it; browsers have to. Per-napplet process isolation is not an end state for a
-web shell: a page cannot request process placement, and giving each napplet its
-own origin to obtain it would make the serving origin the identity authority
-again, contradicting `srcdoc` provenance and content-addressed identity. A
-process-wide control (the Chromium per-process connection cap) is also ruled
-out: napplet frames share it with the shell's own NAP-WEBRTC and it is not
-reliably reclaimable.
-
-Kehto-side mitigation: prevent the nested context in the first place, so no
-fresh realm (and no un-swept `RTCPeerConnection`) ever exists, available as the
-on-by-default `experimental.nestedContextLock`. See "Nested browsing contexts" below. The `webrtc` CSP directive remains the portable
-end state for the day a shipped directive can reach descendant realms directly;
-until then the nested-context lock denies the realm that would carry the egress.
-
-Regression for the shipped part: `tests/e2e/shell-csp.spec.ts` (real opaque
-iframe) and the prelude unit tests in
-`packages/shell/src/napplet-namespace.test.ts`.
+A child document would have fresh constructors, which is why the prevention
+and detection rules below work together. See `tests/e2e/shell-csp.spec.ts`,
+`tests/e2e/nip5d-port-binding.spec.ts` and the `nip5d/webrtc-isolation` probe.
 
 ### Nested browsing contexts
 
@@ -274,8 +261,8 @@ MUST NOT create a child browsing context and a shell MUST treat one as evidence
 of replacement, so the shell revokes the binding (`NappletRevocationReason`
 `nested-context`) whenever the napplet Window reports `length > 0`, for every
 napplet, locked or not. The check runs on events the transport already handles,
-the frame's `load` and each envelope from the bound port, so there is no
-polling. A host cannot turn it off: `observeFrame`'s `nestedContextLock` option
+including hello, frame load, each port envelope and release of deferred
+envelopes. A host cannot turn it off: `observeFrame`'s `nestedContextLock` option
 is deprecated and ignored (`KEHTO_OBSERVE_FRAME_LOCK_IGNORED`). Detection,
 not prevention: a child created and removed between two of those events goes
 unseen, and one that is seen has already run once.
@@ -591,7 +578,8 @@ Authority: [NIP-5D at
   traffic in both directions uses the port, and inbound messages are trusted
   only when `event.currentTarget` is that port.
 - `ShellBridge.handleMessage` accepts a hello only from the `contentWindow` of a
-  registered iframe carrying exactly one port. It binds the verified
+  registered iframe carrying exactly one unclaimed port. A second presenter
+  loses its registration and the original binding remains intact. It binds the verified
   `(dTag, aggregateHash)` to that port and dispatches NAP only from it. Replies
   go through `originRegistry.postToNapplet`, never `iframeWindow.postMessage`,
   and the shell never transfers a port into the iframe.
@@ -599,7 +587,10 @@ Authority: [NIP-5D at
   iframe `load` (`ShellBridge.observeFrame`), or the port closing or failing
   closes the port. It also revokes the binding, sessions, subscriptions and
   frozen environment, and calls `ShellAdapter.onNappletRevoked` so the host
-  removes the frame. `originRegistry.register` refuses a spent `Window`. Hosts
+  removes the frame. The bridge removes a still-connected observed frame
+  on a protocol fault even if that hook fails. On deliberate retirement
+  the host can keep a blank slot until it replaces the spent frame.
+  `originRegistry.register` refuses a spent `Window`. Hosts
   create a fresh iframe for every navigation; Paja and the e2e harness do.
 - Bootstrap faults, checked against [NIP-5D at
   `15b70445009c0eda10e71afea9426d4d21c77577`](https://github.com/nostr-protocol/nips/blob/15b70445009c0eda10e71afea9426d4d21c77577/5D.md)
@@ -611,8 +602,8 @@ Authority: [NIP-5D at
   later hello could then come from napplet code. After the handoff, every
   rejected window-level message closes the ports it carried too. Paja's
   launcher host messages count only once the launcher's port is bound; before
-  that they reach the bridge as a fault. `@kehto/shell` doesn't own the frame
-  element, so removal is the host's `onNappletRevoked`. A host without that
+  that they reach the bridge as a fault. The host can replace the frame in
+  `onNappletRevoked` before the bridge checks for removal. A host without that
   hook gets one console warning naming it. Regression:
   `packages/shell/src/nip5d-port-binding.test.ts` (port closure for each
   fault, no later bind),

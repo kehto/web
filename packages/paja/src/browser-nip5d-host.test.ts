@@ -120,7 +120,8 @@ describe('Paja NIP-5D host integration', () => {
     originRegistry.unregister('single'); // the bridge already revoked: the Window is spent
     runtime.readyWindowIds.add('single');
     const fresh = { removeAttribute: vi.fn(), addEventListener: vi.fn() };
-    const used = { contentWindow: singleWindow, cloneNode: vi.fn(() => fresh), replaceWith: vi.fn() };
+    const used = { ownerDocument: { querySelectorAll: () => [{ content: "frame-src 'none'" }] },
+      contentWindow: singleWindow, cloneNode: vi.fn(() => fresh), replaceWith: vi.fn() };
     context.frame = used as unknown as HTMLIFrameElement;
 
     handlePajaNappletRevoked(state, context, { windowId: 'single', reason: 'window-message', detail: 'x' }, { setStatus, renderDevtools });

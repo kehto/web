@@ -16,12 +16,12 @@
  * @module
  */
 
-import { hasNappletFramePolicy, NAPPLET_FRAME_POLICY } from './frame-policy.js';
+import { assertNappletFramePolicy } from './frame-policy.js';
 import { hasNappletReferrerPolicy, hasNappletReferrerPolicyMeta, NAPPLET_REFERRER_POLICY } from './napplet-url-privacy.js';
 import type { Runtime } from '@kehto/runtime';
 import type { NappletMessage } from '@napplet/core';
 import { hasNestedContext } from './nested-context-tripwire.js';
-import { originRegistry } from './origin-registry.js';
+import { isClaimedPort, originRegistry } from './origin-registry.js';
 import { handleShellReady, registerSourceSession, type ShellReadyState } from './shell-ready.js';
 import type { NappletMessageDecision, NappletRevocationReason, ShellAdapter, UnroutedMessageInfo } from './types.js';
 
@@ -55,7 +55,7 @@ export interface Nip5dTransport {
   revokeNapplet(windowId: string, reason?: NappletRevocationReason): void;
   releaseDeferred(windowId: string): number;
   observeFrame(
-    frame: Pick<HTMLIFrameElement, 'addEventListener' | 'removeEventListener'>,
+    frame: HTMLIFrameElement,
     windowId: string,
     options?: NappletFrameObservation,
   ): () => void;
@@ -101,7 +101,7 @@ const REVOCATION_DETAIL: Readonly<Record<NappletRevocationReason, string>> = {
   'second-load': 'The frame loaded a second document (navigation or reload)',
   'port-closed': 'The bound NIP-5D port closed or failed',
   'deferred-overflow': `More than ${MAX_DEFERRED_MESSAGES} deferred messages were waiting for this frame`,
-  'nested-context': 'A napplet running under the nested-context lock held a child browsing context',
+  'nested-context': 'A napplet held a child browsing context',
   host: 'The host revoked the napplet binding',
 };
 
@@ -123,18 +123,6 @@ function isHello(data: unknown): boolean {
   return typeof data === 'object' && data !== null && (data as { type?: unknown }).type === NAPPLET_HELLO;
 }
 
-let framePolicyWarned = false;
-
-/** Warn once when the host page lacks the frame-src lock that load counting cannot replace. */
-function warnWithoutFramePolicy(frame: object): void {
-  const doc = (frame as { ownerDocument?: Document | null }).ownerDocument;
-  if (framePolicyWarned || !doc || hasNappletFramePolicy(doc)) return;
-  framePolicyWarned = true;
-  console.warn(
-    `[kehto] The host page has no "${NAPPLET_FRAME_POLICY}" CSP. A napplet that navigates its frame before its first load is invisible to NIP-5D's replacement evidence; add renderNappletFramePolicyMeta() to the host page <head>.`,
-  );
-}
-
 let referrerPolicyWarned = false;
 
 /** Warn once when a napplet frame lacks the referrer policy that keeps the shell URL out of `document.referrer`. */
@@ -152,10 +140,9 @@ function warnWithoutReferrerPolicy(frame: object): void {
 
 /** Report a frame's second load, the evidence that its verified document was replaced. */
 function observeFrameLoads(
-  frame: Pick<HTMLIFrameElement, 'addEventListener' | 'removeEventListener'>,
+  frame: HTMLIFrameElement,
   onSecondLoad: () => void,
 ): () => void {
-  warnWithoutFramePolicy(frame);
   warnWithoutReferrerPolicy(frame);
   let loads = 0;
   const onLoad = (): void => {
@@ -183,6 +170,7 @@ function helloFailure(event: MessageEvent, alreadyBound: boolean): NappletRevoca
  */
 function closeTransferredPorts(event: MessageEvent): void {
   for (const port of event.ports ?? []) {
+    if (isClaimedPort(port)) continue;
     try {
       port.close();
     } catch {
@@ -223,9 +211,28 @@ function warnWithoutRevocationHook(hooks: ShellAdapter): void {
   );
 }
 
-/** Watch one frame: a second load revokes, and under the nested-context lock so does a child frame at load. */
+/** Check the host document and remember which element to remove on a fault. */
+function createFrameObserver(
+  observed: WeakMap<Window, HTMLIFrameElement>,
+  revokeNapplet: Nip5dTransport['revokeNapplet'],
+): Nip5dTransport['observeFrame'] {
+  return (frame, windowId, observation = {}) => {
+    try {
+      assertNappletFramePolicy(frame.ownerDocument);
+    } catch (error) {
+      revokeNapplet(windowId);
+      frame.remove();
+      throw error;
+    }
+    const win = originRegistry.getIframeWindow(windowId);
+    if (win) observed.set(win, frame);
+    return observeNappletFrame(frame, windowId, observation, (reason) => revokeNapplet(windowId, reason));
+  };
+}
+
+/** Watch one frame: a second load revokes, and so does a child frame at load. */
 function observeNappletFrame(
-  frame: Pick<HTMLIFrameElement, 'addEventListener' | 'removeEventListener'>,
+  frame: HTMLIFrameElement,
   windowId: string,
   observation: NappletFrameObservation,
   revoke: (reason: NappletRevocationReason) => void,
@@ -259,6 +266,34 @@ function sessionContext(
   };
 }
 
+function windowMessageHandler(
+  hooks: ShellAdapter,
+  currentBinding: (id: string) => PortBinding | undefined,
+  revokeNapplet: Nip5dTransport['revokeNapplet'],
+  bindPort: (id: string, source: Window, origin: string, port: MessagePort) => void,
+): Nip5dTransport['handleMessage'] {
+  return function handleMessage(event: MessageEvent): void {
+    const sourceWindow = event.source as Window | null;
+    if (!sourceWindow) {
+      reportUnrouted(hooks, event, 'no-source-window');
+      return;
+    }
+    const windowId = originRegistry.getWindowId(sourceWindow);
+    if (!windowId) {
+      reportUnrouted(hooks, event, 'unregistered-window');
+      return;
+    }
+
+    const bound = Boolean(currentBinding(windowId) || originRegistry.getPort(windowId));
+    const failure = rejectWindowMessage(event, bound);
+    if (failure) revokeNapplet(windowId, failure);
+    else if (hasNestedContext(sourceWindow)) {
+      closeTransferredPorts(event);
+      revokeNapplet(windowId, 'nested-context');
+    } else bindPort(windowId, sourceWindow, event.origin, event.ports[0]);
+  };
+}
+
 /**
  * Create the port-bound transport for one bridge/runtime pair.
  *
@@ -273,6 +308,7 @@ function sessionContext(
 export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTransport {
   const { hooks, runtime, state: shellReadyState } = options;
   const bindings = new Map<string, PortBinding>();
+  const observed = new WeakMap<Window, HTMLIFrameElement>();
 
   /** The live binding for a window; drops bindings whose port the host already unregistered. */
   function currentBinding(windowId: string): PortBinding | undefined {
@@ -287,7 +323,8 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
 
   function revokeNapplet(windowId: string, reason: NappletRevocationReason = 'host'): void {
     const binding = currentBinding(windowId);
-    const registered = originRegistry.getIframeWindow(windowId) !== null;
+    const registered = originRegistry.getIframeWindow(windowId);
+    const frame = registered && observed.get(registered);
     if (!binding && !registered) return;
     bindings.delete(windowId);
     if (binding) binding.port.onmessage = null;
@@ -302,6 +339,10 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
       hooks.onNappletRevoked?.({ windowId, reason, detail: REVOCATION_DETAIL[reason] });
     } catch {
       // A misbehaving host hook must not keep a revoked binding alive.
+    } finally {
+      // The host owns deliberate retirement and may reuse the blank slot.
+      // On a fault, remove the old frame even if the hook failed.
+      if (reason !== 'host' && frame?.isConnected) frame.remove();
     }
   }
 
@@ -354,6 +395,10 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     if (!binding) return 0;
     let released = 0;
     while (binding.deferred.length > 0 && currentBinding(windowId) === binding) {
+      if (hasNestedContext(binding.sourceWindow)) {
+        revokeNapplet(windowId, 'nested-context');
+        break;
+      }
       const envelope = binding.deferred.shift() as NappletMessage;
       if (!registerSourceSession(sessionContext(options, windowId, binding))) continue;
       runtime.handleMessage(windowId, envelope);
@@ -364,7 +409,7 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
 
   function bindPort(windowId: string, sourceWindow: Window, origin: string, port: MessagePort): void {
     if (!originRegistry.bindPort(windowId, port)) {
-      port.close();
+      if (!isClaimedPort(port)) port.close();
       revokeNapplet(windowId, 'second-hello');
       return;
     }
@@ -397,32 +442,6 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     registerSourceSession(sessionContext(options, windowId, binding));
   }
 
-  function handleMessage(event: MessageEvent): void {
-    const sourceWindow = event.source as Window | null;
-    if (!sourceWindow) {
-      reportUnrouted(hooks, event, 'no-source-window');
-      return;
-    }
-    const windowId = originRegistry.getWindowId(sourceWindow);
-    if (!windowId) {
-      reportUnrouted(hooks, event, 'unregistered-window');
-      return;
-    }
-
-    const bound = Boolean(currentBinding(windowId) || originRegistry.getPort(windowId));
-    const failure = rejectWindowMessage(event, bound);
-    if (failure) revokeNapplet(windowId, failure);
-    else bindPort(windowId, sourceWindow, event.origin, event.ports[0]);
-  }
-
-  function observeFrame(
-    frame: Pick<HTMLIFrameElement, 'addEventListener' | 'removeEventListener'>,
-    windowId: string,
-    observation: NappletFrameObservation = {},
-  ): () => void {
-    return observeNappletFrame(frame, windowId, observation, (reason) => revokeNapplet(windowId, reason));
-  }
-
   function destroy(): void {
     // Shutdown closes every bound port; those frames can never be re-bound.
     for (const [windowId, binding] of bindings) {
@@ -432,5 +451,7 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     bindings.clear();
   }
 
+  const observeFrame = createFrameObserver(observed, revokeNapplet);
+  const handleMessage = windowMessageHandler(hooks, currentBinding, revokeNapplet, bindPort);
   return { handleMessage, revokeNapplet, releaseDeferred, observeFrame, destroy };
 }

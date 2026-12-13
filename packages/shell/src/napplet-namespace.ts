@@ -123,18 +123,9 @@ function nappletNamespacePrelude(
   const allowed = new Set(domains);
   const requestTimeoutMs = 30_000;
 
-  // NIP-5D's CSP advisory governs fetch/WebSocket/Worker egress, but no CSP
-  // directive covers WebRTC: an opaque-origin napplet can open an
-  // RTCPeerConnection data channel and exfiltrate with no policy recourse
-  // (napplet/evil finding #1; https://delta.chat/en/2023-05-22-webxdc-security).
-  // NAP-WEBRTC runs the RTCPeerConnection in the shell realm, so a napplet
-  // never needs any WebRTC constructor here. Remove the whole RTC* surface —
-  // and the legacy vendor-prefixed aliases, which do not start with "RTC" —
-  // before any napplet script runs: direct egress is gone and feature
-  // detection sees the capability as absent and degrades. Defense-in-depth
-  // beyond the current NIP-5D text; it does not reach srcdoc grandchild frames,
-  // which get their own realm and share the per-process WebRTC pool
-  // (docs/policies/NIP-5D-CONFORMANCE.md, "Direct WebRTC egress").
+  // NIP-5D c56ab13d: CSP does not govern WebRTC. The shell owns the
+  // connections for NAP-WEBRTC. Disable native access in this realm before
+  // the port handoff, even when a host opts out of child-frame prevention.
   const rtcGlobals = new Set<string>([
     'webkitRTCPeerConnection', 'mozRTCPeerConnection',
     'webkitRTCSessionDescription', 'mozRTCSessionDescription',
@@ -152,15 +143,15 @@ function nappletNamespacePrelude(
         enumerable: false,
       });
     } catch {
-      // Best-effort hardening — a pre-frozen or non-configurable global must
-      // never turn into a load-blocking failure.
+      // Throwing alone would let the parser run the next authored script.
+      // Abort parsing and signal a bootstrap fault with no transferable port.
+      target.stop();
+      target.parent.postMessage({ type: 'napplet.hello' }, '*');
+      return;
     }
   }
 
-  // Opt-in realm locks (defense-in-depth beyond the current NIP-5D text;
-  // docs/policies/NIP-5D-CONFORMANCE.md, "Nested browsing contexts" and
-  // "Resource hints"): close child-frame creation and CSP-exempt resource
-  // hints before any napplet script runs (napplet-realm-lock.ts).
+  // The host entry points enable child-frame and resource-hint prevention by default.
   frameLock(target);
 
   type RuntimeMessage = { type: string; id?: string; [key: string]: unknown };

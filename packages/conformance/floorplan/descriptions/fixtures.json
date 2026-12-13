@@ -1,0 +1,112 @@
+{
+  "files": {
+    "src/fixtures/ble.ts": {
+      "name": "Bluetooth examples",
+      "description": "Checks the protocol messages for device selection and Bluetooth connections."
+    },
+    "src/fixtures/common.ts": {
+      "name": "Nostr helpers examples",
+      "description": "Checks the protocol messages for encoding and decoding Nostr identifiers."
+    },
+    "src/fixtures/config.ts": {
+      "name": "Configuration examples",
+      "description": "Checks the protocol messages for reading and changing settings."
+    },
+    "src/fixtures/count.ts": {
+      "name": "Event counts examples",
+      "description": "Checks the protocol messages for counting events matching a filter."
+    },
+    "src/fixtures/cvm.ts": {
+      "name": "ContextVM examples",
+      "description": "Checks the protocol messages for finding and calling the test echo tool."
+    },
+    "src/fixtures/dm.ts": {
+      "name": "Direct messages examples",
+      "description": "Checks the protocol messages for private message delivery."
+    },
+    "src/fixtures/fs.ts": {
+      "name": "File access examples",
+      "description": "Checks the protocol messages for file and folder operations."
+    },
+    "src/fixtures/gamepad.ts": {
+      "name": "Controllers examples",
+      "description": "Checks the protocol messages for gamepad samples and connection changes."
+    },
+    "src/fixtures/identity.ts": {
+      "name": "Identity examples",
+      "description": "Checks the protocol messages for reading the current user profile."
+    },
+    "src/fixtures/inc.ts": {
+      "name": "Peer examples",
+      "description": "Describes the messages used to communicate between napplets."
+    },
+    "src/fixtures/index.ts": {
+      "name": "Example catalog",
+      "description": "Connects each domain to the examples its checks should run."
+    },
+    "src/fixtures/intent.ts": {
+      "name": "App requests examples",
+      "description": "Checks the protocol messages for choosing a handler and delivering an app request."
+    },
+    "src/fixtures/keys.ts": {
+      "name": "Keyboard shortcuts examples",
+      "description": "Checks the protocol messages for registering shortcuts and delivering key presses."
+    },
+    "src/fixtures/link.ts": {
+      "name": "External links examples",
+      "description": "Checks the protocol messages for opening a requested address."
+    },
+    "src/fixtures/lists.ts": {
+      "name": "Nostr lists examples",
+      "description": "Checks the protocol messages for selecting and retrieving lists."
+    },
+    "src/fixtures/llm.ts": {
+      "name": "Language models examples",
+      "description": "Checks the protocol messages for model discovery and generated replies."
+    },
+    "src/fixtures/media.ts": {
+      "name": "Media playback examples",
+      "description": "Checks the protocol messages for playback controls and session events."
+    },
+    "src/fixtures/notify.ts": {
+      "name": "Notifications examples",
+      "description": "Checks the protocol messages for notifications and user actions."
+    },
+    "src/fixtures/outbox.ts": {
+      "name": "Outbox examples",
+      "description": "Checks the protocol messages for looking up signed events by identifier."
+    },
+    "src/fixtures/relay.ts": {
+      "name": "Relay access examples",
+      "description": "Checks the protocol messages for subscriptions and event publication."
+    },
+    "src/fixtures/resource.ts": {
+      "name": "Resource access examples",
+      "description": "Checks the protocol messages for retrieving bytes from approved addresses."
+    },
+    "src/fixtures/serial.ts": {
+      "name": "Serial devices examples",
+      "description": "Checks the protocol messages for opening a serial session and exchanging data."
+    },
+    "src/fixtures/storage.ts": {
+      "name": "Storage examples",
+      "description": "Checks reading, listing and removing saved values."
+    },
+    "src/fixtures/theme.ts": {
+      "name": "Appearance examples",
+      "description": "Checks the protocol messages for reading colors and receiving theme changes."
+    },
+    "src/fixtures/types.ts": {
+      "name": "Example definitions",
+      "description": "Defines requests, expected deliveries and documented exceptions."
+    },
+    "src/fixtures/upload.ts": {
+      "name": "File uploads examples",
+      "description": "Checks the protocol messages for sending file bytes to a Blossom server."
+    },
+    "src/fixtures/webrtc.ts": {
+      "name": "WebRTC examples",
+      "description": "Checks the protocol messages for exchanging data over shell-managed connections."
+    }
+  }
+}

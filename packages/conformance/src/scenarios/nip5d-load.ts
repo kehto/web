@@ -86,6 +86,26 @@ async function collect(context: CollectContext): Promise<LoadFacts> {
 
 const NOT_LOADED = fail('The probe did not load, so there is no evidence to judge');
 
+function framePolicy(facts: LoadFacts): CheckOutcome {
+  if (!facts.all || !facts.narrow) return NOT_LOADED;
+  const evidence = [facts.all, facts.narrow].map((load) => load.evidence.framePolicyBeforeCreation);
+  if (evidence.includes(false)) return fail("The host created a frame without frame-src 'none'", { evidence });
+  if (evidence.includes(undefined)) return skip('The target does not report the embedding policy at frame creation');
+  return pass("The host enforced frame-src 'none' before creating both probe frames", { evidence });
+}
+
+function webrtcIsolation(facts: LoadFacts): CheckOutcome {
+  if (!facts.all || !facts.narrow) return NOT_LOADED;
+  for (const load of [facts.all, facts.narrow]) {
+    for (const script of ['classic', 'module'] as const) {
+      const globals = load[script]?.unlockedRtcGlobals;
+      if (!globals) return fail('The probe did not report WebRTC isolation', { script });
+      if (globals.length) return fail('Native WebRTC globals remain usable or replaceable', { script, globals });
+    }
+  }
+  return pass('Native WebRTC globals are disabled before classic and module scripts run', {});
+}
+
 function sandbox(facts: LoadFacts): CheckOutcome {
   if (!facts.all) return NOT_LOADED;
   const tokens = facts.all.evidence.sandbox.split(/\s+/).filter(Boolean);
@@ -181,6 +201,8 @@ function requiresPreflight(facts: LoadFacts): CheckOutcome {
 
 const authority = ['nip5d'] as const;
 const checks: readonly Check<LoadFacts>[] = [
+  { id: 'nip5d/frame-policy', title: 'The host blocks network navigation before creating frames', scope: 'nip5d-core', severity: 'error', authority, evaluate: framePolicy },
+  { id: 'nip5d/webrtc-isolation', title: 'The bootstrap disables native WebRTC in the napplet', scope: 'nip5d-core', severity: 'error', authority, evaluate: webrtcIsolation },
   { id: 'nip5d/sandbox', title: 'Probe iframe is sandboxed with allow-scripts only', scope: 'nip5d-core', severity: 'error', authority, evaluate: sandbox },
   { id: 'nip5d/artifact-provenance', title: 'Verified bytes load through srcdoc with the prelude outside them', scope: 'nip5d-core', severity: 'error', authority, evaluate: provenance },
   { id: 'nip5d/injection-order', title: 'Granted domain objects exist before authored code runs', scope: 'nip5d-core', severity: 'error', authority, evaluate: injectionOrder },

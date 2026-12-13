@@ -500,9 +500,10 @@ Set `frame-ancestors` on the host HTTP response, not in a meta policy. See the
 
 The Paja host page carries `Content-Security-Policy: frame-src 'none'` in its
 `<head>` (`renderNappletFramePolicyMeta()` from `@kehto/shell`), so a napplet
-cannot navigate its frame away from the verified `srcdoc` at any time,
+cannot make a network request by navigating away from the verified `srcdoc`,
 including before its first `load`, which NIP-5D's replacement evidence cannot
-observe. Paja refuses to load a napplet into a frame whose host page lacks it.
+observe. Paja checks before creating tabs, replacements and intent launchers
+and again at admission. Direct network approvals never relax this restriction.
 
 The host page also carries `<meta name="referrer" content="no-referrer">` and
 `<base href="./">`, and every napplet frame gets `referrerpolicy="no-referrer"`

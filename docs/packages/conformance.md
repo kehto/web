@@ -45,6 +45,13 @@ npx playwright install chromium
 
 ## Running It
 
+Use a dedicated page for `createKehtoTarget()`. The stage installs
+`frame-src 'none'` before its collector or any probe exists. It applies
+to all frames for the lifetime of the document. For other targets, report
+`FrameEvidence.framePolicyBeforeCreation` from the host at creation time.
+Missing evidence skips this check. Use the current probe so both script
+snapshots report `unlockedRtcGlobals`.
+
 ```bash
 kehto conformance                                  # full profile, pretty output
 kehto conformance --profile minimal
@@ -102,6 +109,8 @@ are checked, never used as grants.
 
 | Id | Scope | Proves |
 |----|-------|--------|
+| `nip5d/frame-policy` | `nip5d-core` | the embedding policy blocks network navigation before frame creation for both broad and narrow grants |
+| `nip5d/webrtc-isolation` | `nip5d-core` | native RTC globals and all six legacy aliases are pinned to undefined before classic and module scripts |
 | `nip5d/sandbox` | `nip5d-core` | `sandbox="allow-scripts"` only, opaque origin, no storage |
 | `nip5d/artifact-provenance` | `nip5d-core` | verified bytes reach the frame through `srcdoc`; the host prelude sits outside them |
 | `nip5d/injection-order` | `nip5d-core` | granted domain objects exist before the first authored classic and module scripts |
@@ -228,6 +237,7 @@ the spec.
 
 | Mutation | Must fail |
 |----------|-----------|
+| `expose-native-rtc` | `nip5d/webrtc-isolation` |
 | `inject-window-nostr` | `nip5d/no-window-nostr` |
 | `accept-forged-source` | `nip5d/source-binding`, `shell/source-trust` |
 | `wait-after-hello-fault` | `nip5d/hello-fault` |
@@ -247,7 +257,7 @@ In a page, `runKehtoMutation(name, options)` from the browser bundle runs one.
 ## Authority and Spec Gaps
 
 Every run records the exact sources the catalog was written against in
-`run.authority`: NIP-5D at the head of nostr-protocol/nips#2303, `napplet/naps`
+`run.authority`: [NIP-5D at `c56ab13d`](https://github.com/dskvr/nips/blob/c56ab13d448b9995db58885813e9901569a96218/5D.md), `napplet/naps`
 master for merged NAPs, the exact head of each open NAP pull request for draft
 domains, and the installed `@napplet/nap`/`@napplet/core` versions.
 

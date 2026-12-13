@@ -51,15 +51,9 @@ test('nap-relay: relay.publish envelope dispatched and fixture sentinel updates'
   await expect(statusLocator).toContainText(/^(event:|denied:)/, { timeout: 8_000 });
 
   // Trigger encrypted publish button — dispatches relay.publishEncrypted.
-  // Button clicks via frame.evaluate because sandboxed iframes are cross-origin.
-  const frame = page.frames().find(f => f.url().includes('/nap-relay/'));
-  if (frame) {
-    await frame.evaluate(() => {
-      const recipient = document.getElementById('nap-recipient') as HTMLInputElement | null;
-      if (recipient) recipient.value = '0000000000000000000000000000000000000000000000000000000000000001';
-      (document.getElementById('nap-encrypt-btn') as HTMLButtonElement | null)?.click();
-    });
-  }
+  const frame = page.frameLocator(`#${windowId}`);
+  await frame.locator('#nap-recipient').fill('0000000000000000000000000000000000000000000000000000000000000001');
+  await frame.locator('#nap-encrypt-btn').click();
 
   await page.waitForFunction(
     (wid) => window.__getNapMessage__(wid, 'relay.publishEncrypted') !== null,

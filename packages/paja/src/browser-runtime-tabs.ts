@@ -1,4 +1,4 @@
-import { denyNappletControllerAccess, denyNappletReferrer, originRegistry, type ShellAdapter, type ShellBridge } from '@kehto/shell';
+import { assertNappletFramePolicy, denyNappletControllerAccess, denyNappletReferrer, originRegistry, type ShellAdapter, type ShellBridge } from '@kehto/shell';
 import type { Runtime } from '@kehto/runtime';
 import { NAPPLET_KIND_SNAPSHOT } from '@kehto/nip/5d';
 
@@ -263,6 +263,7 @@ export function addRuntimeTab(
   pointerValue: string,
   resolvedTarget: PajaRuntimeTarget,
 ): PajaRuntimeTab {
+  assertNappletFramePolicy(document);
   state.generation += 1;
   const tab: PajaRuntimeTab = {
     id: `tab-${state.generation}`,
@@ -277,7 +278,7 @@ export function addRuntimeTab(
     windowId: null,
     status: 'booting',
   };
-  tab.frame = createRuntimeTabFrame(tab, state, context);
+  configureRuntimeTabFrame(tab.frame, tab, state, context);
   context.stage.append(tab.frame);
   state.tabs.push(tab);
   activateRuntimeTab(state, context, tab.id);
@@ -596,7 +597,18 @@ function createRuntimeTabFrame(
   state: PajaRuntimeTabState,
   context: PajaRuntimeTabContext,
 ): HTMLIFrameElement {
+  assertNappletFramePolicy(document);
   const frame = document.createElement('iframe');
+  configureRuntimeTabFrame(frame, tab, state, context);
+  return frame;
+}
+
+function configureRuntimeTabFrame(
+  frame: HTMLIFrameElement,
+  tab: PajaRuntimeTab,
+  state: PajaRuntimeTabState,
+  context: PajaRuntimeTabContext,
+): void {
   frame.id = `napplet-frame-${tab.id}`;
   frame.className = 'tab-panel';
   frame.title = `Napplet runtime target: ${tab.title}`;
@@ -612,7 +624,6 @@ function createRuntimeTabFrame(
     if (state.activeTabId === tab.id) context.setStatus(state, 'error');
     renderRuntimeTabs(state);
   });
-  return frame;
 }
 
 function startRuntimeTabNavigation(

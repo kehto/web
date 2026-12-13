@@ -1,0 +1,39 @@
+{
+  "$schema": "floorplan/architecture@1",
+  "project": {
+    "name": "@kehto/conformance",
+    "summary": "Runs small test napplets in a browser to check Kehto against NIP-5D and each advertised NAP. Results link to the exact spec revision and separate observed failures from gaps in the specification.",
+    "entrypoints": ["src/index.ts", "src/kehto-target.ts", "src/browser.ts", "src/cli.ts"]
+  },
+  "nodes": [
+    { "id": "engine", "label": "Test runner", "kind": "library", "summary": "Selects scenarios, records evidence and produces a verdict for each check.", "paths": ["src/*.ts"], "exclude": ["**/*.test.ts"] },
+    { "id": "catalog", "label": "Protocol inventory", "kind": "data", "summary": "Compares tested operations with published message types and pinned specifications.", "paths": ["src/catalog/**", "src/authority.ts", "scripts/generate-inventory.ts"], "exclude": ["**/*.test.ts"] },
+    { "id": "scenarios", "label": "Protocol checks", "kind": "feature", "summary": "Loads probes, exercises messages and judges each result against its contract.", "paths": ["src/scenarios/**"], "exclude": ["**/*.test.ts"] },
+    { "id": "fixtures", "label": "Domain examples", "kind": "data", "summary": "Defines actions, expected replies and delivery examples for each capability.", "paths": ["src/fixtures/**"] },
+    { "id": "probe", "label": "Test napplet", "kind": "library", "summary": "Builds the HTML that inspects the sandbox and performs a list of actions inside it.", "paths": ["src/probe/**"] },
+    { "id": "host", "label": "Kehto browser host", "kind": "service", "summary": "Creates the shell, verifies probe bytes and collects evidence from isolated frames.", "paths": ["src/kehto/**", "src/kehto-target.ts"], "exclude": ["**/*.test.ts"] },
+    { "id": "host.domains", "parent": "host", "label": "Controlled services", "kind": "feature", "summary": "Supplies predictable data and service events for tests without contacting real peers.", "paths": ["src/kehto/domains/**"] },
+    { "id": "cli", "label": "Command line", "kind": "script", "summary": "Serves a local page, launches the browser and saves the requested report.", "paths": ["src/cli.ts", "src/cli/**", "src/node-compat.d.ts"] },
+    { "id": "reports", "label": "Result formats", "kind": "library", "summary": "Turns the same run into terminal output, JSON or JUnit XML.", "paths": ["src/reporters/**"], "exclude": ["**/*.test.ts"] },
+    { "id": "ui", "label": "Interactive report", "kind": "ui", "summary": "Shows the verdict, coverage, check details and messages for a selected profile.", "paths": ["src/browser.ts", "src/ui/**"], "exclude": ["**/*.test.ts"] },
+    { "id": "tests", "label": "Suite self-checks", "kind": "test", "summary": "Tests reporting, service behavior and detection of deliberately introduced errors.", "paths": ["src/**/*.test.ts", "src/mutations.ts"] },
+    { "id": "build", "label": "Package build", "kind": "config", "summary": "Builds library entries and the self-contained browser bundle.", "paths": ["tsup.config.ts"] },
+    { "id": "shell", "label": "Kehto shell", "kind": "external", "summary": "Enforces the frame policy, admits verified bytes and binds a private port.", "packages": ["@kehto/shell"] }
+  ],
+  "flows": [
+    { "id": "isolation", "title": "Checking a napplet launch", "steps": [
+      { "node": "src/kehto/frames.ts", "note": "The host installs its navigation policy and records whether it is present before each frame is created." },
+      { "node": "src/kehto/session.ts", "note": "The shell admits verified bytes, binds the source and assigns the prepared document." },
+      { "node": "src/probe/artifact.ts", "note": "The first classic and module scripts inspect the available domains and native WebRTC globals." },
+      { "node": "src/scenarios/nip5d-load.ts", "note": "The checks compare the evidence for broad and narrow permission grants." },
+      { "node": "src/ui/render.ts", "note": "Readers can expand each result to see its evidence and the pinned specification." }
+    ]}
+  ],
+  "tour": [
+    { "node": "engine", "title": "Pick a profile", "note": "Run the checks with the optional shell domain present and absent." },
+    { "node": "catalog", "title": "Find the contract", "note": "Each check names the source that defines its expected behavior." },
+    { "node": "host", "title": "Open a real frame", "note": "Exercise Kehto with controlled services and a test napplet." },
+    { "node": "scenarios", "title": "Evaluate the evidence", "note": "Check the messages and browser behavior against each requirement." },
+    { "node": "ui", "title": "Read the results", "note": "Inspect failures, missing coverage and the traffic that led to a verdict." }
+  ]
+}

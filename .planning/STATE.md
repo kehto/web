@@ -5,11 +5,11 @@ milestone_name: Firewall approvals
 current_phase: 115
 current_phase_name: Firewall final audit complete
 status: verifying
-stopped_at: PR #433 conflicts resolved; existing identity.changed browser skip retained
-last_updated: "2026-11-12T22:03:57Z"
-last_activity: 2026-11-12
-last_activity_desc: "Completed quick task 261112-vyl: Resolve PR #433 conflicts; build/types/docs/quality, 3441 unit and 134 browser tests passed"
-state_head: b2606f9a09fccdab1f68b2b564f137d8152da0ae
+stopped_at: Quick task 261213-hg5 verified on fix/nip5d-host-policy
+last_updated: "2026-12-13T12:08:33Z"
+last_activity: 2026-12-13
+last_activity_desc: "Quick task 261213-hg5 updated NIP-5D browser isolation and conformance checks"
+state_head: f0e1cb6068a26470407c80c62b98fa86d67365df
 progress:
   total_phases: 5
   completed_phases: 0
@@ -48,7 +48,7 @@ See: .planning/PROJECT.md (updated 2026-07-28)
 Phase: 115 — Firewall final audit complete
 Plan: PR review follow-up
 Status: PR #336 review fixes verified; CONFIG denial/backpressure spec gap explicitly retained.
-Last activity: 2026-12-07 - Completed quick task 261207-kq0: realm locks tolerate napplet-registered Trusted Types policies
+Last activity: 2026-12-13 - Completed quick task 261213-hg5 for NIP-5D browser isolation.
 
 ## Performance Metrics
 
@@ -165,6 +165,7 @@ Authoritative: `nostr-protocol/nips` PR #2303 (`5D.md`) + `napplet/naps` registr
 
 | # | Description | Date | Commit | Status | Directory |
 |---|-------------|------|--------|--------|-----------|
+| 261213-hg5 | Enforce the NIP-5D host policy and WebRTC isolation at c56ab13d | 2026-12-13 | fix/nip5d-host-policy | 4,678 unit and 201 browser tests passed, 1 opt-in skip. Build, types, docs, maps and quality passed. | [261213-hg5](./quick/261213-hg5-enforce-nip5d-host-policy-and-realm-isol/) |
 | 261209-fra | Realm locks (iframe security policy) on by default in shell + Paja; warned opt-out; NIP-5D tripwire always on | 2026-12-09 | feat/realm-locks-default-on | passed; 4667 unit tests; docs:check; aislop 100; e2e 195 passed, 1 skipped | [261209-fra](./quick/261209-fra-realm-locks-default-on-with-opt-out-warn/) |
 | 261207-kq0 | Realm locks tolerate napplet-registered Trusted Types policies (pinned createPolicy stand-in; Svelte 5 mounts) | 2026-12-07 | fix/nested-lock-napplet-tt-policies | passed; 4651 unit tests; docs:check; aislop 100; e2e 190 passed (2 Paja WebRTC fail on main too) | [261207-kq0](./quick/261207-kq0-nested-lock-napplet-trusted-types-polici/) |
 | 261206-inc | Chase NAP-INC to napplet/naps 005a70f (#162): close undeliverable channels with a reason, intent-over-INC opt-out, retire shell: topic fixture | 2026-12-06 | feat/nap-inc-162 | passed; 4645 unit tests; docs:check; aislop 100; host line on core 0.46.0 / nap 0.45.1 | [261206-inc](./quick/261206-inc-chase-nap-inc-162/) |

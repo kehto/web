@@ -1,12 +1,16 @@
 {
   "files": {
     "src/nip5d-transport.ts": {
-      "name": "Per-napplet channel",
-      "description": "Accepts one hello with one message port per frame, routes messages only from that port, and revokes the napplet on any sign of replacement."
+      "name": "Private message channel",
+      "description": "Accepts one port per frame and removes the frame if it gains a child, reloads or loses the private channel."
     },
     "src/random-uuid.ts": {
       "name": "Unguessable IDs",
       "description": "Makes random IDs with the browser's built-in secure ID maker, building one from secure random bytes when that is missing, and fails if neither is available."
+    },
+    "src/nested-context-tripwire.ts": {
+      "name": "Child frame detector",
+      "description": "Checks for child windows so the shell can revoke a napplet that opened one."
     }
   }
 }

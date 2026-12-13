@@ -31,6 +31,14 @@
     "src/browser-sidebar-sections.ts": {
       "name": "Sidebar fold memory",
       "description": "Remembers which sidebar sections are open or closed, separately from real settings."
+    },
+    "src/message-log-outcome.ts": {
+      "name": "Message log labels",
+      "description": "Distinguishes denied requests from other errors in the developer log."
+    },
+    "src/render-scheduler.ts": {
+      "name": "Panel refresh timing",
+      "description": "Combines repeated updates so panels redraw at most once per browser frame."
     }
   }
 }

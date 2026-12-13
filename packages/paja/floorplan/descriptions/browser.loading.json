@@ -14,7 +14,7 @@
     },
     "src/browser-target-frame.ts": {
       "name": "Sandboxed frame loader",
-      "description": "Gives each napplet a fresh iframe, fixes its identity and shell environment before it runs, and loads its bytes via srcdoc."
+      "description": "Checks the host policy before replacing a frame and before committing its prepared document."
     },
     "src/local-target.ts": {
       "name": "Local file target",
@@ -23,6 +23,18 @@
     "src/runtime-resolver.ts": {
       "name": "Napplet pointer resolver",
       "description": "Decodes an naddr or nevent pointer, fetches the napplet manifest from relays, verifies the bytes and adds Kehto's strict CSP."
+    },
+    "src/runtime-pointer-outcome.ts": {
+      "name": "Relay lookup result",
+      "description": "Distinguishes a missing event from a lookup that failed to finish."
+    },
+    "src/runtime-pointer-replacements.ts": {
+      "name": "Replacement search",
+      "description": "Finds possible replacements for a missing snapshot and leaves the choice to the user."
+    },
+    "src/target-network.ts": {
+      "name": "Development network access",
+      "description": "Determines which origins a development target needs and whether it can use mediated resources."
     }
   }
 }

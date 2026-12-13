@@ -4,7 +4,7 @@ import {
   assertNappletHasNoResourceHint,
   denyNappletControllerAccess,
   denyNappletReferrer,
-  hasNappletFramePolicy,
+  assertNappletFramePolicy,
   originRegistry,
   randomUUID,
   resolveShellEnvironment,
@@ -91,6 +91,7 @@ export function registerFrameForGeneration(
 export function ensureFreshNappletFrame(frame: HTMLIFrameElement): HTMLIFrameElement {
   const win = frame.contentWindow;
   if (!win || (!originRegistry.isSpent(win) && originRegistry.getWindowId(win) === undefined)) return frame;
+  assertNappletFramePolicy(frame.ownerDocument);
   const fresh = frame.cloneNode(false) as HTMLIFrameElement;
   fresh.removeAttribute('src');
   fresh.removeAttribute('srcdoc');
@@ -140,9 +141,7 @@ export async function navigateFrame(
   denyNappletReferrer(frame);
   // Fail closed: without the host page's frame-src lock, a napplet could navigate its frame before its first load,
   // which no NIP-5D replacement evidence can observe.
-  if (!hasNappletFramePolicy(frame.ownerDocument)) {
-    throw new Error('[paja] The host page has no frame-src lock; refusing to load a napplet whose frame could navigate away from its verified document.');
-  }
+  assertNappletFramePolicy(frame.ownerDocument);
   if (config.target.mode === 'runtime-pointer') {
     // Verified pointers and local development files share this branch: the
     // same pre-execution admission, CSP, prelude, and sandboxed srcdoc.
@@ -270,7 +269,7 @@ async function admitPajaFrame(options: PajaFrameAdmission): Promise<string | nul
     registeredAt: Date.now(), instanceId: randomUUID(), provenance: 'nip-5d',
   };
   const result = await admitBrowserDocument({
-    runtime, entry, verifiedHtml, available: environment.capabilities.domains,
+    hostDocument: frame.ownerDocument, runtime, entry, verifiedHtml, available: environment.capabilities.domains,
     required, optional,
     remoteSources: remoteSources ?? (config.csp?.connectOrigins ?? []).map((origin) => ({ directive: 'connect-src' as const, origin })),
     baseOrigin, experimental,

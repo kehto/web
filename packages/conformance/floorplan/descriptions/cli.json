@@ -1,0 +1,28 @@
+{
+  "files": {
+    "src/cli.ts": {
+      "name": "Command entry",
+      "description": "Runs a selected profile and returns the exit code for its outcome."
+    },
+    "src/cli/args.ts": {
+      "name": "Command options",
+      "description": "Validates filters, output paths and browser settings."
+    },
+    "src/cli/browser-runner.ts": {
+      "name": "Browser run",
+      "description": "Starts Chromium and collects the result from a local page."
+    },
+    "src/cli/live.ts": {
+      "name": "Live report server",
+      "description": "Watches the browser bundle and refreshes the report when it changes."
+    },
+    "src/cli/server.ts": {
+      "name": "Local test page",
+      "description": "Serves the browser bundle on a local address for a headless run."
+    },
+    "src/node-compat.d.ts": {
+      "name": "Node declarations",
+      "description": "Supplies types for the Node facilities the command line uses."
+    }
+  }
+}

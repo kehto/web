@@ -1,0 +1,44 @@
+{
+  "files": {
+    "src/kehto-target.ts": {
+      "name": "Kehto test host",
+      "description": "Opens real Kehto sessions with predictable test services."
+    },
+    "src/kehto/backends.ts": {
+      "name": "Host services",
+      "description": "Assembles the simulated services for each test profile."
+    },
+    "src/kehto/domain-backends.ts": {
+      "name": "Service assembly",
+      "description": "Combines domain services and their controls for one run."
+    },
+    "src/kehto/frames.ts": {
+      "name": "Protected probe frames",
+      "description": "Installs the host frame policy before creation and collects reports through a separate frame."
+    },
+    "src/kehto/legacy-admission.ts": {
+      "name": "Legacy firewall launch",
+      "description": "Loads the verified firewall probe in a session without the newer permissions coordinator."
+    },
+    "src/kehto/manifest.ts": {
+      "name": "Probe verification",
+      "description": "Signs the test manifest and verifies the probe bytes before launch."
+    },
+    "src/kehto/session.ts": {
+      "name": "Probe session",
+      "description": "Admits verified probes, observes frame traffic and records removal on revocation."
+    },
+    "src/kehto/tamper.ts": {
+      "name": "Fault controls",
+      "description": "Defines where a self-test can deliberately change host behavior."
+    },
+    "src/kehto/user.ts": {
+      "name": "Test identity",
+      "description": "Supplies a deterministic test user and signer."
+    },
+    "src/kehto/versions.ts": {
+      "name": "Tested versions",
+      "description": "Identifies the Kehto and napplet packages included in the run."
+    }
+  }
+}

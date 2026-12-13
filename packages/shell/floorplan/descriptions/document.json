@@ -1,0 +1,24 @@
+{
+  "files": {
+    "src/napplet-compat.ts": {
+      "name": "Compatibility switches",
+      "description": "Lets hosts turn older napplet behavior off individually."
+    },
+    "src/napplet-hint-scan.ts": {
+      "name": "Early network hints",
+      "description": "Rejects markup that asks the browser to connect or look up a name ahead of time."
+    },
+    "src/napplet-realm-lock-defaults.ts": {
+      "name": "Sandbox defaults",
+      "description": "Enables frame and network hint protection unless the host explicitly opts out and warns once for each disabled rule."
+    },
+    "src/napplet-realm-lock.ts": {
+      "name": "Sandbox protections",
+      "description": "Blocks scripts from opening child frames or making early network requests through link hints."
+    },
+    "src/napplet-url-privacy.ts": {
+      "name": "Host address privacy",
+      "description": "Keeps the address of the host page out of napplet links and referrers."
+    }
+  }
+}

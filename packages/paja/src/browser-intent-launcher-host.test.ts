@@ -22,7 +22,7 @@ function harness() {
   const source = {} as Window;
   const frame = { hidden: false, contentWindow: source, sandbox: { add: vi.fn() }, remove: vi.fn(),
     getAttribute: () => null, setAttribute: vi.fn() };
-  vi.stubGlobal('document', { createElement: () => frame });
+  vi.stubGlobal('document', { querySelectorAll: () => [{ content: "frame-src 'none'" }], createElement: () => frame });
   vi.stubGlobal('window', { setTimeout: (run: () => void, ms: number) => setTimeout(run, ms), clearTimeout: (id: number) => clearTimeout(id) });
   const launcherFrames = new Map<Window, LauncherEntry>();
   const windowIds: string[] = [];
@@ -67,6 +67,15 @@ describe('Paja shared-intent launcher ids (kehto/web#351)', () => {
     expect(h.windowIds[0]).not.toContain(posted[0]!.correlation);
     expect(provider.getRandomValues).toHaveBeenCalledTimes(2);
     expect(h.progress.accepted).toHaveBeenCalledOnce();
+  });
+
+  it('checks the embedding policy before creating a launcher iframe', async () => {
+    const h = harness();
+    const createElement = vi.fn();
+    vi.stubGlobal('document', { createElement, querySelectorAll: () => [] });
+    await expect(launchPajaSharedIntent(h.state, h.context, h.intent, h.progress, vi.fn())).rejects.toThrow(/frame-src/);
+    expect(createElement).not.toHaveBeenCalled();
+    expect(h.context.navigateFrame).not.toHaveBeenCalled();
   });
 
   it('refuses to open a launcher frame without secure randomness', async () => {

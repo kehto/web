@@ -1,0 +1,88 @@
+{
+  "files": {
+    "src/browser-frame-reinjection.test.ts": {
+      "name": "Domain change tests",
+      "description": "Checks which changed domains require a fresh frame."
+    },
+    "src/browser-intent-discovery-host.test.ts": {
+      "name": "Discovery relay tests",
+      "description": "Checks relay hints against the public and development relay rules."
+    },
+    "src/browser-intent-handlers-panel.test.ts": {
+      "name": "App choice tests",
+      "description": "Checks grouping and default ordering of installed handlers."
+    },
+    "src/browser-intent-launcher-host.test.ts": {
+      "name": "Shared launcher tests",
+      "description": "Checks the temporary launcher's identifiers and secure randomness requirements."
+    },
+    "src/browser-multiplayer-services.test.ts": {
+      "name": "Multiplayer service tests",
+      "description": "Checks request ownership and how unknown messages are handled."
+    },
+    "src/browser-resource-proxy-setting.test.ts": {
+      "name": "Saved proxy tests",
+      "description": "Checks saving, restoring and clearing the proxy address."
+    },
+    "src/browser-settings.test.ts": {
+      "name": "Settings storage tests",
+      "description": "Checks how saved browser overrides become active."
+    },
+    "src/browser-target-frame-retire.test.ts": {
+      "name": "Frame retirement tests",
+      "description": "Checks that retiring a frame revokes its private channel and session."
+    },
+    "src/cvm-registry-config.test.ts": {
+      "name": "Registry configuration tests",
+      "description": "Checks tool family settings with and without multiplayer configuration."
+    },
+    "src/intent-handler-discovery.test.ts": {
+      "name": "Handler discovery tests",
+      "description": "Checks that forged and mismatched advertisements cannot become handler choices."
+    },
+    "src/message-log-outcome.test.ts": {
+      "name": "Log label tests",
+      "description": "Checks how replies are classified as denials and other errors."
+    },
+    "src/render-scheduler.test.ts": {
+      "name": "Refresh timing tests",
+      "description": "Checks that repeated requests produce one panel update per frame."
+    },
+    "src/resource-address.test.ts": {
+      "name": "Address safety tests",
+      "description": "Checks public and private resource destinations."
+    },
+    "src/runtime-pointer-outcome.test.ts": {
+      "name": "Lookup result tests",
+      "description": "Checks the difference between an empty relay response and a failed lookup."
+    },
+    "src/runtime-pointer-replacements.test.ts": {
+      "name": "Replacement search tests",
+      "description": "Checks which newer references the host can offer for a missing snapshot."
+    },
+    "src/server-resource-proxy-standalone.test.ts": {
+      "name": "Standalone proxy tests",
+      "description": "Exercises resource requests through the standalone server."
+    },
+    "src/settings-cvm-overrides.test.ts": {
+      "name": "Tool settings tests",
+      "description": "Checks that ContextVM settings reach the services using them."
+    },
+    "src/settings-guard.test.ts": {
+      "name": "Settings coverage tests",
+      "description": "Guards the list of settings against missing or inconsistent definitions."
+    },
+    "src/settings-overrides.test.ts": {
+      "name": "Custom setting tests",
+      "description": "Checks that configured values override defaults where intended."
+    },
+    "src/settings.test.ts": {
+      "name": "Settings validation tests",
+      "description": "Checks fallback values and allowed ranges."
+    },
+    "src/target-network.test.ts": {
+      "name": "Development network tests",
+      "description": "Checks how direct origins interact with mediated resource access."
+    }
+  }
+}
