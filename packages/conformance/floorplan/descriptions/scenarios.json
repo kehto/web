@@ -6,7 +6,7 @@
     },
     "src/scenarios/firewall-denial.ts": {
       "name": "Firewall denials",
-      "description": "Checks how the older firewall handles denied calls."
+      "description": "Checks that blocked requests never reach a service, even when a controller already sent its starting state."
     },
     "src/scenarios/inc.ts": {
       "name": "Peer communication",
