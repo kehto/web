@@ -914,7 +914,7 @@ Diagnostic and coverage limits:
 - Loading a napplet from a network URL via `iframe.src` is no longer supported.
   Set `frame-src 'none'` before creating frames, pass the owning document to
   admission as `hostDocument`, observe the actual iframe and use verified
-  `srcdoc`. Missing policy fails closed. See the [host policy](./policies/NIP-5D-CONFORMANCE.md).
+  `srcdoc`. Missing policy fails closed. See the [host policy](https://github.com/kehto/web/blob/main/docs/policies/NIP-5D-CONFORMANCE.md).
 - `NappletFrameObservation.nestedContextLock: true` is harmless and not warned:
   it asks for what now always happens.
 
