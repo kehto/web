@@ -39,6 +39,10 @@
     "src/ui/render.test.ts": {
       "name": "Report display tests",
       "description": "Checks that the verdict, coverage and transcript appear in the report."
+    },
+    "src/scenarios/nip5d-load.test.ts": {
+      "name": "Frame policy evidence tests",
+      "description": "Checks that the report distinguishes a missing host restriction from a missing observation for both launches."
     }
   }
 }

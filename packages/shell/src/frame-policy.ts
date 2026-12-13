@@ -53,6 +53,8 @@ export function hasNappletFramePolicy(doc: Pick<Document, 'querySelectorAll'>): 
 /**
  * Check the embedding page before creating a napplet iframe. Header-only
  * hosts can call {@link installNappletFramePolicy} before this check.
+ * On a live page, install a fresh enforcing policy once. The DOM alone
+ * cannot distinguish a parsed meta from one edited after parsing.
  *
  * @param doc - The document that will own the frame.
  * @returns Nothing when the page declares the required policy.
@@ -63,10 +65,11 @@ export function hasNappletFramePolicy(doc: Pick<Document, 'querySelectorAll'>): 
  * const frame = document.createElement('iframe');
  * ```
  */
-export function assertNappletFramePolicy(doc: Pick<Document, 'querySelectorAll'>): void {
+export function assertNappletFramePolicy(doc: Document): void {
   if (!doc || !hasNappletFramePolicy(doc)) {
     throw new Error(`[kehto] Missing frame-src lock. Add renderNappletFramePolicyMeta() to the host head or call installNappletFramePolicy(document) before creating any napplet iframe.`);
   }
+  if (doc.defaultView) installNappletFramePolicy(doc);
 }
 
 const installed = new WeakSet<Document>();
@@ -92,7 +95,7 @@ export function installNappletFramePolicy(doc: Document): void {
     meta.httpEquiv = 'Content-Security-Policy';
     meta.content = NAPPLET_FRAME_POLICY;
     doc.head.append(meta);
-    assertNappletFramePolicy(doc);
+    if (!hasNappletFramePolicy(doc)) throw new Error('[kehto] Could not install the frame-src lock.');
     installed.add(doc);
   }
 }

@@ -185,8 +185,8 @@ survives same-frame navigation, but the port lives only in the verified document
   restriction affects all frames on the page. A response header is valid
   under NIP-5D, but Kehto needs the matching meta because page scripts cannot
   inspect the original headers. Use the installer to add it.
-  `assertNappletFramePolicy(document)` checks the declaration before frame
-  creation. `observeFrame` now revokes, removes and throws if it is missing.
+  `assertNappletFramePolicy(document)` checks the declaration and adds a
+  fresh enforcing meta once per live page before frame creation. `observeFrame` now revokes, removes and throws if it is missing.
   This prevents network navigation before the first load, even for a napplet
   with direct network grants.
 - A port can identify only one napplet. The bridge checks for children at

@@ -1,6 +1,6 @@
 /**
  * NIP-5D port-bound identity in a real sandboxed iframe
- * (nostr-protocol/nips#2303 @ 51ef0cd; packaged in napplet/web#302).
+ * (nostr-protocol/nips#2303 @ c56ab13d).
  *
  * The vulnerability: a Window survives same-frame navigation, so a napplet
  * could replace itself with unverified content that inherited its identity
@@ -82,6 +82,36 @@ test('refuses to create a frame without a valid head policy', async ({ page }) =
   });
   await expect(page.evaluate(() => window.__loadNapplet__('nap-storage'))).rejects.toThrow(/frame-src lock/);
   await expect(page.locator('iframe')).toHaveCount(0);
+});
+
+test('enforces a fresh policy even when a parsed meta was edited in place', async ({ page }) => {
+  await page.route('/', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace("frame-src 'none'", "frame-src 'self'");
+    await route.fulfill({ response, body });
+  });
+  await aclBeforeEach(page);
+  await page.evaluate(() => {
+    const meta = document.head.querySelector<HTMLMetaElement>('meta[http-equiv="Content-Security-Policy"]')!;
+    if (meta.content !== "frame-src 'self'") throw new Error('Expected the weaker policy');
+    // A browser can ignore changes made after parsing.
+    meta.content = "frame-src 'none'";
+  });
+  const id = await page.evaluate(() => window.__loadNapplet__('nap-storage'));
+  await waitForNappletReady(page, id);
+  await expect(page.locator('head > meta[http-equiv="Content-Security-Policy"]')).toHaveCount(2);
+  const target = new URL('/edited-meta-navigation', page.url()).href;
+  const outcome = Promise.race([
+    page.waitForRequest(target).then(() => 'requested'),
+    page.evaluate(() => new Promise<string>((resolve) => {
+      document.addEventListener('securitypolicyviolation', (event) => {
+        if (event.effectiveDirective === 'frame-src') resolve(event.blockedURI);
+      });
+    })),
+  ]);
+  const frame = await nappletFrame(page, id);
+  await frame.evaluate((url) => { location.href = url; }, target);
+  expect(await outcome).toBe(target);
 });
 
 for (const timing of ['before', 'after'] as const) {

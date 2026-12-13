@@ -18,7 +18,7 @@
     },
     "src/frame-policy.test.ts": {
       "name": "Host frame rule tests",
-      "description": "Checks the frame rule tag and detection."
+      "description": "Checks that the host installs its frame restriction once and rejects weaker rules."
     },
     "src/gamepad-policy.test.ts": {
       "name": "Controller lockout tests",

@@ -98,8 +98,10 @@ Render `renderNappletFramePolicyMeta()` in the head or use
 gives header-only deployments an enforcing meta element that Kehto can check.
 The browser applies multiple policies together. Within each policy the first
 `frame-src` wins. A body meta, a report-only policy or a source list combining
-`'none'` with another source cannot satisfy the check. Never edit a parsed
-meta in place to establish policy because browsers ignore that change.
+`'none'` with another source cannot satisfy the check. Do not rely on editing a
+parsed meta in place. The [CSP specification](https://www.w3.org/TR/CSP3/#meta-element)
+allows the browser to ignore that change. After checking the declaration,
+`assertNappletFramePolicy` inserts a fresh enforcing meta once per live document.
 
 Paja renders the policy before its initial frame. Its tabs, replacements and
 intent launcher check it before creation. The conformance stage installs it
