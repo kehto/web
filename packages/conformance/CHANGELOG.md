@@ -1,5 +1,11 @@
 # @kehto/conformance
 
+## 0.3.1
+
+### Patch Changes
+
+- 4bdfe99: Keep the firewall probe open for the full observation window when a request has no correlation ID. A startup gamepad snapshot could previously end the check before the host received the blocked subscription.
+
 ## 0.3.0
 
 ### Minor Changes
