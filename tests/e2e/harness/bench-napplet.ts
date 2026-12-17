@@ -86,7 +86,8 @@ if (cfg.mode === 'check') {
   let measuring = false;
   const rtts = [];
   let probes = 0;
-  relay.subscribe({ kinds: [1], '#t': ['fire'] }, () => { if (measuring) fire += 1; }, () => {});
+  // The benchmark runs the firehose only during the measured window, so every firehose event counts.
+  relay.subscribe({ kinds: [1], '#t': ['fire'] }, () => { fire += 1; }, () => {});
   setTimeout(() => {
     measuring = true;
     const timer = setInterval(() => {
