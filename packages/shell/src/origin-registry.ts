@@ -43,6 +43,14 @@ const registry = new Map<Window, OriginEntry>();
  * to an existing iframe, so a spent Window can never be registered again.
  */
 let spentWindows = new WeakSet<Window>();
+// A transferred port can identify one document only, even after its frame is gone.
+const claimedPorts = new WeakSet<MessagePort>();
+
+/** @internal Whether any napplet already claimed this port. */
+export function isClaimedPort(port: MessagePort): boolean {
+  return claimedPorts.has(port);
+}
+
 let nextRegistrationId = 0;
 
 function entryFor(windowId: string): OriginEntry | undefined {
@@ -144,12 +152,13 @@ export const originRegistry: OriginRegistry = {
    *
    * @param windowId - The registered window identifier
    * @param port - The one port transferred with the hello
-   * @returns `false` when the window is unknown or already bound
+   * @returns `false` when the window is unknown or either side has already been bound
    */
   bindPort(windowId: string, port: MessagePort): boolean {
     for (const [win, entry] of registry.entries()) {
       if (entry.windowId !== windowId) continue;
-      if (entry.port || spentWindows.has(win)) return false;
+      if (entry.port || spentWindows.has(win) || isClaimedPort(port)) return false;
+      claimedPorts.add(port);
       entry.port = port;
       spentWindows.add(win);
       return true;

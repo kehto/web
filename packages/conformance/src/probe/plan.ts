@@ -134,6 +134,8 @@ export interface RealmSnapshot {
   readonly nostrPresent: boolean;
   /** Globals that would hand a napplet signing or encryption authority. */
   readonly signingGlobals: readonly string[];
+  /** Native WebRTC globals still usable or replaceable at script startup. */
+  readonly unlockedRtcGlobals: readonly string[];
   /** `window.origin`; `null` for an opaque sandbox origin. */
   readonly origin: string;
   /** `location.href`; `about:srcdoc` for a srcdoc document. */

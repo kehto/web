@@ -73,6 +73,6 @@ export function nappletMarkupHasResourceHint(html: string): boolean {
  */
 export function assertNappletHasNoResourceHint(html: string): void {
   if (nappletMarkupHasResourceHint(html)) {
-    throw new Error('kehto: napplet markup declares a dns-prefetch, preconnect or prerender link; rejected before load');
+    throw new Error('kehto: napplet markup declares a dns-prefetch, preconnect or prerender link; rejected before load. The resource-hint lock is on by default; a host may set experimental.resourceHintLock to false only for a napplet it fully trusts');
   }
 }

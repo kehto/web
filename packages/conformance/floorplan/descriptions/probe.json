@@ -1,0 +1,12 @@
+{
+  "files": {
+    "src/probe/artifact.ts": {
+      "name": "Probe document",
+      "description": "Builds the test napplet, snapshots native WebRTC globals at startup and reports what its actions returned."
+    },
+    "src/probe/plan.ts": {
+      "name": "Probe instructions",
+      "description": "Defines the operations a probe can perform and the evidence it returns."
+    }
+  }
+}

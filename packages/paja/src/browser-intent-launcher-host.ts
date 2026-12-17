@@ -1,4 +1,4 @@
-import { denyNappletControllerAccess, denyNappletReferrer, originRegistry, randomUUID } from '@kehto/shell';
+import { assertNappletFramePolicy, denyNappletControllerAccess, denyNappletReferrer, originRegistry, randomUUID } from '@kehto/shell';
 import { resolvePajaSharedLinkHandler } from './browser-intent-link-target.js';
 import type { PajaIntentLinkProgress } from './browser-intent-links.js';
 import type { ParsedPajaIntentLink } from './intent-link.js';
@@ -20,6 +20,7 @@ export async function launchPajaSharedIntent(
   if (!progress.isActive()) return;
   const launcher = await resolvePajaIntentLauncher();
   if (!progress.isActive()) return;
+  assertNappletFramePolicy(document);
   const frame = document.createElement('iframe');
   frame.hidden = true;
   denyNappletControllerAccess(frame);

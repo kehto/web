@@ -102,6 +102,7 @@ describe('@kehto/paja local index.html loader', () => {
   beforeEach(() => {
     permissionRuntime = createPajaAdmissionTestRuntime();
     vi.stubGlobal('document', {
+      querySelectorAll: () => [{ content: "frame-src 'none'" }],
       createElement: () => fakeFrame(),
       getElementById: () => null,
       querySelector: () => null,

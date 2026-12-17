@@ -38,7 +38,7 @@ export type ShellMode = 'shell-present' | 'shell-absent';
  * ```ts
  * const ref: AuthorityRef = {
  *   id: 'nap-theme', title: 'NAP-THEME', repo: 'napplet/naps',
- *   ref: '377bf939c6c906817084b43dd21d424de646dbc2', path: 'naps/NAP-THEME.md', status: 'merged',
+ *   ref: '005a70fd3e3f80f8221219c298c3a74170735b82', path: 'naps/NAP-THEME.md', status: 'merged',
  * };
  * ```
  */

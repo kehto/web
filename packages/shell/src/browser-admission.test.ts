@@ -3,7 +3,7 @@ import type { ApprovalAnswer, ApprovalPrompt } from '@kehto/runtime';
 import type { ShellAdapter } from './index.js';
 import { createShellBridge } from './index.js';
 import { admitBrowserDocument } from './browser-admission.js';
-import { isNestedContextLocked } from './nested-context-tripwire.js';
+import { resetNappletRealmLockOptOutWarnings } from './napplet-realm-lock-defaults.js';
 
 function fixture(prompt: (prompt: ApprovalPrompt) => Promise<ApprovalAnswer> = async () => ({ effect: 'allow', lifetime: 'session' })) {
   const ask = vi.fn(prompt);
@@ -40,6 +40,7 @@ function fixture(prompt: (prompt: ApprovalPrompt) => Promise<ApprovalAnswer> = a
   const commit = vi.fn();
   const onRetire = vi.fn();
   const options = {
+    hostDocument: { querySelectorAll: () => [{ content: "frame-src 'none'" }] } as unknown as Document,
     runtime, entry, verifiedHtml: '<html><head></head><body><script>window.booted=true</script></body></html>',
     available: ['theme', 'resource'], required: ['theme'], optional: [] as string[], remoteSources: [],
     isCurrentSource: () => true, commit, onRetire,
@@ -48,6 +49,31 @@ function fixture(prompt: (prompt: ApprovalPrompt) => Promise<ApprovalAnswer> = a
 }
 
 describe('shared browser admission transaction', () => {
+  it('rejects an unprotected host before asking for grants or committing bytes', async () => {
+    const f = fixture();
+    const hostDocument = { querySelectorAll: () => [] } as unknown as Document;
+    expect((await admitBrowserDocument({ ...f.options, hostDocument })).status).toBe('invalid');
+    expect(f.ask).not.toHaveBeenCalled();
+    expect(f.commit).not.toHaveBeenCalled();
+    expect(f.runtime.sessionRegistry.getEntryByWindowId('frame')).toBeUndefined();
+  });
+
+  it('retires the provisional session if the host loses its policy during consent', async () => {
+    let protectedHost = true;
+    const f = fixture(async () => {
+      protectedHost = false;
+      return { effect: 'allow', lifetime: 'session' };
+    });
+    const hostDocument = {
+      querySelectorAll: () => protectedHost ? [{ content: "frame-src 'none'" }] : [],
+    } as unknown as Document;
+    const result = await admitBrowserDocument({ ...f.options, hostDocument, required: ['theme', 'resource'] });
+    expect(result.status).toBe('invalid');
+    expect(f.commit).not.toHaveBeenCalled();
+    expect(f.runtime.sessionRegistry.getEntryByWindowId('frame')).toBeUndefined();
+    f.runtime.destroy();
+  });
+
   it('holds executable bytes until one current launch decision commits exact namespace and CSP', async () => {
     let answer!: (value: ApprovalAnswer) => void;
     let shown!: () => void;
@@ -73,23 +99,55 @@ describe('shared browser admission transaction', () => {
     f.runtime.destroy();
   });
 
-  it('adds the experimental nested-context lock only when the host opts in', async () => {
+  it('passes the compat choice to the prelude and leaves the fallback on by default', async () => {
+    const strict = fixture();
+    const off = await admitBrowserDocument({ ...strict.options, compat: { intentOverInc: false } });
+    if (off.status !== 'committed') throw new Error('admission failed');
+    expect(strict.commit.mock.calls[0][0] as string).toContain('{"intentOverInc":false});</script>');
+    off.retire();
+    const plain = fixture();
+    const on = await admitBrowserDocument(plain.options);
+    if (on.status !== 'committed') throw new Error('admission failed');
+    expect(plain.commit.mock.calls[0][0] as string).toContain('{"intentOverInc":true});</script>');
+    on.retire();
+  });
+
+  it('applies the realm locks by default and lifts them only on an explicit, warned opt-out', async () => {
+    resetNappletRealmLockOptOutWarnings();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const locked = fixture();
-    const result = await admitBrowserDocument({ ...locked.options, experimental: { nestedContextLock: true } });
+    const result = await admitBrowserDocument(locked.options);
     if (result.status !== 'committed') throw new Error('admission failed');
-    expect(result.csp).toContain("require-trusted-types-for 'script'");
+    expect(result.csp).toContain("require-trusted-types-for 'script'; trusted-types default");
     expect(locked.commit.mock.calls[0][0] as string).toContain('require-trusted-types-for');
-    // The tripwire keys on the admitted window id, the same id hosts register the frame under.
     expect(result.windowId).toBe('frame');
-    expect(isNestedContextLocked('frame')).toBe(true);
+    // The default path is quiet.
+    expect(warn).not.toHaveBeenCalled();
     result.retire();
     const open = fixture();
-    const baseline = await admitBrowserDocument(open.options);
+    const baseline = await admitBrowserDocument({
+      ...open.options, experimental: { nestedContextLock: false, resourceHintLock: false },
+    });
     if (baseline.status !== 'committed') throw new Error('admission failed');
     expect(baseline.csp).not.toContain('trusted-types');
-    // A later unlocked admission under the same id clears the mark.
-    expect(isNestedContextLocked('frame')).toBe(false);
+    expect(warn.mock.calls.map(([line]) => String(line))).toEqual([
+      expect.stringMatching(/^\[KEHTO_REALM_LOCK_OPT_OUT\] SECURITY: experimental\.nestedContextLock is turned off/),
+      expect.stringMatching(/^\[KEHTO_REALM_LOCK_OPT_OUT\] SECURITY: experimental\.resourceHintLock is turned off/),
+    ]);
     baseline.retire();
+    warn.mockRestore();
+  });
+
+  it('refuses static frame or hint markup under the default locks before registering a session', async () => {
+    for (const html of ['<html><body><iframe srcdoc="x"></iframe></body></html>',
+      '<html><head><link rel="preconnect" href="https://leak.example"></head></html>']) {
+      const subject = fixture();
+      const result = await admitBrowserDocument({ ...subject.options, verifiedHtml: html });
+      expect(result.status).toBe('invalid');
+      expect(subject.commit).not.toHaveBeenCalled();
+      expect(subject.runtime.sessionRegistry.getEntryByWindowId('frame')).toBeUndefined();
+      subject.runtime.destroy();
+    }
   });
 
   it('denies required interfaces without frame commit and omits declined optional domains', async () => {

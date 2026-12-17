@@ -1,0 +1,13 @@
+{
+  "name": "@kehto/fixture-svelte-trusted-types",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "svelte": "5.60.2",
+    "vite": "^6.3.0"
+  }
+}

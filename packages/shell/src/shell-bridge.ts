@@ -64,9 +64,11 @@ export interface ShellBridge {
   handleMessage(event: MessageEvent): void;
 
   /**
-   * Inject a shell-originated event into subscription delivery. Under NIP-5D,
-   * shell-originated events are forwarded to napplets as inc.event envelope
-   * messages. The runtime's injectEvent() handles the per-session routing.
+   * Inject a shell-originated event into relay subscription delivery. The
+   * runtime's injectEvent() buffers a synthetic kind 29000 event with a `t`
+   * tag and hands it to matching relay subscriptions. It is never an
+   * `inc.event`: NAP-INC (napplet/naps `005a70f`) carries napplet-to-napplet
+   * messages only, and `inc.event.sender` is always a live endpoint.
    *
    * v1.10 hard-removed the v1.8 soft-rename compatibility branch for the
    * old `auth:identity-changed` topic. Use the canonical `identity:changed`
@@ -143,20 +145,23 @@ export interface ShellBridge {
   /**
    * Watch a napplet iframe for a second `load`, which NIP-5D treats as
    * evidence that the verified document was replaced. Call after the frame is
-   * in the DOM and before assigning its `srcdoc`/`src`.
+   * in the DOM and before assigning its `srcdoc`. A missing embedding policy
+   * revokes the registration, removes the frame and throws.
    *
-   * Under the experimental nested-context lock it also revokes the binding
-   * (`nested-context`) when the frame's Window holds a child browsing context,
-   * checked on `load` and on each envelope from the bound port. Admission marks
-   * locked documents itself; pass `{ nestedContextLock: true }` when the host
-   * prepared the `srcdoc` with `prepareNappletSrcdoc` instead.
+   * It also revokes the binding (`nested-context`) when the frame's Window
+   * holds a child browsing context, checked on `load` and on each envelope from
+   * the bound port. NIP-5D requires this detection for every napplet, so it
+   * runs whatever the realm locks say; `options.nestedContextLock` is ignored.
    *
    * @param frame - The shell-created napplet iframe
    * @param windowId - The windowId registered for this frame
-   * @param options - Whether the frame runs under the nested-context lock
+   * @param options - Deprecated and ignored; see `NappletFrameObservation`
    * @returns A function that stops watching
    * @example
    * ```ts
+   * assertNappletFramePolicy(document);
+   * const frame = document.createElement('iframe');
+   * frame.sandbox.add('allow-scripts');
    * document.body.append(frame);
    * originRegistry.register(frame.contentWindow!, windowId, identity);
    * const stop = bridge.observeFrame(frame, windowId);
@@ -164,7 +169,7 @@ export interface ShellBridge {
    * ```
    */
   observeFrame(
-    frame: Pick<HTMLIFrameElement, 'addEventListener' | 'removeEventListener'>,
+    frame: HTMLIFrameElement,
     windowId: string,
     options?: NappletFrameObservation,
   ): () => void;

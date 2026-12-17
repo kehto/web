@@ -14,6 +14,17 @@ describe('judgeFirewallDenial (kehto/web#494)', () => {
     expect(judgeFirewallDenial(row({ replies: [{ type: 'link.open.result', status: 'denied', error: 'x' }] }))).toBeNull();
   });
 
+  it('still fails when a startup snapshot is the only evidence of a gamepad subscription', () => {
+    const gamepad = row({
+      domain: 'gamepad', request: 'gamepad.subscribe', canonical: 'gamepad.state',
+      replies: [{ type: 'gamepad.state', available: true, focused: false, pads: [] }],
+    });
+    expect(judgeFirewallDenial({ ...gamepad, rejections: 0 })).toContain('never saw gamepad.subscribe');
+    expect(judgeFirewallDenial({ ...gamepad, backendCalls: 1 })).toContain('backend ran');
+    expect(judgeFirewallDenial({ ...gamepad, replies: [...gamepad.replies, { type: 'gamepad.subscribe.error' }] }))
+      .toContain('gamepad.subscribe.error');
+  });
+
   it('rejects the generic <type>.error a NAP does not define', () => {
     expect(judgeFirewallDenial(row({ replies: [{ type: 'link.open.error', error: 'x' }] }))).toContain('link.open.error');
   });

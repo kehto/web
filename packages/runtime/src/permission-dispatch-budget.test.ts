@@ -85,8 +85,8 @@ describe('dispatch budgets without service coordination', () => {
   });
 
   it('delivers established channel traffic after the budget is exhausted, without charging it (#547)', async () => {
-    // NAP-INC 377bf939 Channel management: channel messages are authorized once
-    // at open and MUST NOT be validated per message afterwards.
+    // NAP-INC 005a70f Channel management: channel messages are authorized once
+    // at open, MUST NOT be re-authorized individually, and MUST NOT be dropped silently.
     const f = await fixture(['inc']);
     const entry = f.runtime.sessionRegistry.getEntryByWindowId('window')!;
     f.runtime.sessionRegistry.register('other', { ...entry, windowId: 'other', dTag: 'peer',

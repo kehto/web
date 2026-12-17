@@ -530,7 +530,7 @@ their input grammar is unchanged by this normalization fix.
 
 | ID / owner | Old behavior and replacement | Warning / regression coverage | Retirement prerequisite |
 | --- | --- | --- | --- |
-| **INTENT_INC** — shell, Paja | An exact-topic INC listener consumes a canonical intent locally when no `intent.onDelivery` listener exists. Migrate the consumer to `window.napplet.intent.onDelivery(handler)`. Hosts send only `intent.deliver`. | `KEHTO_COMPAT_INTENT_INC`, once per iframe on actual fallback use in `packages/shell/src/napplet-namespace.ts`. `napplet-namespace.test.ts`, suite `intent delivery and KEHTO_COMPAT_INTENT_INC`, covers matching, warning text/frequency, quiet canonical/ordinary INC paths, trust, close, buffering and no replay. `tests/e2e/paja-runtime-pointer.spec.ts` proves legacy reuse warns once; its cold-target test proves canonical delivery (the playground profile-intent spec retired with the playground). | Migrate supported installed handlers, announce a removal release, then remove only the local legacy registration/dispatch adapter. Keep canonical buffering and ordinary INC behavior. Convert fallback fixtures to explicit rejection/non-delivery tests. |
+| **INTENT_INC** — shell (Paja hosts it, with no setting of its own) | An exact-topic INC listener consumes a canonical intent locally when no `intent.onDelivery` listener exists. Migrate the consumer to `window.napplet.intent.onDelivery(handler)`. Hosts send only `intent.deliver`. | `KEHTO_COMPAT_INTENT_INC`, once per iframe on actual fallback use in `packages/shell/src/napplet-namespace.ts`. Shell opt-out since napplet/naps#162: `compat: { intentOverInc: false }` (`NappletCompatOptions`, default on) removes the fallback for that napplet. `napplet-namespace.test.ts`, suite `intent delivery and KEHTO_COMPAT_INTENT_INC`, covers matching, warning text/frequency, quiet canonical/ordinary INC paths, trust, close, buffering, no replay, and the opt-out (no INC delivery, no warning, intents buffered for `onDelivery`). `tests/e2e/paja-runtime-pointer.spec.ts` proves legacy reuse warns once; its cold-target test proves canonical delivery (the playground profile-intent spec retired with the playground). | Migrate supported installed handlers, announce a removal release, then remove only the local legacy registration/dispatch adapter. Keep canonical buffering and ordinary INC behavior. Convert fallback fixtures to explicit rejection/non-delivery tests. |
 | **LEGACY_MANIFEST** — nip | Explicit `x` aggregate marker selects the isolated pre-plugin-0.15 parser. Republish as a signed single-artifact event using `@napplet/vite-plugin >=0.15`. Malformed current events never retry as legacy. Colliding `path` entries, including `/` and `index.html` aliases of `/index.html`, are refused rather than picked (kehto/web#525). | `KEHTO_COMPAT_LEGACY_MANIFEST`, once per resolver module lifetime after successful signature, aggregate and blob verification. Implementation: `packages/nip/src/5d/legacy-manifest.ts`, called by `resolveNapplet`. `current-manifest.test.ts` tests quiet current/invalid input, warning and rate limit; `artifact-cache.test.ts` covers both formats and shared verified cache bytes. | Republish supported artifacts and fixtures, document the rejected legacy marker and release impact, then remove the parser/aggregate resolver branch. Preserve current signature/blob/cache checks. Test explicit legacy rejection. |
 | **KEHTO_COMPAT_INTENT_OBJECT_INVOKE** — shell, services | Legacy object-form invoke adapters are retained only for existing napplets; canonical invocation is a complete convention URI plus options. | Warn once per napplet at actual adapter use with `KEHTO_COMPAT_INTENT_OBJECT_INVOKE`; URI normalization tests cover percent encoding, literal `+`, payload separation, and result shape. | Remove after runtime tests prove no installed napplet uses the object adapter and the next breaking service/shell release is announced. |
 | **INTENT_BINDING** — shell | Host-owned `onDelivery` binding bridges the missing API in the packaged 0.32 binding that fixture napplets and the pinned shim 0.30.0 use (core 0.38.0 now declares `intent.onDelivery`; adopting it is a tracked follow-up) (the playground profile demo consumer retired with the playground). | No deprecation warning on canonical API use: this fills a packaged implementation gap, not an old consumer path. `napplet-namespace.test.ts` and `tests/unit/nip5d-conformance-guard.test.ts` cover the protected binding. | Upgrade to a package exposing the checked contract; remove local type/binding duplication only after proving early buffering, parent trust, protected namespace and the Paja host. |
@@ -677,6 +677,75 @@ and release number are pending. Nothing remains to retire. Upstream note:
 open-result `peer` a napplet identity; `@napplet/nap@0.43.0` (napplet/web#341)
 calls them runtime-attested opaque endpoint identifiers. Field shapes always matched.
 
+## KEHTO_INC_SHELL_TOPICS_RETIRED — shell command topics over INC — mocks / shell / runtime
+
+Identifier: `KEHTO_INC_SHELL_TOPICS_RETIRED`. Owners: `@kehto/mocks`,
+`@kehto/shell`, `@kehto/runtime`. Authority:
+[NAP-INC at `005a70fd3e3f80f8221219c298c3a74170735b82`](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INC.md#topic-conventions)
+(napplet/naps#162). The NAP dropped the `shell:*` topic prefix and the
+allowance for shell-internal INC topics: "INC carries napplet-to-napplet
+messages only; the runtime offers its own capabilities through their own
+domains, never through INC topics", and the runtime "MUST NOT consume a topic
+itself instead of routing it to subscribers". The wire format did not change.
+
+What Kehto does: nothing special on the wire. The current runtime intercepts
+no topic; `shell:*`, `stream:*`, `keybinds:*` and `wm:focused-window-changed`
+strings are routed as opaque topics to napplet subscribers only
+(`packages/runtime/src/inc-handler.ts`, `service-dispatch.ts`). That was
+checked against `main` before this change, not against every earlier release.
+So no runtime compatibility path exists or is needed, and none was added.
+
+| Old | Replacement | Diagnostic |
+|-----|-------------|------------|
+| `MOCK_INC_TOPICS.shellStateGet` (`'shell:state-get'`, documented as a "shell-intercepted command topic") in `@kehto/mocks` | None. Use any opaque string for a routing test; use the owning NAP domain (`storage`, `keys`, `media`, …) for a shell feature. | Removed in the `@kehto/mocks` minor release (`.changeset/nap-inc-162-mocks.md`). A removed constant has no runtime use boundary; TypeScript reports the missing property. Negative test: `packages/mocks/src/domains/inc.test.ts`, "ships no shell command topic". |
+| `TOPICS.STREAM_*`, `TOPICS.KEYBINDS_*`, `TOPICS.WM_FOCUSED_WINDOW_CHANGED` through the `@kehto/shell` re-export | None in INC. `TOPICS` keeps `NOTE_OPEN`, `PROFILE_OPEN`, `DM_OPEN`. | `@kehto/shell` re-exports `TOPICS` from the installed `@napplet/core`; core 0.46.0 removes these keys (napplet/web#372). Diagnostic limit: a plain re-export has no old-use boundary, so no runtime warning exists. Kehto's peer range now admits core 0.32 through 0.46: the keys remain while a host installs core 0.45 or older and vanish, as a type error, on 0.46. Kehto reads none of them. |
+| A napplet emitting one of those topics and expecting the shell to act | The NAP domain that owns the feature. | None possible: to the runtime the emit is an ordinary opaque topic with no subscriber. It is routed, never consumed, and never answered. Regression: `packages/runtime/src/inc-channel-delivery.test.ts` routes a `shell:` topic to a napplet subscriber unchanged. |
+
+Related, unchanged by this entry: `KEHTO_COMPAT_INTENT_INC` (above) is the one
+place the injected binding hands a runtime delivery to an `inc.on` listener.
+Its wire is `intent.deliver`, so it conforms on the wire; shells that want the
+INC binding to be napplet-to-napplet only turn it off with
+`compat: { intentOverInc: false }`.
+
+Removal prerequisites: none for the mock constant (retired). The `TOPICS`
+shape follows the `@napplet/core` peer range: it changes when the range admits
+0.46 and is settled once the range drops 0.45.
+
+## NAP-INC channel limits — runtime / shell
+
+No identifier: this is a behavior alignment, not a retained old path. Authority:
+[NAP-INC at `005a70fd3e3f80f8221219c298c3a74170735b82`](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INC.md#channel-management),
+Channel management: "When a limit prevents delivery on a channel, the runtime
+MUST close that channel and send `inc.channel.closed` with a `reason` to both
+endpoints. It MUST NOT silently drop a channel message or handle."
+
+- Old: `RuntimeAdapter.sendToNapplet` returned nothing, so a message for a
+  peer without a bound port vanished: `inc.channel.open` to such a target
+  succeeded, and a transport that threw during `inc.channel.broadcast` skipped
+  the remaining peers.
+- New: `SendToNapplet` may return `false` (or throw). The runtime then closes
+  that one channel with `reason: "delivery failed"` for both endpoints and
+  carries on with the other broadcast peers. An `inc.channel.open` whose target
+  cannot take `inc.channel.opened` fails as `target unavailable`. `@kehto/shell`
+  returns the result of `originRegistry.postToNapplet`
+  (`packages/shell/src/inc-unbound-port.test.ts` runs the open case over real
+  ports). Reading a transport failure as a limit is Kehto's interpretation of
+  the limit rule.
+- Compatibility: additive. An adapter that returns nothing behaves exactly as
+  before (no close, no warning), which is also the diagnostic limit: the
+  runtime cannot tell a void adapter that delivered from one that did not.
+  Regression: `packages/runtime/src/inc-channel-delivery.test.ts` covers
+  `false`, throw, void, broadcast isolation and graceful close.
+- Napplets: wire-compatible. A napplet built against any NAP-INC binding
+  already handles `inc.channel.closed` with an optional `reason`.
+- Open gap: a host `filterNappletMessage` that returns `drop` for
+  `inc.channel.emit` / `inc.channel.broadcast` is still a silent drop. It is
+  documented on the hook; Kehto does not close the channel for it.
+- Upstream gap: `inc.channel.close` (napplet -> shell) has no `reason` field,
+  so when the injected binding closes a channel for `buffer overflow` the peer
+  sees a reasonless `inc.channel.closed`. The NAP asks for a reason on both
+  sides; only a wire change can carry it.
+
 ## KEHTO_MOCKS_NAP_DRIFT_RETIRED — mock APIs removed for NAP drift — mocks
 
 Identifier: `KEHTO_MOCKS_NAP_DRIFT_RETIRED`. Owner: `@kehto/mocks`. Retired
@@ -756,16 +825,18 @@ remaining window-level exception, Paja's signed intent launcher host messages
 
 ## Required Trusted Types in the napplet CSP — shell / Paja
 
-Identifier: `NIP5D_TRUSTED_TYPES_REQUIRED`. **Opt-in**, off by default: applies
-only when a host sets the experimental flag `experimental.nestedContextLock` or
-`experimental.resourceHintLock` (kehto/web#381; Paja sets both together)
+Identifier: `NIP5D_TRUSTED_TYPES_REQUIRED`. **On by default**: applies unless a
+host sets both `experimental.nestedContextLock` and
+`experimental.resourceHintLock` to `false` (kehto/web#381; Paja sets both
+together; opting out is tracked as `KEHTO_REALM_LOCK_OPT_OUT` below)
 (see [Experimental namespace](https://github.com/kehto/web/blob/main/docs/policies/EXPERIMENTAL.md)).
-When enabled, to lock nested-browsing-context creation the napplet CSP carries
+To lock nested-browsing-context creation the napplet CSP carries
 `require-trusted-types-for 'script'; trusted-types default`, and the injected
 prelude registers the single admitted `default` Trusted Types policy before any
 napplet script (see [NIP-5D conformance policy](https://github.com/kehto/web/blob/main/docs/policies/NIP-5D-CONFORMANCE.md#nested-browsing-contexts)).
-When enabled, this changes the napplet execution contract: all DOM HTML-string
-sinks pass through that policy. Hosts that do not opt in are unaffected.
+This changes the napplet execution contract: all DOM HTML-string sinks pass
+through that policy. Until the realm-lock default changed, it applied only to
+hosts that opted in; it now applies to every host that does not opt out.
 
 Retained behavior: canonical use is unaffected. A napplet that assigns plain
 HTML strings to a sink gets the policy's pass-through result, so existing
@@ -774,35 +845,136 @@ operation a napplet has no legitimate reason to perform), or, under the
 resource-hint lock, a string whose `<link>` carries `dns-prefetch`, `preconnect`
 or `prerender`. Both locks also remove `XSLTProcessor` (it minted frames past
 the first cut of the lock), and the resource-hint lock refuses napplets whose
-static markup declares a hint link. The one broken case is
-a napplet that registered its own Trusted Types policy named `default`: the
-`trusted-types default` directive admits exactly one `default`, so the napplet's
-own registration throws `TypeError`. The prelude registers first, so Kehto's
-policy wins and the lock holds; the napplet's call is what fails.
+static markup declares a hint link.
+
+Napplet-registered policies: the directive admits no name but `default`, so a
+native `trustedTypes.createPolicy('svelte-trusted-html', …)` would throw, and
+Svelte 5 (through at least 5.60.2) makes that call unguarded at module load, so
+a Svelte 5 napplet would crash before mounting. The prelude therefore replaces
+`createPolicy`, after registering `default`, with a stand-in pinned
+non-writable and non-configurable on both `TrustedTypePolicyFactory.prototype`
+and the `trustedTypes` instance. For any name other than `default` it returns a
+frozen policy object whose `createHTML`, `createScript` and `createScriptURL` run
+the napplet's callback and return a plain string. That string reaches its sink
+as an untrusted value, so Kehto's `default` policy still checks every write; the
+directive is unchanged and no policy name is added to it. The stand-in differs
+from a native policy in two visible ways: its output is a string, so
+`trustedTypes.isHTML(policy.createHTML(…))` is `false`, and the object is not a
+`TrustedTypePolicy` instance. The pins keep the realm consistent; the CSP stays
+the boundary, since a recovered native method could only throw for those names.
+The one broken case left is a napplet that registers its own policy named
+`default`: Kehto registered first, so the stand-in throws `TypeError` and the
+lock holds.
 
 Warning: the prelude's `default` policy creation is wrapped so a collision does
 not block load, and the factory pins plus the host byte scan still hold, so the
 lock degrades rather than fails. A napplet whose own `default` registration
-throws sees the browser's `TypeError` with the Trusted Types identifier in the
-message; Kehto adds no console spam on the canonical path.
+throws sees a `TypeError` whose message starts with `kehto:` and names the
+`default` policy. Kehto adds no warning for a napplet's own non-`default`
+policy: registering one is canonical framework behaviour, so a warning would
+fire on every Svelte 5 napplet.
 
 Sources: `packages/shell/src/napplet-csp.ts` (directive), `napplet-realm-lock.ts`
-(shared prelude policy, factory and `rel` pins, XSLT removal),
+(shared prelude policy, `createPolicy` stand-in, factory and `rel` pins, XSLT removal),
 `napplet-frame-scan.ts` and `napplet-hint-scan.ts` (host byte scans),
-`packages/paja/src/browser-target-frame.ts` (scan on the verified load path).
+`packages/paja/src/browser-target-frame.ts` (scan on the verified and
+development-target load paths), and `napplet-srcdoc.ts` / `browser-admission.ts`
+(scan whenever a lock is on).
 Regression coverage: `napplet-csp.test.ts` (directive present, not overridable),
 `napplet-frame-scan.test.ts`, `napplet-namespace.test.ts`,
 `packages/paja/src/browser-target-frame.test.ts` (frame-declaring napplet
 rejected), `tests/unit/nip5d-conformance-guard.test.ts` (static guard), and
 `tests/e2e/shell-csp.spec.ts` (scripted bypass battery + byte scan in real
-Chromium), `tests/e2e/shell-resource-hints.spec.ts`, `napplet-realm-lock.test.ts`
-and `napplet-hint-scan.test.ts`.
+Chromium, plus frame markup routed through a napplet-registered policy at every
+HTML string sink), `tests/e2e/shell-resource-hints.spec.ts` (the same for hint
+links), `tests/e2e/shell-trusted-types-policies.spec.ts` (a Svelte 5.60.2
+napplet, `tests/fixtures/napplets/svelte-trusted-types`, mounts under each lock
+with no page error; napplet code cannot recover the native `createPolicy` by
+delete, reassignment, prototype walk or patched call primitives),
+`napplet-realm-lock.test.ts` and `napplet-hint-scan.test.ts`.
 
-Reason for retention: the pass-through default policy is the compatibility path
-itself — it keeps canonical string-sink use working while the frame-tag
-rejection and factory pins close creation. Removal condition: none planned; the
+Reason for retention: the pass-through default policy and the `createPolicy`
+stand-in are the compatibility path itself — they keep canonical string-sink use
+and framework-registered policies working while the frame-tag rejection and
+factory pins close creation. Removal condition: none planned; the
 lock is permanent. Revisit only if a shipped `webrtc` CSP directive makes the
 nested-realm egress moot (see NIP-5D conformance policy, "Direct WebRTC egress").
+
+## KEHTO_REALM_LOCK_OPT_OUT — turning the realm locks off — shell / Paja
+
+Owner: `@kehto/shell` (warning `KEHTO_REALM_LOCK_OPT_OUT`), `@kehto/paja`
+(warning `KEHTO_PAJA_FRAME_LOCK_WEAKENED`). The realm locks,
+`experimental.nestedContextLock` and `experimental.resourceHintLock` (the napplet
+iframe security policy), used to be opt-in and off by default. They are now on
+by default in `prepareNappletSrcdoc`, `admitBrowserDocument`, `observeFrame` and
+Paja (`--nested-context-lock` defaults to `on`, not `auto`). The old unlocked
+behavior is retained as an explicit opt-out:
+
+- `@kehto/shell`: a flag set to `false`. Old behavior: an omitted flag meant
+  off. Replacement: omit the flag (or pass `true`). The opt-out lifts only the
+  prevention (Trusted Types CSP, prelude locks, byte scans), the NIP-5D SHOULD.
+  The nested-context tripwire is the NIP-5D MUST (nostr-protocol/nips#2303 at
+  `c56ab13d`), so it runs at hello, load, port delivery and deferred dispatch.
+  The embedding document's frame restriction and native WebRTC lockdown
+  stay mandatory even with both prevention options off.
+  `NappletFrameObservation.nestedContextLock` (shipped) is deprecated and
+  ignored; passing `false` logs `[KEHTO_OBSERVE_FRAME_LOCK_IGNORED]` once per
+  page (`nip5d-transport.ts`, `warnIgnoredObservationOptOut`).
+- Paja: `off` or `auto` from the CLI, the config file or the Security sidebar.
+
+Warning sites: `packages/shell/src/napplet-realm-lock-defaults.ts`
+(`warnNappletRealmLockOptOut`, called from `napplet-srcdoc.ts` and
+`browser-admission.ts`) logs `[KEHTO_REALM_LOCK_OPT_OUT] SECURITY: …` once per
+lock per page, naming the lost protection and how to restore it, never napplet
+content. `packages/paja/src/cli.ts` writes
+`[KEHTO_PAJA_FRAME_LOCK_WEAKENED] SECURITY WARNING: …` to stderr once per run;
+`packages/paja/src/browser-security-settings.ts` logs the same text to the host
+console on load and on each change to a weakening choice, and shows it as a
+`role="alert"` banner under the control. The default path is quiet.
+
+Regression tests: `packages/shell/src/napplet-realm-lock-defaults.test.ts`
+(resolver, default-on srcdoc, byte scans, identifier, actionable text,
+once-per-lock frequency, no napplet content), `browser-admission.test.ts`
+(default lock, quiet default, warned opt-out, static markup refused),
+`nip5d-port-binding.test.ts` (tripwire with no option and with the ignored
+`false`, its once-per-page warning, no trip without a child), `packages/paja/src/options.test.ts` and `cli.test.ts` (default
+`on`, stderr warning only for `off`/`auto`), `browser-security-settings.test.ts`
+(effective setting), `browser-target-frame.test.ts` (locked by default, opt-out
+loads unlocked), `tests/unit/nip5d-conformance-guard.test.ts` (static guard) and
+`tests/e2e/paja-frame-lock-default.spec.ts` (sidebar default, alert banner,
+console warning).
+
+Behavior change for existing hosts: a host that relied on the old default now
+gets the Trusted Types CSP and the byte scans; a napplet whose markup ships a
+frame or a `dns-prefetch` / `preconnect` / `prerender` link is refused, and one
+that registers its own `default` Trusted Types policy collides (see
+`NIP5D_TRUSTED_TYPES_REQUIRED`). Breaking 0.x minor for `@kehto/shell` and
+`@kehto/paja`.
+
+Diagnostic and coverage limits:
+
+- Hosts without a `DOMParser` (Node, workers) scan with the conservative lexical
+  backstop, so default `prepareNappletSrcdoc` there refuses a bundle that merely
+  mentions a frame or hint tag in a script string. Browser hosts parse
+  accurately. Prepare the srcdoc in a browser realm, or opt out for a trusted
+  bundle.
+- The low-level renderers (`renderNappletNamespacePrelude`,
+  `injectNappletNamespacePrelude`, `renderNappletCspMeta`, `buildNappletCsp`)
+  stay literal: an omitted flag means off there. Only the host entry points
+  apply the default, so a host composing its own srcdoc from them is not locked
+  and gets no warning; use `prepareNappletSrcdoc` or `admitBrowserDocument`.
+- Loading a napplet from a network URL via `iframe.src` is no longer supported.
+  Set `frame-src 'none'` before creating frames, pass the owning document to
+  admission as `hostDocument`, observe the actual iframe and use verified
+  `srcdoc`. Missing policy fails closed. See the [host policy](https://github.com/kehto/web/blob/main/docs/policies/NIP-5D-CONFORMANCE.md).
+- `NappletFrameObservation.nestedContextLock: true` is harmless and not warned:
+  it asks for what now always happens.
+
+Reason for retention: some napplets cannot run under Trusted Types (Angular, or
+a napplet that legitimately ships a hint link), and a host that fully trusts one
+needs a way to run it. Removal prerequisites: none planned; the opt-out stays as
+a deliberate escape hatch. Revisit if Trusted Types becomes unnecessary for the
+lock (see "Direct WebRTC egress" in the NIP-5D conformance policy).
 
 ## KEHTO_UNRECOGNIZED_MESSAGE_TYPE — unknown-type replies retired
 

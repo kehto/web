@@ -1,0 +1,20 @@
+{
+  "files": {
+    "src/browser-frame-reinjection.ts": {
+      "name": "Domain changes",
+      "description": "Finds open napplets that need a fresh document when available domains change."
+    },
+    "src/browser-pointer-offer.ts": {
+      "name": "Replacement offer",
+      "description": "Offers newer napplet references when the requested event is unavailable."
+    },
+    "src/browser-resource-proxy-setting.ts": {
+      "name": "Resource proxy setting",
+      "description": "Stores the resource proxy address used by the static Paja site."
+    },
+    "src/browser-settings.ts": {
+      "name": "Saved browser settings",
+      "description": "Restores local preferences and applies them to the running page."
+    }
+  }
+}

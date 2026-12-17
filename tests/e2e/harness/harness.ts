@@ -14,7 +14,7 @@
  * Window global types are declared in globals.d.ts (Plan 16-03).
  */
 
-import { createShellBridge, denyNappletReferrer, originRegistry } from '@kehto/shell';
+import { assertNappletFramePolicy, createShellBridge, denyNappletReferrer, originRegistry } from '@kehto/shell';
 import type { Capability } from '@kehto/shell';
 import { createKeysService, createMediaService } from '@kehto/services';
 import type { NappletMessage } from '@napplet/core';
@@ -90,7 +90,7 @@ const HARNESS_AGGREGATE_HASH = '0'.repeat(64);
  * Load a test napplet into a sandboxed iframe.
  * Returns the windowId assigned to this napplet.
  */
-function loadNapplet(name: string, params?: Record<string, string>): string {
+async function loadNapplet(name: string, params?: Record<string, string>): Promise<string> {
   const windowId = `test-napplet-${++nappletCounter}`;
 
   // Build napplet URL -- served from pre-built dist directories via Vite plugin
@@ -100,11 +100,11 @@ function loadNapplet(name: string, params?: Record<string, string>): string {
     url += `?${search}`;
   }
 
-  // Create sandboxed iframe (no allow-same-origin -- matches production security model)
-  // NIP-5D TIMING NOTE: Do NOT set iframe.src before registering origins. The napplet
-  // shim sends postMessages immediately on script execution — before the parent's 'load'
-  // event fires. We must have the origin identity registered BEFORE the napplet scripts run.
-  // Sequence: create iframe → append (gets contentWindow) → register → set src (triggers load).
+  // The host fetches the test fixture. Vite prepares its CSP and namespace.
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Fixture ${name} returned HTTP ${response.status}`);
+  const srcdoc = await response.text();
+  assertNappletFramePolicy(document);
   const iframe = document.createElement('iframe');
   iframe.id = windowId;
   iframe.className = 'napplet-frame';
@@ -118,7 +118,7 @@ function loadNapplet(name: string, params?: Record<string, string>): string {
   if (container) container.appendChild(iframe);
   nappletFrames.set(windowId, iframe);
 
-  // Register the verified NIP-5D identity BEFORE setting src. The napplet's
+  // Register the verified NIP-5D identity BEFORE setting srcdoc. The napplet's
   // bootstrap sends napplet.hello before its scripts run; the bridge binds
   // that port to this identity. A second load revokes the binding.
   if (iframe.contentWindow) {
@@ -130,9 +130,7 @@ function loadNapplet(name: string, params?: Record<string, string>): string {
   }
   iframe.addEventListener('load', () => logStatus(`Loaded ${name} as ${windowId}`), { once: true });
 
-  // Set src LAST — triggers navigation and script execution. By this point,
-  // origin identity is registered, so the hello can bind it.
-  iframe.src = url;
+  iframe.srcdoc = srcdoc;
 
   return windowId;
 }

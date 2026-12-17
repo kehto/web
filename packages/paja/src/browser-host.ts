@@ -677,9 +677,9 @@ async function installPajaHost(): Promise<void> {
   const disposeSidebarSections = installPajaSidebarSections();
   window.addEventListener('pagehide', disposeSidebarSections, { once: true });
   const resourceSettings = installPajaResourceSettings();
-  const securitySettings = installPajaSecuritySettings();
-  window.addEventListener('pagehide', securitySettings.dispose, { once: true });
   const config = await readLatestPajaHostConfig(readPajaHostConfig());
+  const securitySettings = installPajaSecuritySettings(config.experimental?.nestedContextLock);
+  window.addEventListener('pagehide', securitySettings.dispose, { once: true });
   // Activate persisted settings before any service reads a bound or timeout.
   const disposeSettingsPanel = installPajaSettingsPanel(createPajaSettingsStore({ seeds: config.settings }));
   window.addEventListener('pagehide', disposeSettingsPanel, { once: true });

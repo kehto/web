@@ -1,6 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
 import { HARNESS_PORT, HARNESS_URL } from '../helpers/harness-url.js';
-import { injectNappletNamespacePrelude } from '@kehto/shell';
+import { prepareNappletSrcdoc } from '@kehto/shell';
 import path from 'node:path';
 import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -49,7 +49,7 @@ function serveNappletFile(req: IncomingMessage, res: ServerResponse, next: () =>
     res.setHeader('Access-Control-Allow-Methods', 'GET');
     if (ext === '.html') {
       const html = fs.readFileSync(fullPath, 'utf8');
-      res.end(injectNappletNamespacePrelude(html, {
+      res.end(prepareNappletSrcdoc(html, {
         domains: fixtureDomains[nappletName] ?? [],
       }));
       return;

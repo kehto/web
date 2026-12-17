@@ -1,0 +1,20 @@
+{
+  "files": {
+    "src/browser.ts": {
+      "name": "Browser entry",
+      "description": "Exposes the runnable suite and interactive report in a single browser bundle."
+    },
+    "src/ui/app.ts": {
+      "name": "Report controller",
+      "description": "Reads the selected profile, runs checks and offers a JSON download."
+    },
+    "src/ui/render.ts": {
+      "name": "Report markup",
+      "description": "Displays coverage, individual findings, sources and the message transcript."
+    },
+    "src/ui/styles.ts": {
+      "name": "Report appearance",
+      "description": "Provides light and dark styling for the result page."
+    }
+  }
+}

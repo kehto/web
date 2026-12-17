@@ -5,7 +5,7 @@
  * first-party target) for both profiles and every reporter. The failing set
  * must equal KNOWN_KEHTO_FINDINGS exactly: a new failure, or a fix that lands
  * without updating this list, fails the spec. Authority: NIP-5D at
- * dskvr/nips@15b70445 and napplet/naps@377bf939 (packages/conformance/src/authority.ts).
+ * dskvr/nips@c56ab13d and napplet/naps@005a70fd (packages/conformance/src/authority.ts).
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -55,6 +55,9 @@ test.describe('kehto conformance (kehto/web#187)', () => {
       expect(result.status).toBe(run.ok ? 0 : 1);
       expect(failingIds(run)).toEqual([...KNOWN_KEHTO_FINDINGS[profile]].sort());
       expect(run.variants.map((variant) => variant.id)).toEqual([`${profile}/shell-present`, `${profile}/shell-absent`]);
+      for (const id of ['nip5d/frame-policy', 'nip5d/webrtc-isolation']) {
+        expect(run.checks.filter((check) => check.id === id).map((check) => check.status), id).toEqual(['pass', 'pass']);
+      }
       const absent = run.variants.find((variant) => variant.id.endsWith('shell-absent'));
       expect(absent?.advertisedDomains).not.toContain('shell');
       expect(absent?.advertisedDomains.length).toBeGreaterThan(0);

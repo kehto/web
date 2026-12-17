@@ -1,5 +1,5 @@
 /**
- * Opt-in realm locks the namespace prelude installs before any napplet script runs (Kehto experimental namespace,
+ * Default-on realm locks the namespace prelude installs before any napplet script runs (Kehto experimental namespace,
  * docs/policies/EXPERIMENTAL.md). Each lock is a self-contained function: the prelude serializes it into the
  * `srcdoc`, so no lock may reference anything outside its own body.
  *
@@ -41,9 +41,10 @@ type LockWindow = Window & {
 };
 
 /**
- * Whether the experimental options need the Trusted Types CSP directives.
+ * Whether resolved lock options need the Trusted Types CSP directives. This is a literal reader: pass the output of
+ * `resolveNappletRealmLocks`, which applies the on-by-default rule at the host boundary.
  *
- * @param experimental - The resolved experimental options for one napplet
+ * @param experimental - The resolved lock options for one napplet
  * @returns True when any realm lock is on
  * @example
  * ```ts
@@ -55,10 +56,11 @@ export function needsTrustedTypes(experimental: NappletExperimentalOptions | und
 }
 
 /**
- * Render the serialized realm-lock function the prelude calls with the napplet `window`. With no lock on, it is a
- * no-op, so the realm stays exactly as it was before these policies existed.
+ * Render the serialized realm-lock function the prelude calls with the napplet `window`. A literal renderer: it
+ * installs exactly the locks passed as `true`. `prepareNappletSrcdoc` and `admitBrowserDocument` resolve the
+ * on-by-default rule first (`resolveNappletRealmLocks`); with no lock on it is a no-op.
  *
- * @param experimental - The resolved experimental options for one napplet
+ * @param experimental - The resolved lock options for one napplet
  * @returns JavaScript source of a function taking the napplet `window`
  * @example
  * ```ts
@@ -78,7 +80,9 @@ export function renderNappletRealmLock(experimental: NappletExperimentalOptions 
 /**
  * Register the one Trusted Types `default` policy (admitted by the napplet CSP's `trusted-types default`) and run
  * every guard on every string sink. Canonical HTML passes through untouched. A nested sink call made while a guard
- * parses its input passes through: the outer call already checks the whole string.
+ * parses its input passes through: the outer call already checks the whole string. Then pin a stand-in
+ * `createPolicy`, so napplets that register their own policy (Svelte 5, for one) still load, with every value
+ * their policies produce checked by `default` at the sink.
  */
 function installDefaultPolicy(win: LockWindow, guards: HtmlGuard[], elementGuards: ElementGuard[]): void {
   // DOMParser's XML modes expand DTD internal entities, so markup can arrive as character references that no string
@@ -137,6 +141,47 @@ function installDefaultPolicy(win: LockWindow, guards: HtmlGuard[], elementGuard
     });
   } catch {
     // The prelude runs before napplet code, so nothing else can hold `default`; the pins and host scans still hold.
+  }
+
+  // `trusted-types default` admits no other name, so a napplet's own `createPolicy('svelte-trusted-html')` (Svelte 5
+  // calls it unguarded at module load) would throw and the napplet would never mount. Replace the factory method
+  // with a stand-in whose policies run the napplet's callbacks and return plain strings: each string then reaches
+  // its sink as an untrusted value, so Kehto's `default` policy still checks every write. The CSP stays the
+  // boundary (a recovered native method could only throw for those names); the pins keep the realm consistent.
+  // Primordials are captured now so napplet patches of `Function.prototype.call` and friends never see a native.
+  const apply = Reflect.apply;
+  const toText = String;
+  const freeze = Object.freeze;
+  const Rejection = TypeError;
+  const createPolicy = function createPolicy(name: unknown, rules?: Record<string, unknown> | null): unknown {
+    const policyName = toText(name);
+    if (policyName === 'default') {
+      throw new Rejection('kehto: the Trusted Types policy "default" is already registered by the shell');
+    }
+    const member = (key: string): ((input: unknown, ...args: unknown[]) => string) => {
+      const callback = rules ? rules[key] : undefined;
+      return (input, ...args) => {
+        if (typeof callback !== 'function') {
+          throw new Rejection(`kehto: Trusted Types policy "${policyName}" has no ${key} member`);
+        }
+        const value: unknown = apply(callback as (...inner: unknown[]) => unknown, undefined, [toText(input), ...args]);
+        return value === null || value === undefined ? '' : toText(value);
+      };
+    };
+    return freeze({
+      name: policyName,
+      createHTML: member('createHTML'),
+      createScript: member('createScript'),
+      createScriptURL: member('createScriptURL'),
+    });
+  };
+  for (const target of [Object.getPrototypeOf(trustedTypes) as object | null, trustedTypes]) {
+    if (!target) continue;
+    try {
+      Object.defineProperty(target, 'createPolicy', { value: createPolicy, writable: false, configurable: false, enumerable: false });
+    } catch {
+      // Never turn hardening into a load-blocking failure.
+    }
   }
 }
 

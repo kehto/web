@@ -1,5 +1,47 @@
 # @kehto/shell
 
+## 0.39.0
+
+### Minor Changes
+
+- e5f872f: Enforce NIP-5D frame navigation restrictions before launching napplets. Shell hosts must set `frame-src 'none'` in the head or call `installNappletFramePolicy(document)` before frame creation, pass `hostDocument` to browser admission, and observe the actual iframe. Run Kehto conformance on a dedicated page because the target now applies this restriction to the entire document. Paja checks every new or replacement frame.
+
+  The bridge refuses reused ports, checks for children before accepting the hello and releasing deferred messages, and removes observed frames after a protocol fault. The conformance report covers the host policy and native WebRTC isolation.
+
+### Patch Changes
+
+- e5f872f: Stop the napplet bootstrap before handing off a port if a browser refuses to disable a WebRTC constructor. Shell-mediated WebRTC remains available.
+
+## 0.38.0
+
+### Minor Changes
+
+- 006a8dc: The realm locks (`experimental.nestedContextLock` and `experimental.resourceHintLock`, the napplet iframe security policy) are now on by default in `prepareNappletSrcdoc`, `admitBrowserDocument` and `ShellBridge.observeFrame`. Both entry points scan the verified bytes for static frame and resource-hint markup themselves. Only an explicit `false` turns a lock off, and that logs a `[KEHTO_REALM_LOCK_OPT_OUT]` security warning once per lock per page. New exports: `resolveNappletRealmLocks`, `REALM_LOCK_OPT_OUT_WARNING_ID`, `ResolvedNappletRealmLocks`. Breaking: a napplet that ships a frame or a `dns-prefetch` / `preconnect` / `prerender` link is now refused unless the host opts out. See `KEHTO_REALM_LOCK_OPT_OUT` in docs/compatibility.md. The nested-context tripwire now runs for every observed frame, because NIP-5D (nostr-protocol/nips#2303 at a3b2cfbe) makes that detection a MUST: an opt-out lifts only the prevention. `NappletFrameObservation.nestedContextLock` is deprecated and ignored; passing `false` logs `[KEHTO_OBSERVE_FRAME_LOCK_IGNORED]` once per page.
+
+### Patch Changes
+
+- 006a8dc: The frame and resource-hint refusal errors now say the lock is on by default and name the opt-out flag.
+
+## 0.37.1
+
+### Patch Changes
+
+- fd2d435: The realm locks (`experimental.nestedContextLock` / `resourceHintLock`) no longer crash napplets that register their own Trusted Types policy. The locked CSP admits only `trusted-types default`, so Svelte 5's unguarded `trustedTypes.createPolicy('svelte-trusted-html', …)` threw at module load and the napplet never mounted. After registering `default`, the prelude now pins a stand-in `createPolicy` on `TrustedTypePolicyFactory.prototype` and the `trustedTypes` instance: for any name but `default` it returns a frozen policy whose `createHTML` / `createScript` / `createScriptURL` run the napplet's callback and return a plain string, so every sink write still passes through Kehto's `default` policy. The CSP directive is unchanged. A napplet policy's output is now a string (`trustedTypes.isHTML` is `false` for it), and a napplet policy named `default` is still refused. Paja picks this up through its bundled shell.
+
+## 0.37.0
+
+### Minor Changes
+
+- 1beab37: NAP-INC (napplet/naps#162 @ `005a70f`): the shell adapter reports a missing napplet port to the runtime, so an INC channel it cannot deliver on closes with `reason: "delivery failed"`. The injected binding keeps its `buffer overflow` terminal record when the runtime's reasonless `inc.channel.closed` arrives before the handle exists. New `NappletCompatOptions` (`compat: { intentOverInc: false }` on `prepareNappletSrcdoc`, `renderNappletNamespacePrelude` and the browser admission request) lets a shell turn off the `KEHTO_COMPAT_INTENT_INC` fallback; it stays on by default.
+
+### Patch Changes
+
+- 1beab37: Move the host line to `@napplet/core` 0.46.0 / `@napplet/nap` 0.45.1 (napplet/web#372, the NAP-INC chase to napplet/naps#162 @ `005a70f`). Every `@napplet/core` peer range now ends at `<0.47.0`; `@napplet/nap` ranges and all peer floors are unchanged. Core 0.46.0 removes the shell command keys (`STREAM_*`, `KEYBINDS_*`, `WM_FOCUSED_WINDOW_CHANGED`) from `TOPICS`, which `@kehto/shell` re-exports, so those keys are gone for hosts that install core 0.46 (`KEHTO_INC_SHELL_TOPICS_RETIRED`). No Kehto code read them and the INC wire is unchanged.
+- Updated dependencies [1beab37]
+- Updated dependencies [1beab37]
+  - @kehto/runtime@0.32.0
+  - @kehto/acl@0.20.8
+
 ## 0.36.1
 
 ### Patch Changes

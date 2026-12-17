@@ -26,6 +26,7 @@ import {
   type JsonValue,
 } from './simulation.js';
 import { getPajaSetting, setActivePajaSettings } from './settings.js';
+import { DEFAULT_NESTED_CONTEXT_LOCK_SETTING, describeNestedContextLockRisk } from './options.js';
 
 /**
  * Minimal output streams used by the CLI runner.
@@ -119,6 +120,8 @@ export async function runPajaCli(
     // Config-file settings must be active before normalization reads any bound.
     setActivePajaSettings(normalizePajaConfigSettings(rawOptions.settings));
     const options = normalizePajaOptions(rawOptions);
+    const lockRisk = describeNestedContextLockRisk(options.experimental.nestedContextLock ?? DEFAULT_NESTED_CONTEXT_LOCK_SETTING);
+    if (lockRisk) io.stderr.write(`kehto paja: [KEHTO_PAJA_FRAME_LOCK_WEAKENED] ${lockRisk}\n`);
     const hostConfig = createPajaHostConfig(options);
     const shouldServe = runOptions.serve ?? true;
     const startServer = runOptions.startServer ?? startPajaServer;
@@ -270,8 +273,9 @@ Options:
   --port <port>               Runtime port. Default: 5197.
   --ready-timeout <ms>        Target readiness timeout. Default: 30000.
   --config <path>             JSON config file using the same option schema.
-  --nested-context-lock <v>   Experimental frame-creation lock: on, off, or auto
-                              (default; on for napplets granted a private domain).
+  --nested-context-lock <v>   Frame-creation lock: on (default), auto (only napplets
+                              granted a private domain), or off. auto and off are
+                              unsafe and print a security warning.
   --identity-mode <mode>      anonymous or fixed.
   --identity-pubkey <hex>     Required when identity mode is fixed.
   --relay-mode <mode>         live, memory, or disabled.

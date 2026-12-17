@@ -22,8 +22,11 @@ export { BROWSER_APPROVAL_UI_STYLES } from './browser-approval-styles.js';
 export { prepareNappletSrcdoc } from './napplet-srcdoc.js';
 export { assertNappletHasNoFrame, nappletMarkupHasFrame } from './napplet-frame-scan.js';
 export { assertNappletHasNoResourceHint, nappletMarkupHasResourceHint } from './napplet-hint-scan.js';
+export type { NappletCompatOptions } from './napplet-compat.js';
 export type { NappletExperimentalOptions } from './napplet-experimental.js';
-export { hasNappletFramePolicy, NAPPLET_FRAME_POLICY, renderNappletFramePolicyMeta } from './frame-policy.js';
+export { REALM_LOCK_OPT_OUT_WARNING_ID, resolveNappletRealmLocks } from './napplet-realm-lock-defaults.js';
+export type { ResolvedNappletRealmLocks } from './napplet-realm-lock-defaults.js';
+export { assertNappletFramePolicy, installNappletFramePolicy, hasNappletFramePolicy, NAPPLET_FRAME_POLICY, renderNappletFramePolicyMeta } from './frame-policy.js';
 export {
   denyNappletReferrer, hasNappletReferrerPolicy, hasNappletReferrerPolicyMeta, NAPPLET_REFERRER_POLICY, renderNappletHostBase, renderNappletReferrerPolicyMeta,
 } from './napplet-url-privacy.js';

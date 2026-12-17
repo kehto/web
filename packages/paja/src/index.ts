@@ -45,6 +45,8 @@ export {
   DEFAULT_PAJA_AGGREGATE_HASH,
   DEFAULT_PAJA_RUNTIME_WAIT_MS,
   DEFAULT_READY_TIMEOUT_MS,
+  DEFAULT_NESTED_CONTEXT_LOCK_SETTING,
+  describeNestedContextLockRisk,
   PajaOptionsError,
   createPajaHostConfig,
   createPajaRuntimeHostConfig,

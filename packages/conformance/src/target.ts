@@ -65,6 +65,8 @@ export interface ProbeSpec {
  * ```
  */
 export interface FrameEvidence {
+  /** Whether the host enforced frame-src 'none' before creating this iframe. Omit if unobservable. */
+  readonly framePolicyBeforeCreation?: boolean;
   /** The iframe's `sandbox` attribute value. */
   readonly sandbox: string;
   /** The iframe's `src` attribute, or `null` when it has none. */

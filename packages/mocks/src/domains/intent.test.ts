@@ -54,7 +54,7 @@ describe('createMockIntentService', () => {
     expect(service.descriptor).toMatchObject({ name: 'intent', version: '1.0.0' });
     expect(service.mock.routes).toEqual(['intent.invoke', 'intent.available', 'intent.handlers']);
     expect(service.messageCapabilities).toBeUndefined();
-    expect(INTENT_SPEC_REF).toEqual({ nap: 'NAP-INTENT', status: 'merged', source: 'master', sha: '377bf939c6c9', path: 'naps/NAP-INTENT.md' });
+    expect(INTENT_SPEC_REF).toEqual({ nap: 'NAP-INTENT', status: 'merged', source: 'master', sha: '005a70fd3e3f', path: 'naps/NAP-INTENT.md' });
     expect(INTENT_MOCK_ENTRY.kind).toBe('service');
     expect(INTENT_MOCK_ENTRY.create?.({}).descriptor.name).toBe('intent');
   });

@@ -1,0 +1,20 @@
+{
+  "files": {
+    "src/reporters/index.ts": {
+      "name": "Report selection",
+      "description": "Chooses a renderer for a completed run."
+    },
+    "src/reporters/json.ts": {
+      "name": "JSON report",
+      "description": "Serializes the complete result and message transcript."
+    },
+    "src/reporters/junit.ts": {
+      "name": "JUnit report",
+      "description": "Writes check results as XML for continuous integration."
+    },
+    "src/reporters/pretty.ts": {
+      "name": "Terminal report",
+      "description": "Formats check status, counts and the final verdict for the console."
+    }
+  }
+}

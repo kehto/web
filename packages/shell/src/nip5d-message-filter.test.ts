@@ -104,6 +104,16 @@ describe('filterNappletMessage (#399)', () => {
     bridge.destroy();
   });
 
+  it('revokes before releasing a queued message if a child appeared while waiting', () => {
+    const { bridge, handled, read, revocations } = setup(() => 'defer');
+    read('a');
+    Object.defineProperty(originRegistry.getIframeWindow(windowId)!, 'length', { value: 1 });
+    expect(bridge.releaseDeferred(windowId)).toBe(0);
+    expect(handled).toEqual([]);
+    expect(revocations).toEqual([expect.objectContaining({ windowId, reason: 'nested-context' })]);
+    bridge.destroy();
+  });
+
   it('holds deferred envelopes and releases them in arrival order', () => {
     const { control, filter } = switchable('defer');
     const { bridge, handled, read } = setup(filter);

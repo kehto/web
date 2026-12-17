@@ -2,7 +2,7 @@
   "files": {
     "src/browser-admission.ts": {
       "name": "Napplet admission",
-      "description": "Holds a napplet's page until its required permissions are decided, then commits the exact grants, script and security policy."
+      "description": "Checks the host frame policy before requesting permissions and again before committing the prepared document."
     },
     "src/browser-approval-dom.ts": {
       "name": "Dialog element helpers",

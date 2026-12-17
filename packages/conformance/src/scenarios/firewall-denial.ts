@@ -62,7 +62,7 @@ async function denyAtFirewall(
   scoped: TargetSession, context: CollectContext, fixture: DomainFixture, { request, canonical }: FirewallRequest,
 ): Promise<FirewallRow> {
   const envelope = { type: request.type, ...(request.noId ? {} : { id: `firewall-${request.id}` }), ...request.payload };
-  const match = request.noId ? { type: canonical } : { id: envelope.id };
+  const windowMs = context.settleMs * 3;
   const endpoint = await scoped.loadProbe({
     plan: {
       label: `firewall-${fixture.domain}`, timeoutMs: context.timeoutMs,
@@ -70,7 +70,12 @@ async function denyAtFirewall(
         { op: 'mark', name: 'loaded' },
         { op: 'waitSignal', name: 'go' },
         { op: 'send', envelope },
-        { op: 'expect', as: 'reply', match, timeoutMs: context.settleMs * 3 },
+        // NAP-GAMEPAD #130 (0b28f77): the binding can already have a
+        // gamepad.state from its startup subscription. Without an id, no
+        // push can end the observation window early. Judge the host trace.
+        request.noId
+          ? { op: 'quiet', as: 'replies', ms: windowMs }
+          : { op: 'expect', as: 'reply', match: { id: envelope.id }, timeoutMs: windowMs },
       ],
     },
     dTag: `probe-firewall-${fixture.domain}`, grants: [fixture.domain], optional: [fixture.domain], rawWire: true,

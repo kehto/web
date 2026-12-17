@@ -1,0 +1,36 @@
+{
+  "files": {
+    "src/scenarios/domains.ts": {
+      "name": "Domain exercise",
+      "description": "Runs the examples for each advertised capability and checks replies."
+    },
+    "src/scenarios/firewall-denial.ts": {
+      "name": "Firewall denials",
+      "description": "Checks that blocked requests never reach a service, even when a controller already sent its starting state."
+    },
+    "src/scenarios/inc.ts": {
+      "name": "Peer communication",
+      "description": "Checks message delivery and sender identity across several napplet instances."
+    },
+    "src/scenarios/index.ts": {
+      "name": "Check order",
+      "description": "Lists the scenarios that run for each profile."
+    },
+    "src/scenarios/isolation.ts": {
+      "name": "Access boundaries",
+      "description": "Checks that denied operations and separate sessions stay isolated."
+    },
+    "src/scenarios/nip5d-load.ts": {
+      "name": "Launch checks",
+      "description": "Checks the host frame restriction, native WebRTC isolation, verified bytes and granted domains."
+    },
+    "src/scenarios/nip5d-wire.ts": {
+      "name": "Channel checks",
+      "description": "Checks identity binding, malformed handoffs and revocation when a document changes."
+    },
+    "src/scenarios/shell.ts": {
+      "name": "Optional shell checks",
+      "description": "Tests readiness, trusted delivery and local domain discovery with and without the shell domain."
+    }
+  }
+}

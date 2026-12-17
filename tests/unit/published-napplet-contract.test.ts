@@ -33,8 +33,8 @@ const MEDIA_RELEASE_REF = 'f6839146afda77944d12ecdc371630905c9474f6';
 // The host development line (kehto/web#496, moved by kehto/web#518). Guards for the
 // current host contract read these; the PACKAGE_MATRIX tarballs below are historical
 // and stay pinned.
-const HOST_CORE = '0.45.0';
-const HOST_NAP = '0.45.0';
+const HOST_CORE = '0.46.0';
+const HOST_NAP = '0.45.1';
 
 const PACKAGE_MATRIX = {
   '@napplet/core': ['0.32.0', 'packages/core'],
@@ -189,7 +189,7 @@ describe('published Napplet convention contract', () => {
     expect(interfaceBody(upload, 'UploadStatusResultMessage')).toMatch(/\bstatus\?: /);
 
     const nap = JSON.parse(packageText('@napplet/nap', HOST_NAP, 'package.json')) as { dependencies?: Record<string, string>; scripts?: Record<string, string> };
-    expect(nap.dependencies?.['@napplet/core']).toBe('^0.45.0');
+    expect(nap.dependencies?.['@napplet/core']).toBe('^0.46.0');
     expect(nap.scripts?.postinstall, '@napplet/nap may not run install-time code').toBeUndefined();
   });
 

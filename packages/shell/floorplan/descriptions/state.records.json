@@ -13,8 +13,8 @@
       "description": "Remembers which napplet build hashes were already verified, saved in browser storage."
     },
     "src/origin-registry.ts": {
-      "name": "Frame directory",
-      "description": "Maps each shell-created frame to its window ID, verified napplet identity and bound message port, and sends replies over that port."
+      "name": "Verified frame records",
+      "description": "Ties each verified window to one private port and prevents any second window from claiming that port."
     },
     "src/session-registry.ts": {
       "name": "Napplet sessions",

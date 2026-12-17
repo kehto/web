@@ -1,6 +1,7 @@
 /**
  * kehto/frames.ts — DOM plumbing for probe frames and the report collector.
  */
+import { hasNappletFramePolicy, installNappletFramePolicy } from '@kehto/shell';
 import { COLLECTOR_FRAME_NAME, REPORT_FIELD, SIGNAL_FIELD } from '../probe/artifact.js';
 import type { ProbeReport } from '../probe/plan.js';
 import type { WireDirection } from '../model.js';
@@ -16,6 +17,7 @@ export interface FrameWire {
 
 /** Everything one probe frame has reported so far. */
 export interface ProbeChannel {
+  readonly framePolicyBeforeCreation: boolean;
   readonly marks: string[];
   booted: boolean;
   report: ProbeReport | null;
@@ -45,6 +47,7 @@ export interface ProbeStage {
  */
 export function createProbeStage(host: HTMLElement): ProbeStage {
   const doc = host.ownerDocument;
+  installNappletFramePolicy(doc);
   const container = doc.createElement('div');
   container.setAttribute('data-kehto-conformance-stage', '');
   container.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none';
@@ -70,10 +73,12 @@ export function createProbeStage(host: HTMLElement): ProbeStage {
   return {
     container,
     createFrame(onWire) {
+      installNappletFramePolicy(doc);
+      const framePolicyBeforeCreation = hasNappletFramePolicy(doc);
       const frame = doc.createElement('iframe');
       frame.setAttribute('sandbox', 'allow-scripts');
       container.append(frame);
-      const channel: ProbeChannel = { marks: [], booted: false, report: null, onWire, waiters: [] };
+      const channel: ProbeChannel = { framePolicyBeforeCreation, marks: [], booted: false, report: null, onWire, waiters: [] };
       if (frame.contentWindow) channels.set(frame.contentWindow, channel);
       return { frame, channel };
     },

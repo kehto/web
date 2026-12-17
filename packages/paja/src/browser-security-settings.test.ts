@@ -54,4 +54,13 @@ describe('host nested-context-lock GUI setting', () => {
     expect(result).toMatchObject({ ok: true, message: expect.stringContaining('session only') });
     expect(settings.getSetting()).toBe('off');
   });
+
+  it('reports the effective setting: an override wins, else the host default, else on', () => {
+    expect(createPajaSecuritySettings(() => storage()).getEffectiveSetting()).toBe('on');
+    expect(createPajaSecuritySettings(() => storage(), 'auto').getEffectiveSetting()).toBe('auto');
+    expect(createPajaSecuritySettings(() => storage('off'), 'on').getEffectiveSetting()).toBe('off');
+    const settings = createPajaSecuritySettings(() => storage('off'), 'on');
+    settings.save('');
+    expect(settings.getEffectiveSetting()).toBe('on');
+  });
 });

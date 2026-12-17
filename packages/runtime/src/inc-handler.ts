@@ -50,6 +50,15 @@ const MAX_CHANNELS_PER_WINDOW = 32;
 /** Which INC state a revocation ends. */
 export type IncRevocationScope = 'channels' | 'subscriptions' | 'all';
 
+/**
+ * Terminal `reason` when the transport could not hand a channel message to
+ * its recipient. NAP-INC 005a70f, Channel management: "When a limit prevents
+ * delivery on a channel, the runtime MUST close that channel and send
+ * `inc.channel.closed` with a `reason` to both endpoints. It MUST NOT silently
+ * drop a channel message or handle."
+ */
+export const INC_CHANNEL_DELIVERY_FAILED = 'delivery failed';
+
 export interface IncRuntime {
   handleMessage(windowId: string, msg: NappletMessage): void;
   destroyWindow(windowId: string): void;
@@ -220,13 +229,11 @@ function registerHostEndpoint(
 /**
  * Deliver to an endpoint. A napplet send may throw; a host throw is caught.
  *
- * @returns false when a host endpoint threw instead of receiving the message
+ * @returns false when the napplet transport reported `false` or a host
+ *   endpoint threw instead of receiving the message
  */
 function send(hooks: RuntimeAdapter, key: IncEndpointKey, message: NappletMessage): boolean {
-  if (typeof key === 'string') {
-    hooks.sendToNapplet(key, message);
-    return true;
-  }
+  if (typeof key === 'string') return hooks.sendToNapplet(key, message) !== false;
   if ((key as HostRoute).disposed) return true;
   try {
     key.deliver(message);
@@ -237,18 +244,29 @@ function send(hooks: RuntimeAdapter, key: IncEndpointKey, message: NappletMessag
 }
 
 /**
- * Forward one channel message. NAP-INC (napplet/naps#162 @ 9193bc14) forbids
- * silently dropping a channel message: a host endpoint that throws instead of
- * receiving it ends the channel with a reason sent to both endpoints.
+ * Forward one channel message or close that channel. NAP-INC 005a70f forbids
+ * silently dropping a channel message: a napplet transport that throws or
+ * reports `false`, or a host endpoint that throws, ends the channel with a
+ * reason sent to both endpoints.
  */
 function forwardChannelEvent(state: IncState, hooks: RuntimeAdapter, peer: IncEndpointKey, message: NappletMessage & { channelId: string }): void {
-  if (!send(hooks, peer, message)) teardownChannel(state, hooks, message.channelId, undefined, 'delivery failed');
+  let delivered: boolean;
+  try {
+    delivered = send(hooks, peer, message);
+  } catch {
+    delivered = false;
+  }
+  if (!delivered) teardownChannel(state, hooks, message.channelId, undefined, INC_CHANNEL_DELIVERY_FAILED);
 }
 
-/** Deliver to an endpoint, throwing if it cannot receive (napplet or host). */
+/**
+ * Deliver to an endpoint, throwing if it cannot receive (napplet or host).
+ * NAP-INC 005a70f: an open fails when the target "cannot receive the
+ * notification"; a napplet transport reports that by throwing or returning `false`.
+ */
 function sendOrThrow(hooks: RuntimeAdapter, key: IncEndpointKey, message: NappletMessage): void {
   if (typeof key === 'string') {
-    hooks.sendToNapplet(key, message);
+    if (hooks.sendToNapplet(key, message) === false) throw new Error('message not handed over');
     return;
   }
   if ((key as HostRoute).disposed) throw new Error('host endpoint disposed');

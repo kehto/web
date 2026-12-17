@@ -1,8 +1,8 @@
 {
   "files": {
     "src/frame-policy.ts": {
-      "name": "Host frame rule",
-      "description": "Gives the host page a rule that stops napplet frames navigating away from their verified page."
+      "name": "Host frame policy",
+      "description": "Installs and checks the host rule that blocks network navigation before a napplet frame is created."
     },
     "src/gamepad-policy.ts": {
       "name": "Controller lockout",

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_NESTED_CONTEXT_LOCK_SETTING,
+  describeNestedContextLockRisk,
   PajaOptionsError,
   createPajaHostConfig,
   createPajaRuntimeHostConfig,
@@ -52,9 +54,11 @@ describe('@kehto/paja options', () => {
     expect(options.port).toBe(5200);
   });
 
-  it('defaults experimental.nestedContextLock to auto and preserves an explicit choice', () => {
+  it('defaults experimental.nestedContextLock to on and preserves an explicit choice', () => {
     expect(normalizePajaOptions({ targetUrl: 'http://127.0.0.1:5173' }).experimental)
-      .toEqual({ nestedContextLock: 'auto' });
+      .toEqual({ nestedContextLock: 'on' });
+    expect(normalizePajaOptions({ targetUrl: 'http://127.0.0.1:5173', experimental: {} }).experimental)
+      .toEqual({ nestedContextLock: 'on' });
     expect(normalizePajaOptions({ targetUrl: 'http://127.0.0.1:5173', experimental: { nestedContextLock: 'off' } }).experimental)
       .toEqual({ nestedContextLock: 'off' });
     expect(() => normalizePajaOptions({ targetUrl: 'http://127.0.0.1:5173', experimental: { nestedContextLock: 'maybe' as never } }))
@@ -281,5 +285,19 @@ describe('@kehto/paja options', () => {
       targetUrl: 'http://127.0.0.1:5173',
       settings: { 'fs.maxWatchCount': 0, 'relay.tyop': 1 },
     })).toThrow('Invalid settings: fs.maxWatchCount: Use a value from 1 to 256.; relay.tyop: unknown setting');
+  });
+});
+
+describe('frame-creation lock warning (KEHTO_PAJA_FRAME_LOCK_WEAKENED)', () => {
+  it('defaults to on and stays quiet there', () => {
+    expect(DEFAULT_NESTED_CONTEXT_LOCK_SETTING).toBe('on');
+    expect(describeNestedContextLockRisk('on')).toBeNull();
+  });
+
+  it('gives off and auto a strong, specific warning', () => {
+    expect(describeNestedContextLockRisk('off')).toMatch(/^SECURITY WARNING: the frame-creation lock is OFF\./);
+    expect(describeNestedContextLockRisk('off')).toContain('exfiltrate private data');
+    expect(describeNestedContextLockRisk('auto')).toMatch(/^SECURITY WARNING: the frame-creation lock is limited/);
+    expect(describeNestedContextLockRisk('auto')).toContain('Choose On');
   });
 });

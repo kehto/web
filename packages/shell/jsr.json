@@ -1,13 +1,13 @@
 {
   "name": "@kehto/shell",
-  "version": "0.36.1",
+  "version": "0.39.0",
   "license": "MIT",
   "exports": "./src/index.ts",
   "imports": {
-    "@kehto/acl": "jsr:@kehto/acl@^0.20.7",
-    "@kehto/runtime": "jsr:@kehto/runtime@^0.31.1",
-    "@napplet/core": "jsr:@napplet/core@^0.45.0",
-    "@napplet/nap": "jsr:@napplet/nap@^0.45.0",
+    "@kehto/acl": "jsr:@kehto/acl@^0.20.8",
+    "@kehto/runtime": "jsr:@kehto/runtime@^0.32.0",
+    "@napplet/core": "jsr:@napplet/core@^0.46.0",
+    "@napplet/nap": "jsr:@napplet/nap@^0.45.1",
     "nostr-tools": "npm:nostr-tools@^2.23.3"
   },
   "publish": {

@@ -13,8 +13,10 @@
  */
 import {
   buildNappletCsp,
+  hasNappletFramePolicy,
   renderNappletCspMeta,
   renderNappletNamespacePrelude,
+  resolveNappletRealmLocks,
   type BrowserAdmissionRequest,
   type BrowserAdmissionResult,
 } from '@kehto/shell';
@@ -37,19 +39,26 @@ function insertHead(html: string, content: string): string {
  * @returns A committed source with a retirement handle, or a closed failure.
  * @example
  * ```ts
- * const result = await admitLegacyDocument({ runtime, entry, verifiedHtml, available, required, optional,
+ * const result = await admitLegacyDocument({ hostDocument: frame.ownerDocument, runtime, entry, verifiedHtml, available, required, optional,
  *   remoteSources: [], isCurrentSource: () => frame.isConnected, commit, onRetire });
  * ```
  */
 export async function admitLegacyDocument(request: BrowserAdmissionRequest): Promise<BrowserAdmissionResult> {
   const { runtime, entry } = request;
+  if (!hasNappletFramePolicy(request.hostDocument)) return { status: 'invalid', deniedRequired: [], omittedOptional: [] };
   const missing = request.required.filter((domain) => !request.available.includes(domain));
   if (missing.length) return { status: 'denied', deniedRequired: missing, omittedOptional: [] };
   if (!request.isCurrentSource()) return { status: 'cancelled', deniedRequired: [], omittedOptional: [] };
   const declared = new Set([...request.required, ...request.optional]);
   const domains = request.available.filter((domain) => domain === 'shell' || declared.has(domain));
-  const srcdoc = insertHead(request.verifiedHtml, renderNappletCspMeta() + renderNappletNamespacePrelude({ domains }));
-  const commit = { windowId: entry.windowId, domains, mode: 'isolated' as const, csp: buildNappletCsp(), omittedOptional: [] };
+  // Same default-on realm locks as canonical admission; the probe bytes carry no frame or hint markup.
+  const locks = resolveNappletRealmLocks(request.experimental);
+  const lockTrustedTypes = locks.nestedContextLock || locks.resourceHintLock;
+  const srcdoc = insertHead(request.verifiedHtml,
+    renderNappletCspMeta(undefined, lockTrustedTypes) + renderNappletNamespacePrelude({ domains, experimental: locks }));
+  const commit = {
+    windowId: entry.windowId, domains, mode: 'isolated' as const, csp: buildNappletCsp(undefined, lockTrustedTypes), omittedOptional: [],
+  };
   let retired = false;
   const retire = (): void => {
     if (retired) return;

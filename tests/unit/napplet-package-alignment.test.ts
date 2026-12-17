@@ -17,13 +17,13 @@ const FIXTURE_VERSIONS = {
 } as const;
 
 const HOST_VERSIONS = {
-  '@napplet/core': '0.45.0',
-  '@napplet/nap': '0.45.0',
+  '@napplet/core': '0.46.0',
+  '@napplet/nap': '0.45.1',
 } as const;
 
 const HOST_DEV_RANGES = {
-  '@napplet/core': '>=0.45.0 <0.46.0',
-  '@napplet/nap': '>=0.45.0 <0.46.0',
+  '@napplet/core': '>=0.46.0 <0.47.0',
+  '@napplet/nap': '>=0.45.1 <0.46.0',
 } as const;
 
 const EXACT_ANYWHERE = ['@napplet/shim', '@napplet/sdk', '@napplet/vite-plugin'] as const;
@@ -49,20 +49,20 @@ const SUPERSEDED_EXACT_MATRIX = {
 // No emitted declaration uses a shape core 0.45 / nap 0.45 changed (kehto/web#518),
 // so no floor moves for that line. Upper bounds admit the host line.
 const PEER_WINDOWS: Record<string, Partial<Record<NappletName, string>>> = {
-  'packages/acl': { '@napplet/core': '>=0.32.0 <0.46.0', '@napplet/nap': '>=0.32.0 <0.46.0' },
-  'packages/cli': { '@napplet/core': '>=0.42.0 <0.46.0', '@napplet/nap': '>=0.37.0 <0.46.0' },
-  'packages/conformance': { '@napplet/core': '>=0.42.0 <0.46.0', '@napplet/nap': '>=0.37.0 <0.46.0' },
-  'packages/firewall': { '@napplet/core': '>=0.32.0 <0.46.0' },
-  'packages/mocks': { '@napplet/core': '>=0.44.0 <0.46.0', '@napplet/nap': '>=0.43.0 <0.46.0' },
-  'packages/paja': { '@napplet/core': '>=0.42.0 <0.46.0', '@napplet/nap': '>=0.37.0 <0.46.0' },
-  'packages/runtime': { '@napplet/core': '>=0.32.0 <0.46.0', '@napplet/nap': '>=0.32.0 <0.46.0' },
-  'packages/services': { '@napplet/core': '>=0.42.0 <0.46.0', '@napplet/nap': '>=0.37.0 <0.46.0' },
-  'packages/shell': { '@napplet/core': '>=0.32.0 <0.46.0', '@napplet/nap': '>=0.32.0 <0.46.0' },
+  'packages/acl': { '@napplet/core': '>=0.32.0 <0.47.0', '@napplet/nap': '>=0.32.0 <0.46.0' },
+  'packages/cli': { '@napplet/core': '>=0.42.0 <0.47.0', '@napplet/nap': '>=0.37.0 <0.46.0' },
+  'packages/conformance': { '@napplet/core': '>=0.42.0 <0.47.0', '@napplet/nap': '>=0.37.0 <0.46.0' },
+  'packages/firewall': { '@napplet/core': '>=0.32.0 <0.47.0' },
+  'packages/mocks': { '@napplet/core': '>=0.44.0 <0.47.0', '@napplet/nap': '>=0.43.0 <0.46.0' },
+  'packages/paja': { '@napplet/core': '>=0.42.0 <0.47.0', '@napplet/nap': '>=0.37.0 <0.46.0' },
+  'packages/runtime': { '@napplet/core': '>=0.32.0 <0.47.0', '@napplet/nap': '>=0.32.0 <0.46.0' },
+  'packages/services': { '@napplet/core': '>=0.42.0 <0.47.0', '@napplet/nap': '>=0.37.0 <0.46.0' },
+  'packages/shell': { '@napplet/core': '>=0.32.0 <0.47.0', '@napplet/nap': '>=0.32.0 <0.46.0' },
 };
 
 const JSR_HOST_RANGES = {
-  '@napplet/core': 'jsr:@napplet/core@^0.45.0',
-  '@napplet/nap': 'jsr:@napplet/nap@^0.45.0',
+  '@napplet/core': 'jsr:@napplet/core@^0.46.0',
+  '@napplet/nap': 'jsr:@napplet/nap@^0.45.1',
 } as const;
 
 type PackageJson = {

@@ -90,7 +90,7 @@ export function nappletMarkupHasFrame(html: string): boolean {
 export function assertNappletHasNoFrame(html: string): void {
   if (nappletMarkupHasFrame(html)) {
     throw new Error(
-      'kehto: napplet markup declares a nested browsing context (iframe/frame/object/embed); rejected before load',
+      'kehto: napplet markup declares a nested browsing context (iframe/frame/object/embed); rejected before load. The frame-creation lock is on by default; a host may set experimental.nestedContextLock to false only for a napplet it fully trusts',
     );
   }
 }

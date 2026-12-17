@@ -63,7 +63,8 @@ export interface BrowserDeps {
 function createSendToNapplet(originRegistry: BrowserDeps['originRegistry']): SendToNapplet {
   return (windowId, msg) => {
     // NIP-5D: NAP messages travel only over the port bound by napplet.hello.
-    originRegistry.postToNapplet(windowId, msg);
+    // Report a missing port so NAP-INC can close a channel it cannot deliver on.
+    return originRegistry.postToNapplet(windowId, msg);
   };
 }
 

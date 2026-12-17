@@ -105,6 +105,7 @@ function endpointFor(state: SessionState, input: {
       const entry = state.bridge.runtime.sessionRegistry.getEntryByWindowId(id);
       const endpointId = state.backends.incEndpointId(state.bridge, id);
       return {
+        ...(channel ? { framePolicyBeforeCreation: channel.framePolicyBeforeCreation } : {}),
         sandbox: frame?.getAttribute('sandbox') ?? '',
         src: frame?.getAttribute('src') ?? null,
         srcdoc: frame?.srcdoc ?? '',
@@ -158,6 +159,7 @@ async function loadProbe(state: SessionState, spec: ProbeSpec, fault?: Bootstrap
   // Only a runtime without `permissions` reaches the legacy Firewall gate, and canonical admission needs it.
   const admit = state.gate === 'legacy-firewall' ? admitLegacyDocument : admitBrowserDocument;
   const result = await admit({
+    hostDocument: frame.ownerDocument,
     runtime: state.bridge.runtime,
     entry,
     verifiedHtml: artifact,
@@ -205,6 +207,7 @@ async function admitUnverified(state: SessionState, frame: HTMLIFrameElement, id
   });
   const environment = resolveShellEnvironment(state.hooks, identity);
   const result = await admitBrowserDocument({
+    hostDocument: frame.ownerDocument,
     runtime: state.bridge.runtime,
     entry: {
       pubkey: '', windowId: id, origin: 'null', type: 'nip5d', dTag: identity.dTag, aggregateHash: hash,

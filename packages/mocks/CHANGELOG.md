@@ -1,5 +1,19 @@
 # @kehto/mocks
 
+## 0.3.0
+
+### Minor Changes
+
+- 1beab37: Breaking: `MOCK_INC_TOPICS.shellStateGet` is removed. NAP-INC (napplet/naps#162 @ `005a70f`) dropped the `shell:*` topic prefix and forbids the runtime consuming a topic (`KEHTO_INC_SHELL_TOPICS_RETIRED`). The NAP-INC, NAP-IDENTITY, NAP-INTENT, NAP-SHELL and NAP-THEME spec refs move to master `005a70fd3e3f`; only `NAP-INC.md` changed upstream.
+
+### Patch Changes
+
+- 1beab37: Move the host line to `@napplet/core` 0.46.0 / `@napplet/nap` 0.45.1 (napplet/web#372, the NAP-INC chase to napplet/naps#162 @ `005a70f`). Every `@napplet/core` peer range now ends at `<0.47.0`; `@napplet/nap` ranges and all peer floors are unchanged. Core 0.46.0 removes the shell command keys (`STREAM_*`, `KEYBINDS_*`, `WM_FOCUSED_WINDOW_CHANGED`) from `TOPICS`, which `@kehto/shell` re-exports, so those keys are gone for hosts that install core 0.46 (`KEHTO_INC_SHELL_TOPICS_RETIRED`). No Kehto code read them and the INC wire is unchanged.
+- Updated dependencies [1beab37]
+- Updated dependencies [1beab37]
+  - @kehto/runtime@0.32.0
+  - @kehto/acl@0.20.8
+
 ## 0.2.0
 
 ### Minor Changes

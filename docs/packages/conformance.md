@@ -27,7 +27,7 @@ npx playwright install chromium
 | Field | Value |
 |-------|-------|
 | Source | `packages/conformance/package.json`, `packages/conformance/src/index.ts` |
-| Version | `0.2.0` |
+| Version | `0.3.1` |
 | Runtime entry | `./dist/index.js` |
 | Types entry | `./dist/index.d.ts` |
 | Subpaths | `./kehto-target`, `./mutations`, `./cli`, `./browser` (self-contained browser bundle) |
@@ -38,12 +38,19 @@ npx playwright install chromium
 
 | Package | Range |
 |---------|-------|
-| `@napplet/core` | `>=0.42.0 <0.46.0` |
+| `@napplet/core` | `>=0.42.0 <0.47.0` |
 | `@napplet/nap` | `>=0.37.0 <0.46.0` |
 | `nostr-tools` | `>=2.23.3 <=2.x` |
 | `@playwright/test` | `^1.54.0` (optional; only the headless runner needs it) |
 
 ## Running It
+
+Use a dedicated page for `createKehtoTarget()`. The stage installs
+`frame-src 'none'` before its collector or any probe exists. It applies
+to all frames for the lifetime of the document. For other targets, report
+`FrameEvidence.framePolicyBeforeCreation` from the host at creation time.
+Missing evidence skips this check. Use the current probe so both script
+snapshots report `unlockedRtcGlobals`.
 
 ```bash
 kehto conformance                                  # full profile, pretty output
@@ -102,6 +109,8 @@ are checked, never used as grants.
 
 | Id | Scope | Proves |
 |----|-------|--------|
+| `nip5d/frame-policy` | `nip5d-core` | the embedding policy blocks network navigation before frame creation for both broad and narrow grants |
+| `nip5d/webrtc-isolation` | `nip5d-core` | native RTC globals and all six legacy aliases are pinned to undefined before classic and module scripts |
 | `nip5d/sandbox` | `nip5d-core` | `sandbox="allow-scripts"` only, opaque origin, no storage |
 | `nip5d/artifact-provenance` | `nip5d-core` | verified bytes reach the frame through `srcdoc`; the host prelude sits outside them |
 | `nip5d/injection-order` | `nip5d-core` | granted domain objects exist before the first authored classic and module scripts |
@@ -153,6 +162,14 @@ denies through the legacy behavioral Firewall, with the `firewall.block` and
 requires `permissions`, so a host on the legacy gate binds identity at
 `napplet.hello` instead; the first-party target does the same for this scoped
 session only. A target without the method skips the check.
+
+A reply with the matching request ID can end the wait early. For a request
+without an ID the probe observes the entire window (`3 × settleMs`, 360 ms
+by default). Under [NAP-GAMEPAD at 0b28f77](https://github.com/napplet/naps/blob/0b28f77e3dfa0f07dd7c0f9d61a7090ee99f3a5e/naps/NAP-GAMEPAD.md)
+the binding can subscribe at startup. Its initial `gamepad.state` can arrive
+before the firewall receives the probe's own `gamepad.subscribe`. The check
+uses the host's rejection count, backend calls and reply types after blocking
+the endpoint. An initial snapshot alone cannot establish a denial.
 
 `nip5d/hello-fault` needs `TargetSession.loadFaultedProbe(spec, fault)`. The
 target loads a probe whose frame commits one `BootstrapFault` from a host-owned
@@ -228,6 +245,7 @@ the spec.
 
 | Mutation | Must fail |
 |----------|-----------|
+| `expose-native-rtc` | `nip5d/webrtc-isolation` |
 | `inject-window-nostr` | `nip5d/no-window-nostr` |
 | `accept-forged-source` | `nip5d/source-binding`, `shell/source-trust` |
 | `wait-after-hello-fault` | `nip5d/hello-fault` |
@@ -247,7 +265,7 @@ In a page, `runKehtoMutation(name, options)` from the browser bundle runs one.
 ## Authority and Spec Gaps
 
 Every run records the exact sources the catalog was written against in
-`run.authority`: NIP-5D at the head of nostr-protocol/nips#2303, `napplet/naps`
+`run.authority`: [NIP-5D at `c56ab13d`](https://github.com/dskvr/nips/blob/c56ab13d448b9995db58885813e9901569a96218/5D.md), `napplet/naps`
 master for merged NAPs, the exact head of each open NAP pull request for draft
 domains, and the installed `@napplet/nap`/`@napplet/core` versions.
 

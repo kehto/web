@@ -22,7 +22,7 @@ declare global {
     // ─── Legacy driver API (unchanged from v1.2) ───────────────────────
     __SHELL_READY__: boolean;
     __TEST_MESSAGES__: TappedMessage[];
-    __loadNapplet__: (name: string, params?: Record<string, string>) => string;
+    __loadNapplet__: (name: string, params?: Record<string, string>) => Promise<string>;
     __unloadNapplet__: (windowId: string) => void;
     __clearMessages__: () => void;
     __getRelay__: () => ShellBridge;

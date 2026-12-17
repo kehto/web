@@ -251,28 +251,47 @@ describe('NIP-5D conformance static guards', () => {
     // Paja runs that scan on the verified runtime-pointer load path.
     expect(scan).toContain('export function nappletMarkupHasFrame');
     expect(paja).toContain('assertNappletHasNoFrame(resolvedTarget.indexHtml);');
-    // The lock is opt-in (experimental namespace), off by default, so it is
-    // never imposed on downstream hosts.
-    expect(srcdocSrc).toContain('needsTrustedTypes(options.experimental)');
+    // The lock is on by default: only an explicit `false` lifts it, and the
+    // host entry point resolves that rule, scans the bytes and warns on opt-out.
+    // Runtime behavior is covered by napplet-realm-lock-defaults.test.ts.
+    const defaults = removeComments(readRepoFile('packages/shell/src/napplet-realm-lock-defaults.ts'));
+    expect(defaults).toContain('nestedContextLock: experimental?.nestedContextLock !== false');
+    expect(defaults).toContain('resourceHintLock: experimental?.resourceHintLock !== false');
+    expect(srcdocSrc).toContain('const locks = resolveNappletRealmLocks(options.experimental);');
+    expect(srcdocSrc).toContain('warnNappletRealmLockOptOut(locks);');
+    expect(srcdocSrc).toContain('if (locks.nestedContextLock) assertNappletHasNoFrame(html);');
     expect(prelude).toContain("experimental?.nestedContextLock === true ? nappletFrameLock.toString() : null");
     expect(paja).toContain('config.experimental?.nestedContextLock');
+    expect(paja).toContain('?? DEFAULT_NESTED_CONTEXT_LOCK_SETTING;');
+    // NIP-5D (nips#2303 at a3b2cfbe) makes the child-context tripwire a MUST: it runs for every napplet, so a
+    // lock opt-out lifts only prevention.
+    const transport = removeComments(readRepoFile('packages/shell/src/nip5d-transport.ts'));
+    expect(transport).toContain("if (hasNestedContext(originRegistry.getIframeWindow(windowId))) revoke('nested-context');");
+    expect(transport).toContain("if (hasNestedContext(binding.sourceWindow)) revokeNapplet(windowId, 'nested-context');");
+    expect(transport).not.toContain('isNestedContextLocked');
+    // Development targets run under the same default as resolved napplets.
+    expect(paja).toContain('assertNappletHasNoFrame(fetched.html);');
     expect(policy).toContain('### Nested browsing contexts');
   });
 
-  it('locks CSP-exempt resource hints behind the opt-in flag, with a host byte scan', () => {
+  it('locks CSP-exempt resource hints by default, with a host byte scan', () => {
     const lock = removeComments(readRepoFile('packages/shell/src/napplet-realm-lock.ts'));
     const scan = readRepoFile('packages/shell/src/napplet-hint-scan.ts');
     const paja = removeComments(readRepoFile('packages/paja/src/browser-target-frame.ts'));
     const policy = readRepoFile('docs/policies/NIP-5D-CONFORMANCE.md');
-    // Opt-in gate, shared Trusted Types policy, and the hint relation set.
+    // Literal renderer gate (resolved upstream), shared Trusted Types policy, and the hint relation set.
     expect(lock).toContain("experimental?.resourceHintLock === true ? nappletHintLock.toString() : null");
     expect(lock).toContain("new Set(['dns-prefetch', 'preconnect', 'prerender'])");
     expect(lock).toContain("define(win, 'XSLTProcessor'");
     expect(lock.match(/createPolicy\('default'/g)).toHaveLength(1);
+    // Napplet-registered policies get a pinned, string-returning stand-in; the directive admits no other name.
+    expect(lock).toContain("Object.defineProperty(target, 'createPolicy', { value: createPolicy, writable: false, configurable: false");
+    expect(lock).toContain('const apply = Reflect.apply;');
     // Static hints are refused before load; Paja couples the flag to its nested-context decision.
     expect(scan).toContain('export function nappletMarkupHasResourceHint');
     expect(paja).toContain('assertNappletHasNoResourceHint(resolvedTarget.indexHtml);');
-    expect(paja).toContain('experimental: { nestedContextLock: true, resourceHintLock: true }');
+    expect(paja).toContain('return { nestedContextLock: locked, resourceHintLock: locked };');
+    expect(paja).toContain('assertNappletHasNoResourceHint(fetched.html);');
     expect(policy).toContain('### Resource hints');
   });
 
@@ -777,8 +796,9 @@ describe('NIP-5D conformance static guards', () => {
       'packages/runtime/README.md',
       'packages/shell/README.md',
     ] as const;
-    // NAP-INC master 377bf939c6c906817084b43dd21d424de646dbc2 (kehto/web#331): endpoint identifiers replace bare dTags.
-    const exactHeads = ['377bf939c6c906817084b43dd21d424de646dbc2'] as const;
+    // NAP-INC master 005a70fd3e3f80f8221219c298c3a74170735b82 (napplet/naps#162): channel limits close with a reason,
+    // no runtime-consumed topics. Endpoint identifiers (kehto/web#331, 377bf939) are unchanged by it.
+    const exactHeads = ['005a70fd3e3f80f8221219c298c3a74170735b82'] as const;
 
     for (const file of docs) {
       const source = readRepoFile(file);

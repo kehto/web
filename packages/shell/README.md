@@ -10,7 +10,8 @@ LINK service consumes these approvals. See [the approval guide](../../docs/firew
 for configuration and host migration status.
 
 `admitBrowserDocument()` is the shared launch transaction for verified artifacts
-and explicit development targets. It registers a provisional source, obtains
+and explicit development targets. Pass `hostDocument: frame.ownerDocument`.
+The embedding policy must already be in place before frame creation. It registers a provisional source, obtains
 runtime interface and directive-specific browser-source approval, then supplies a prepared
 `srcdoc` with the admitted namespace and a closed default-deny CSP to one
 synchronous `commit` callback. Hosts must retire the returned source on navigation
@@ -53,8 +54,8 @@ pnpm add @kehto/shell
 
 ## Published Napplet Compatibility
 
-Peers admit `@napplet/core` `>=0.32.0 <0.46.0` and `@napplet/nap`
-`>=0.32.0 <0.46.0`; the shell does not import the NAP-LLM types, so it keeps the older floor. Host packages develop and build on core 0.45.0 / nap 0.45.0; fixture napplets stay on the exact 0.32.0 line (shim 0.30.0, sdk 0.28.0, vite-plugin 0.16.2). The fixture-line core 0.32.0 / nap 0.32.0 contracts follow
+Peers admit `@napplet/core` `>=0.32.0 <0.47.0` and `@napplet/nap`
+`>=0.32.0 <0.46.0`; the shell does not import the NAP-LLM types, so it keeps the older floor. Host packages develop and build on core 0.46.0 / nap 0.45.1; fixture napplets stay on the exact 0.32.0 line (shim 0.30.0, sdk 0.28.0, vite-plugin 0.16.2). The fixture-line core 0.32.0 / nap 0.32.0 contracts follow
 NAP-INTENT authority `5ac0490461ca6fec2f0d2e45b4835cf9bc08de24`, napplet/web#199
 source `3037200c932488f14f7f369b8583c39c9c16510a` / merge
 `b3f0007867eac109fa4917fac9c285d3b7cc6155`, and Version Packages #198 release
@@ -90,9 +91,9 @@ Current draft behaviors this package enforces:
 ### NAP-INC binding and channel contract
 
 The injected INC binding follows merged
-[`naps/NAP-INC.md`](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-INC.md)
+[`naps/NAP-INC.md`](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INC.md)
 on `napplet/naps` master
-`377bf939c6c906817084b43dd21d424de646dbc2`. The specification remains marked
+`005a70fd3e3f80f8221219c298c3a74170735b82`. The specification remains marked
 draft, but its merged path is the protocol authority.
 
 The released package projection and `window.napplet.inc` binding own
@@ -112,6 +113,19 @@ through `bridge.runtime.registerIncHostEndpoint({ deliver })`, without a loopbac
 
 Merged NAP-INC and released `@napplet/nap@0.32.0` both deliver one `IncEvent`
 to `on(topic, callback)`.
+
+Channel limits follow napplet/naps#162. The binding retains up to 32 unread
+events per channel; one more closes that channel alone with
+`reason: "buffer overflow"`, and the binding keeps that terminal record even
+if the runtime's reasonless `inc.channel.closed` arrives before the handle
+exists. The runtime closes a channel it cannot deliver on with
+`reason: "delivery failed"`. A host `filterNappletMessage` that drops
+`inc.channel.emit` or `inc.channel.broadcast` is a silent drop the NAP forbids;
+defer the traffic or revoke the napplet instead. `inc.on` observes routed
+`inc.event` messages, plus the `KEHTO_COMPAT_INTENT_INC` intent fallback unless
+the shell passes `compat: { intentOverInc: false }` to the prelude
+(`prepareNappletSrcdoc`, `renderNappletNamespacePrelude`, or the browser
+admission request).
 
 For channels, runtime ACL checks are open-only rather than per-message. The
 target `inc.channel.opened` before the opener result creates an equivalent target
@@ -166,16 +180,22 @@ survives same-frame navigation, but the port lives only in the verified document
   demand.
 - `ShellBridge.observeFrame(frame, windowId)` watches for the second load. Call
   it after the frame is in the DOM and before assigning `srcdoc`.
-- Load counting cannot see a napplet that navigates its frame before its own
-  first `load`: only the replacement fires `load`, and browsers fire no
-  MessagePort `close` event. Lock the frame instead: put
-  `renderNappletFramePolicyMeta()` (`Content-Security-Policy: frame-src 'none'`,
-  exported as `NAPPLET_FRAME_POLICY`) in the host page `<head>`, or send the
-  equivalent HTTP header. Browsers check every navigation of a child frame
-  against the embedding page's `frame-src`, including one the frame starts
-  itself, while an unfetched `srcdoc` still loads. `hasNappletFramePolicy(document)`
-  reports whether the meta element is present, and `observeFrame` warns once
-  when it is not. This is host page policy, not napplet protocol surface.
+- Before creating any frame, set `frame-src 'none'` on the **host page**.
+  Render `renderNappletFramePolicyMeta()` in the head, or call
+  `installNappletFramePolicy(document)` once on a dedicated page. This
+  restriction affects all frames on the page. A response header is valid
+  under NIP-5D, but Kehto needs the matching meta because page scripts cannot
+  inspect the original headers. Use the installer to add it.
+  `assertNappletFramePolicy(document)` checks the declaration and adds a
+  fresh enforcing meta once per live page before frame creation. `observeFrame` now revokes, removes and throws if it is missing.
+  This prevents network navigation before the first load, even for a napplet
+  with direct network grants.
+- A port can identify only one napplet. The bridge checks for children at
+  hello, load, port delivery and deferred dispatch, and removes a faulted
+  frame if the host left it connected. On deliberate retirement the host
+  manages the blank slot and replaces it before relaunch. The prelude disables native WebRTC before
+  handoff. If that fails, it stops parsing and the shell rejects the hello.
+  The shell can still offer the mediated `webrtc` domain.
 - `originRegistry.register()` throws for a `Window` that already handed over (or
   lost) its port. Create a fresh iframe for every reload or navigation.
 - `ShellAdapter.onNappletMessage(windowId, message)` observes each port envelope
@@ -417,8 +437,15 @@ page `<head>` (WebKit ignores the iframe attribute for `srcdoc`; only a host-pag
 `hasNappletReferrerPolicyMeta(document)` report the two controls, and
 `ShellBridge.observeFrame` warns once when either is missing.
 
-The experimental namespace adds `resourceHintLock` next to `nestedContextLock`.
-It rejects `<link rel="dns-prefetch" | "preconnect" | "prerender">`, which
+The realm locks, `nestedContextLock` and `resourceHintLock` (the napplet iframe
+security policy), are **on by default** in `prepareNappletSrcdoc`,
+`admitBrowserDocument` and `observeFrame`: an omitted flag never weakens a
+napplet, and both entry points scan the verified bytes for static frame and hint
+markup themselves. Only an explicit `false` lifts a lock, and that logs a
+`[KEHTO_REALM_LOCK_OPT_OUT]` security warning once per lock per page; use it
+only for a napplet you fully trust (`resolveNappletRealmLocks` exposes the
+decision, see [compatibility](https://github.com/kehto/web/blob/main/docs/compatibility.md)).
+`resourceHintLock` rejects `<link rel="dns-prefetch" | "preconnect" | "prerender">`, which
 browsers act on outside the napplet CSP, on every string sink and attribute
 writer; scan the bytes first with `assertNappletHasNoResourceHint` (or
 `nappletMarkupHasResourceHint`). Both locks remove `XSLTProcessor`, reject
@@ -426,9 +453,10 @@ namespace-prefixed frame and link tags, and inspect `DOMParser` results, which
 otherwise mint frames past the nested-context lock through XSLT or XML parsing
 (prefixes, DTD entities). Under the nested-context
 lock the bridge revokes a napplet whose Window holds a child frame
-(`nested-context`); hosts that prepare the `srcdoc` themselves opt in with
-`observeFrame(frame, windowId, { nestedContextLock: true })`
-(`NappletFrameObservation`). See the
+(`nested-context`) for every observed frame, whatever the locks say: NIP-5D
+([nips#2303 at `a3b2cfbe`](https://github.com/nostr-protocol/nips/pull/2303))
+requires that detection, so an opt-out lifts only the prevention.
+`NappletFrameObservation.nestedContextLock` is deprecated and ignored. See the
 [NIP-5D conformance policy](https://github.com/kehto/web/blob/main/docs/policies/NIP-5D-CONFORMANCE.md#resource-hints).
 
 ## GAMEPAD integration

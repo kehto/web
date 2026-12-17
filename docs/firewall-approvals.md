@@ -158,9 +158,10 @@ Excess storage requests and INC subscribe/channel-open requests receive their
 specified correlated denial, while fire-and-forget sends can be dropped. Cleanup
 (unsubscribe/channel-close) remains available after budget exhaustion.
 Traffic on an open INC channel (`inc.channel.emit`, `inc.channel.broadcast`) is
-never charged and never passes the legacy Firewall gate: NAP-INC master `377bf939`
-authorizes a channel once at `inc.channel.open` and forbids per-message validation
-afterwards. Opening a channel still spends the budget.
+never charged and never passes the legacy Firewall gate: NAP-INC master `005a70f`
+authorizes a channel once at `inc.channel.open`, forbids re-authorizing individual
+channel messages, and forbids dropping one silently (a limit has to close the
+channel with a reason). Opening a channel still spends the budget.
 
 NAP-CONFIG PR #14 `bed9cb5b` mandates value snapshots and schema acknowledgments
 but defines no temporal-budget error contract for them. NAP-INC master
@@ -286,7 +287,9 @@ Paja's live development target is an unsigned principal bound to its exact URL
 and fetched-byte SHA-256; local files use a separate development principal.
 Relay and Blossom hints and preferences cannot create grants or direct browser
 authority. A new development loader must call `admitBrowserDocument` with a
-fresh development principal and the same currentness checks.
+fresh development principal, `hostDocument: frame.ownerDocument` and the same
+currentness checks. Enforce `frame-src 'none'` on the embedding page before
+creating the frame, even when a direct connection is approved.
 
 The shared CSP starts with `default-src 'none'`. A verified artifact
 has no direct remote browser sources and can use the mediated `resource`

@@ -1,5 +1,51 @@
 # @kehto/paja
 
+## 0.42.1
+
+### Patch Changes
+
+- e5f872f: Enforce NIP-5D frame navigation restrictions before launching napplets. Shell hosts must set `frame-src 'none'` in the head or call `installNappletFramePolicy(document)` before frame creation, pass `hostDocument` to browser admission, and observe the actual iframe. Run Kehto conformance on a dedicated page because the target now applies this restriction to the entire document. Paja checks every new or replacement frame.
+
+  The bridge refuses reused ports, checks for children before accepting the hello and releasing deferred messages, and removes observed frames after a protocol fault. The conformance report covers the host policy and native WebRTC isolation.
+
+- Updated dependencies [e5f872f]
+- Updated dependencies [e5f872f]
+  - @kehto/shell@0.39.0
+
+## 0.42.0
+
+### Minor Changes
+
+- 006a8dc: The frame-creation lock now defaults to `on` (was `auto`) and also applies to development targets (`--target-url`). Choosing `off` or `auto` prints a `[KEHTO_PAJA_FRAME_LOCK_WEAKENED]` security warning on the CLI and in the host console, and shows it as an alert under the Security sidebar control. That control loses its "(experimental)" label and shows the effective host default. New exports: `DEFAULT_NESTED_CONTEXT_LOCK_SETTING`, `describeNestedContextLockRisk`.
+
+### Patch Changes
+
+- Updated dependencies [006a8dc]
+- Updated dependencies [006a8dc]
+  - @kehto/shell@0.38.0
+
+## 0.41.3
+
+### Patch Changes
+
+- fd2d435: The realm locks (`experimental.nestedContextLock` / `resourceHintLock`) no longer crash napplets that register their own Trusted Types policy. The locked CSP admits only `trusted-types default`, so Svelte 5's unguarded `trustedTypes.createPolicy('svelte-trusted-html', …)` threw at module load and the napplet never mounted. After registering `default`, the prelude now pins a stand-in `createPolicy` on `TrustedTypePolicyFactory.prototype` and the `trustedTypes` instance: for any name but `default` it returns a frozen policy whose `createHTML` / `createScript` / `createScriptURL` run the napplet's callback and return a plain string, so every sink write still passes through Kehto's `default` policy. The CSP directive is unchanged. A napplet policy's output is now a string (`trustedTypes.isHTML` is `false` for it), and a napplet policy named `default` is still refused. Paja picks this up through its bundled shell.
+- Updated dependencies [fd2d435]
+  - @kehto/shell@0.37.1
+
+## 0.41.2
+
+### Patch Changes
+
+- 1beab37: Move the host line to `@napplet/core` 0.46.0 / `@napplet/nap` 0.45.1 (napplet/web#372, the NAP-INC chase to napplet/naps#162 @ `005a70f`). Every `@napplet/core` peer range now ends at `<0.47.0`; `@napplet/nap` ranges and all peer floors are unchanged. Core 0.46.0 removes the shell command keys (`STREAM_*`, `KEYBINDS_*`, `WM_FOCUSED_WINDOW_CHANGED`) from `TOPICS`, which `@kehto/shell` re-exports, so those keys are gone for hosts that install core 0.46 (`KEHTO_INC_SHELL_TOPICS_RETIRED`). No Kehto code read them and the INC wire is unchanged.
+- Updated dependencies [1beab37]
+- Updated dependencies [1beab37]
+- Updated dependencies [1beab37]
+  - @kehto/runtime@0.32.0
+  - @kehto/shell@0.37.0
+  - @kehto/services@0.36.1
+  - @kehto/acl@0.20.8
+  - @kehto/firewall@0.11.1
+
 ## 0.41.1
 
 ### Patch Changes

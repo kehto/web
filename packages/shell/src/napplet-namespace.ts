@@ -8,6 +8,7 @@
  */
 
 import { createIntentUriNormalizer } from './intent-uri.js';
+import type { NappletCompatOptions } from './napplet-compat.js';
 import type { NappletExperimentalOptions } from './napplet-experimental.js';
 import { renderNappletRealmLock } from './napplet-realm-lock.js';
 
@@ -28,10 +29,16 @@ export interface NappletNamespacePreludeOptions {
    */
   domains: readonly string[];
   /**
-   * Opt-in experimental host policies, off by default. See
-   * {@link NappletExperimentalOptions}.
+   * Experimental host policies, read literally here. `prepareNappletSrcdoc`
+   * and `admitBrowserDocument` turn the realm locks on unless set to `false`;
+   * see {@link NappletExperimentalOptions}.
    */
   readonly experimental?: NappletExperimentalOptions;
+  /**
+   * Compatibility layers for napplets built before a contract change. Each is
+   * on unless set to `false`. See {@link NappletCompatOptions}.
+   */
+  readonly compat?: NappletCompatOptions;
 }
 
 function uniqueBareDomains(domains: readonly string[]): string[] {
@@ -67,10 +74,11 @@ function scriptJson(value: unknown): string {
  */
 export function renderNappletNamespacePrelude(options: NappletNamespacePreludeOptions): string {
   const domains = uniqueBareDomains(options.domains);
-  // Realm locks are opt-in (experimental namespace). With none on, a no-op is
-  // injected, so the prelude installs no Trusted Types policy and pins nothing.
+  // A literal renderer: it installs the locks passed as `true`. The host entry
+  // points (prepareNappletSrcdoc, admitBrowserDocument) resolve the on-by-default
+  // rule first. With none on, a no-op is injected.
   const frameLock = renderNappletRealmLock(options.experimental);
-  return `<script data-kehto-nip5d-injection>(${nappletNamespacePrelude.toString()})(${scriptJson(domains)}, (${createIntentUriNormalizer.toString()})(), ${frameLock});</script>`;
+  return `<script data-kehto-nip5d-injection>(${nappletNamespacePrelude.toString()})(${scriptJson(domains)}, (${createIntentUriNormalizer.toString()})(), ${frameLock}, ${scriptJson({ intentOverInc: options.compat?.intentOverInc !== false })});</script>`;
 }
 
 /**
@@ -109,23 +117,15 @@ function nappletNamespacePrelude(
   domains: string[],
   normalizeIntentUri: (uri: unknown, options?: unknown) => Record<string, unknown>,
   frameLock: (win: Window) => void,
+  compat: { intentOverInc: boolean },
 ): void {
   const target = window as Window & { napplet?: Record<string, unknown>; MessageChannel: typeof MessageChannel };
   const allowed = new Set(domains);
   const requestTimeoutMs = 30_000;
 
-  // NIP-5D's CSP advisory governs fetch/WebSocket/Worker egress, but no CSP
-  // directive covers WebRTC: an opaque-origin napplet can open an
-  // RTCPeerConnection data channel and exfiltrate with no policy recourse
-  // (napplet/evil finding #1; https://delta.chat/en/2023-05-22-webxdc-security).
-  // NAP-WEBRTC runs the RTCPeerConnection in the shell realm, so a napplet
-  // never needs any WebRTC constructor here. Remove the whole RTC* surface —
-  // and the legacy vendor-prefixed aliases, which do not start with "RTC" —
-  // before any napplet script runs: direct egress is gone and feature
-  // detection sees the capability as absent and degrades. Defense-in-depth
-  // beyond the current NIP-5D text; it does not reach srcdoc grandchild frames,
-  // which get their own realm and share the per-process WebRTC pool
-  // (docs/policies/NIP-5D-CONFORMANCE.md, "Direct WebRTC egress").
+  // NIP-5D c56ab13d: CSP does not govern WebRTC. The shell owns the
+  // connections for NAP-WEBRTC. Disable native access in this realm before
+  // the port handoff, even when a host opts out of child-frame prevention.
   const rtcGlobals = new Set<string>([
     'webkitRTCPeerConnection', 'mozRTCPeerConnection',
     'webkitRTCSessionDescription', 'mozRTCSessionDescription',
@@ -143,15 +143,15 @@ function nappletNamespacePrelude(
         enumerable: false,
       });
     } catch {
-      // Best-effort hardening — a pre-frozen or non-configurable global must
-      // never turn into a load-blocking failure.
+      // Throwing alone would let the parser run the next authored script.
+      // Abort parsing and signal a bootstrap fault with no transferable port.
+      target.stop();
+      target.parent.postMessage({ type: 'napplet.hello' }, '*');
+      return;
     }
   }
 
-  // Opt-in realm locks (defense-in-depth beyond the current NIP-5D text;
-  // docs/policies/NIP-5D-CONFORMANCE.md, "Nested browsing contexts" and
-  // "Resource hints"): close child-frame creation and CSP-exempt resource
-  // hints before any napplet script runs (napplet-realm-lock.ts).
+  // The host entry points enable child-frame and resource-hint prevention by default.
   frameLock(target);
 
   type RuntimeMessage = { type: string; id?: string; [key: string]: unknown };
@@ -612,7 +612,9 @@ function nappletNamespacePrelude(
           : { channelId: msg.channelId };
         const state = channelStates.get(msg.channelId);
         if (state) closeChannelState(state, closed, false);
-        else unopenedClosed.set(msg.channelId, closed);
+        // The first terminal record wins: a local `buffer overflow` close keeps
+        // its reason when the runtime's reasonless echo arrives.
+        else if (!unopenedClosed.has(msg.channelId)) unopenedClosed.set(msg.channelId, closed);
       }
     });
 
@@ -662,7 +664,8 @@ function nappletNamespacePrelude(
           fire({ type: 'inc.subscribe', id: subscriptionId, topic: stableTopic });
         }
         state.handlers.add(callback);
-        const offLegacy = intentDelivery?.onLegacy(stableTopic, (delivery) => callback({
+        // KEHTO_COMPAT_INTENT_INC, shell opt-out `compat.intentOverInc: false`.
+        const offLegacy = !compat.intentOverInc ? undefined : intentDelivery?.onLegacy(stableTopic, (delivery) => callback({
           topic: delivery.convention,
           sender: delivery.sender,
           ...(Object.prototype.hasOwnProperty.call(delivery, 'payload') ? { payload: delivery.payload } : {}),

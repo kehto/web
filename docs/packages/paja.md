@@ -16,6 +16,12 @@ Firewall approval prompts remain visible when the development console or its
 Firewall section is collapsed. Grant management stays in the sidebar; napplet
 execution still waits for the user's admission decision.
 
+The host head sets `frame-src 'none'` before the first napplet frame.
+Paja checks the policy before creating each tab, replacement or intent
+launcher, including when a development origin has network access.
+Frames run via `srcdoc`. A detected child frame revokes the napplet even
+if the developer disabled child-frame prevention.
+
 Paja's WebRTC controller snapshots the host-selected signaling relays before
 approval. It has no configured ICE/TURN endpoints by default and rejects opaque
 injected peer factories that cannot declare their destinations.
@@ -38,7 +44,7 @@ app package's development scripts.
 | Field | Value |
 |-------|-------|
 | Source | `packages/paja/package.json`, `packages/paja/src/index.ts` |
-| Version | `0.41.1` |
+| Version | `0.42.1` |
 | Runtime entry | `./dist/index.js` |
 | CLI runner entry | `./dist/cli.js` |
 | Types entry | `./dist/index.d.ts` |
@@ -49,7 +55,7 @@ app package's development scripts.
 
 | Package | Range |
 |---------|-------|
-| `@napplet/core` | `>=0.42.0 <0.46.0` |
+| `@napplet/core` | `>=0.42.0 <0.47.0` |
 | `@napplet/nap` | `>=0.37.0 <0.46.0` |
 | `nostr-tools` | `>=2.23.3 <=2.x` |
 
@@ -131,26 +137,32 @@ CLI flags override config-file values at the same nested paths.
 
 ### Experimental policies
 
-Paja exposes Kehto's [experimental namespace](/policies/EXPERIMENTAL) of opt-in,
-opinionated host policies (off by default). The first is the nested-browsing-context
-lock, which prevents a napplet from creating an iframe:
+Paja exposes Kehto's [experimental namespace](/policies/EXPERIMENTAL) of
+opinionated host policies. The frame-creation lock (the nested-browsing-context
+lock, which prevents a napplet from creating an iframe) is **on by default**;
+turning it down is an explicit, warned opt-out:
 
 ```bash
-kehto paja --target-url http://127.0.0.1:5173 --nested-context-lock auto
+kehto paja --target-url http://127.0.0.1:5173 --nested-context-lock off  # unsafe: prints a security warning
 ```
 
 `--nested-context-lock` (config key `experimental.nestedContextLock`) takes
-`on`, `off`, or `auto` (default). `auto` applies the lock only to a napplet
-granted a privacy-sensitive NAP domain (`dm`), where exfiltration by an
-untrusted app has real consequences. Enabling the lock requires Trusted Types in
-the napplet CSP and is incompatible with frameworks that register their own
-Trusted Types policy (e.g. Angular); see
+`on` (default), `off`, or `auto`. `auto` applies the lock only to a napplet
+granted a privacy-sensitive NAP domain (`dm`). `off` and `auto` leave napplets
+able to create iframes and resource hints that escape their CSP, so Paja prints
+a `[KEHTO_PAJA_FRAME_LOCK_WEAKENED]` security warning on the CLI and in the host
+console, shows it as an alert in the Security sidebar, and the shell logs
+`[KEHTO_REALM_LOCK_OPT_OUT]` for each unlocked load. The lock applies to
+development targets (`--target-url`) too, so a napplet is developed under the
+policy it runs under. The lock requires Trusted Types in
+the napplet CSP. A napplet's own Trusted Types policy (Svelte 5 registers one)
+gets a string-returning stand-in, so it still loads; see
 [the experimental-namespace policy](/policies/EXPERIMENTAL) for the full cost.
 
 A deployed runtime (no CLI access) can set the same policy from the host-page
 **Security** sidebar's Frame-creation lock control; the choice persists in the
 host origin's `localStorage`, overrides the config, and applies on the next
-napplet load.
+napplet load. Choosing Off or Auto shows a strong security warning there.
 
 Whenever the lock resolves on, Paja also applies the resource-hint lock
 (`resourceHintLock`): it shares the Trusted Types policy and refuses napplets
@@ -731,7 +743,7 @@ completeness remain outside this behavior.
 [NAP-IDENTITY `6461e4b37c29dc09a20dff35d9515889c4433874`](https://github.com/napplet/naps/blob/6461e4b37c29dc09a20dff35d9515889c4433874/naps/NAP-IDENTITY.md)
 is byte-identical to the phase's recorded `napplet/naps` master document. Pinned
 [NAP-OUTBOX `4589a8f9a16d8aa29b3740e2b3b0cdca11e0976e`](https://github.com/napplet/naps/blob/4589a8f9a16d8aa29b3740e2b3b0cdca11e0976e/naps/NAP-OUTBOX.md)
-and the installed `@napplet/nap` NAP-OUTBOX types (0.45.0 for host packages) govern this PoC because current master
+and the installed `@napplet/nap` NAP-OUTBOX types (0.45.1 for host packages) govern this PoC because current master
 has no NAP-OUTBOX path. This is not a current-master OUTBOX conformance claim.
 Blossom behavior targets pinned
 [NAP-UPLOAD `a7cc17463cbf5d9cb87884b31071bc4fc826034c`](https://github.com/napplet/naps/blob/a7cc17463cbf5d9cb87884b31071bc4fc826034c/naps/NAP-UPLOAD.md).
@@ -1303,7 +1315,7 @@ MediaSource buffers, without awaiting EOF. They expose pause/stop/volume but no 
 See [Media playback](https://github.com/kehto/web/blob/main/docs/media.md) for NAP-MEDIA draft authority, shell-owned audio/video,
 shared host controls, endpoint cleanup, and command API migration.
 
-The host peer window accepts `@napplet/core` `>=0.42.0 <0.46.0` and `@napplet/nap` `>=0.37.0 <0.46.0`, and Paja develops on core 0.45.0 / nap 0.45.0. The newly packaged `blossom`, `catalog`, `navigation`, `soulseek` and `torrent` domains remain absent until Paja has corresponding host backends. See the [checked contract and dependency policy](https://github.com/kehto/web/blob/main/docs/policies/NIP-5D-CONFORMANCE.md#host-dependency-line-core-0-45-nap-0-45).
+The host peer window accepts `@napplet/core` `>=0.42.0 <0.47.0` and `@napplet/nap` `>=0.37.0 <0.46.0`, and Paja develops on core 0.46.0 / nap 0.45.1. The newly packaged `blossom`, `catalog`, `navigation`, `soulseek` and `torrent` domains remain absent until Paja has corresponding host backends. See the [checked contract and dependency policy](https://github.com/kehto/web/blob/main/docs/policies/NIP-5D-CONFORMANCE.md#host-dependency-line-core-0-45-nap-0-45).
 
 ## Optional temporal protection
 

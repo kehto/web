@@ -39,10 +39,11 @@
       "parent": "bridge",
       "label": "Private channel per napplet",
       "kind": "feature",
-      "summary": "Binds each napplet frame to the message port it hands over, and cuts it off if the frame is reloaded, says hello twice or closes the port.",
+      "summary": "Limits each frame to one private port and removes the frame if its document changes or holds a child frame.",
       "paths": [
         "src/nip5d-transport.ts",
-        "src/random-uuid.ts"
+        "src/random-uuid.ts",
+        "src/nested-context-tripwire.ts"
       ]
     },
     {

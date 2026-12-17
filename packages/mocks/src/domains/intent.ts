@@ -1,7 +1,7 @@
 /**
  * domains/intent.ts — Mock NAP-INTENT service.
  *
- * Spec: naps/NAP-INTENT.md @ napplet/naps master 377bf939c6c9 (merged).
+ * Spec: naps/NAP-INTENT.md @ napplet/naps master 005a70fd3e3f (merged).
  *   That master commit merged PR #106; its NAP-INTENT blob is identical to
  *   the PR #106 head fc121fc2 this mock was first written against. PR #128
  *   head 74f9bf85 consulted.
@@ -58,7 +58,7 @@ export const INTENT_SPEC_REF: NapSpecRef = {
   nap: 'NAP-INTENT',
   status: 'merged',
   source: 'master',
-  sha: '377bf939c6c9',
+  sha: '005a70fd3e3f',
   path: 'naps/NAP-INTENT.md',
 };
 

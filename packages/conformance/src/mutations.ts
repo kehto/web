@@ -134,6 +134,12 @@ export const MUTATIONS: readonly MutationSpec[] = [
     create: (applied) => rewriteSrcdoc(applied, (srcdoc) => srcdoc.replace(PRELUDE_MARKER, () => `<script>window.nostr = { getPublicKey: async () => '' };</script>${PRELUDE_MARKER}`)),
   },
   {
+    name: 'expose-native-rtc',
+    description: 'The host leaves a writable RTC global in the frame after the bootstrap.',
+    expect: ['nip5d/webrtc-isolation'],
+    create: (applied) => rewriteSrcdoc(applied, (srcdoc) => srcdoc.replace('</script>', '</script><script>window.RTCUnpinned = undefined;</script>')),
+  },
+  {
     name: 'wait-after-hello-fault',
     description: 'A bootstrap fault before the handoff is dropped and the shell waits for a later napplet.hello.',
     expect: ['nip5d/hello-fault'],
