@@ -34,7 +34,8 @@
     "floorplans:check": "node scripts/floorplans.mjs check",
     "floorplans:refresh": "node scripts/floorplans.mjs refresh",
     "floorplans:baseline": "node scripts/floorplans.mjs baseline",
-    "floorplans:pages": "node scripts/floorplans.mjs pages"
+    "floorplans:pages": "node scripts/floorplans.mjs pages",
+    "bench:runtime-placement": "npx playwright test --config playwright.bench.config.ts"
   },
   "devDependencies": {
     "@changesets/cli": "^2.30.0",
