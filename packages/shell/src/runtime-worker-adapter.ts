@@ -20,6 +20,22 @@ export interface HostMirror {
   readonly focus: Map<string, { focused: boolean; msSinceFocusGain?: number }>;
 }
 
+/** The mirror before `init` arrives. Nothing reads it: control messages wait for init. */
+export const EMPTY_HOST_SNAPSHOT: HostSnapshot = Object.freeze({
+  userPubkey: null,
+  hasSigner: false,
+  nappUpdateBehavior: 'banner',
+  relayConfig: { discovery: [], super: [], outbox: [] },
+  nip66Suggestions: null,
+  defaultRelayTier: [],
+  relayPoolAvailable: false,
+  workerRelayAvailable: false,
+  workerRelayCount: false,
+  relayPoolCount: false,
+  dmAvailable: false,
+  observers: [],
+});
+
 /**
  * An in-memory `Storage` copy. Each write is applied at once and then sent to
  * the frame host in write order, so reads in the worker never wait.
@@ -44,9 +60,8 @@ export function createMirroredStorage(
     key(index: number): string | null { return Array.from(data.keys())[index] ?? null; },
     getItem(key: string): string | null { return data.get(key) ?? null; },
     setItem(key: string, value: string): void {
-      const text = String(value);
-      data.set(key, text);
-      post({ t: 'persist', seq: ++seq, op: 'set', key, value: text });
+      data.set(key, value);
+      post({ t: 'persist', seq: ++seq, op: 'set', key, value });
     },
     removeItem(key: string): void {
       if (!data.delete(key)) return;

@@ -158,8 +158,9 @@ export type WorkerToHost =
 /** One end of the link: a `Worker`, a worker's global scope, or a `MessagePort`. */
 export interface LinkEndpoint {
   postMessage(message: unknown, transfer?: Transferable[]): void;
-  addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
-  removeEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
+  /** `message` carries the link; a `Worker` also reports `error`. */
+  addEventListener(type: 'message' | 'error', listener: (event: MessageEvent) => void): void;
+  removeEventListener(type: 'message' | 'error', listener: (event: MessageEvent) => void): void;
 }
 
 /** localStorage key prefixes the runtime's own persistence uses. Only these are copied into the worker. */

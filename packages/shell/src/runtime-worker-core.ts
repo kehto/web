@@ -23,8 +23,8 @@ import { adaptHooks } from './hooks-adapter.js';
 import { manifestCache } from './manifest-cache.js';
 import { MAX_DEFERRED_MESSAGES } from './nip5d-transport.js';
 import { randomUUID } from './random-uuid.js';
-import type { BindRegistration, HostToWorker, LinkEndpoint, RuntimeWorkerPolicy, WorkerToHost } from './runtime-link.js';
-import { createMirroredStorage, createWorkerShellAdapter, type HostMirror } from './runtime-worker-adapter.js';
+import { DEFAULT_RUNTIME_WORKER_POLICY, type BindRegistration, type HostToWorker, type LinkEndpoint, type RuntimeWorkerPolicy, type WorkerToHost } from './runtime-link.js';
+import { createMirroredStorage, createWorkerShellAdapter, EMPTY_HOST_SNAPSHOT, type HostMirror } from './runtime-worker-adapter.js';
 import { createWorkerRpc, type WorkerRpc } from './runtime-worker-rpc.js';
 import { createServiceProxies, type ServiceSends } from './runtime-worker-services.js';
 import { loadRuntimeWorkerSetup, type RuntimeWorkerSetup } from './runtime-worker-setup.js';
@@ -332,12 +332,12 @@ export function startRuntimeWorker(link: LinkEndpoint): () => void {
     post,
     bindings: new Map(),
     environments: new Map(),
-    mirror: { snapshot: undefined as unknown as HostMirror['snapshot'], focus: new Map() },
+    mirror: { snapshot: EMPTY_HOST_SNAPSHOT, focus: new Map() },
     rpc: createWorkerRpc(post, () => state.policy.rpcTimeoutMs),
-    sends: undefined as unknown as ServiceSends,
+    sends: createServiceSends(),
     releases: new Map(),
     consents: new Map(),
-    policy: undefined as unknown as RuntimeWorkerPolicy,
+    policy: DEFAULT_RUNTIME_WORKER_POLICY,
     setup: {},
     busyMs: 0,
     messages: 0,
@@ -345,7 +345,6 @@ export function startRuntimeWorker(link: LinkEndpoint): () => void {
     activity: new Set(),
     nextConsent: 0,
   };
-  Object.assign(state, { sends: createServiceSends() });
   let queue: Promise<void> = Promise.resolve();
   const onMessage = (event: MessageEvent): void => {
     const message = event.data as HostToWorker;

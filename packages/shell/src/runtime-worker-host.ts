@@ -374,8 +374,7 @@ export function createRuntimeWorkerHost(
   }
 
   worker.addEventListener('message', onMessage);
-  (worker as unknown as { addEventListener?(type: 'error', listener: (event: Event) => void): void })
-    .addEventListener?.('error', (event: Event) => events.onWorkerFailed((event as ErrorEvent).message ?? 'runtime worker error'));
+  worker.addEventListener('error', (event: Event) => events.onWorkerFailed((event as ErrorEvent).message ?? 'runtime worker error'));
   (worker as { start?: () => void }).start?.();
   post({
     t: 'init',
