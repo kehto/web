@@ -324,6 +324,29 @@ describe('policy', () => {
   });
 });
 
+describe('relay execution routes', () => {
+  it('a live subscription keeps its route however many relay.close routes pile up', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const sends: Array<(message: NappletMessage) => void> = [];
+    const { forwarded } = await place(() => ({
+      service: {
+        descriptor: { name: 'relay', version: '1' },
+        planRelayOperation: () => ({ operation: 'subscribe', relayUrls: [], localOnly: true }),
+        executeRelayOperation(_w: string, _m: NappletMessage, _p: unknown, _s: unknown, send: (message: NappletMessage) => void) { sends.push(send); },
+        handleMessage() {},
+      },
+    }), 'relay', resolveRuntimeWorkerPolicy({ maxPendingServiceRequests: 2 }));
+    const live = vi.fn();
+    const signal = new AbortController().signal;
+    const plan = { operation: 'subscribe' as const, relayUrls: [], localOnly: true };
+    forwarded.handler.executeRelayOperation!('w1', { type: 'relay.subscribe', subId: 'fire' } as NappletMessage, plan, signal, live);
+    for (let i = 0; i < 10; i++) forwarded.handler.handleMessage('w1', { type: 'relay.close', subId: `probe-${i}` } as NappletMessage, () => {});
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+    sends[0]({ type: 'relay.event', subId: 'fire' } as NappletMessage);
+    await vi.waitFor(() => expect(live).toHaveBeenCalledWith({ type: 'relay.event', subId: 'fire' }));
+  });
+});
+
 describe('media ports', () => {
   it('a service worker receives a port the host hands over, before or after it asks', async () => {
     const seen: string[] = [];
