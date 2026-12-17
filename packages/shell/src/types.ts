@@ -353,6 +353,7 @@ export interface UnroutedMessageInfo {
  * - `deferred-overflow` — too many envelopes were waiting on `filterNappletMessage` deferral.
  * - `nested-context` — a napplet held a child browsing context (NIP-5D: evidence of replacement; checked for every napplet).
  * - `host` — the host revoked the binding itself.
+ * - `runtime-worker-failed` — worker placement only: the runtime worker failed, was terminated, or missed the revoke deadline (kehto/web#568).
  */
 export type NappletRevocationReason =
   | 'window-message'
@@ -362,7 +363,8 @@ export type NappletRevocationReason =
   | 'port-closed'
   | 'deferred-overflow'
   | 'nested-context'
-  | 'host';
+  | 'host'
+  | 'runtime-worker-failed';
 
 /**
  * What {@link ShellAdapter.filterNappletMessage} wants done with an envelope.
