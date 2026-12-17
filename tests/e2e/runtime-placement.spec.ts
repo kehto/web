@@ -65,3 +65,67 @@ test('worker placement moves napplet traffic off the main thread', async ({ page
   const stats = await call<{ messages: number } | null>(page, (api) => api.workerStats());
   expect(stats?.messages).toBeGreaterThan(20);
 });
+
+// Phase 2 (kehto/web#568): services in their own workers. NAP-RELAY
+// napplet/naps#2 @ 9f30b35: subscribe → events → EOSE → close, through a local
+// NIP-01 relay on the harness server.
+const PROBE_ID = 'f'.repeat(64);
+
+async function openRelay(page: Page, placement: 'main' | 'worker', relay: 'main' | 'runtime' | 'worker'): Promise<void> {
+  await page.goto(`/placement.html?placement=${placement}&relay=${relay}`);
+  await expect(page.locator('#status')).toHaveText(`ready:${placement}`);
+}
+
+async function relayCheck(page: Page): Promise<{ events: number; hints: string[] }> {
+  const line = page.waitForEvent('console', { predicate: (m) => m.text().startsWith('KEHTO_RELAY_CHECK') });
+  await call(page, (api, probeId: string) => api.loadRelayBench(1, { mode: 'check', probeId, probeHz: 1, warmupMs: 0, durationMs: 0 }), PROBE_ID);
+  return JSON.parse((await line).text().slice('KEHTO_RELAY_CHECK '.length)) as { events: number; hints: string[] };
+}
+
+const relayArms = [
+  ['main', 'main'],
+  ['worker', 'main'],
+  ['worker', 'runtime'],
+  ['worker', 'worker'],
+] as const;
+
+for (const [placement, relay] of relayArms) {
+  test(`relay service (runtime ${placement}, relay ${relay}) answers subscribe and reports its relay tier`, async ({ page }) => {
+    await openRelay(page, placement, relay);
+    const result = await relayCheck(page);
+    expect(result.events).toBe(1);
+    // selectRelayTier is filter-specific: kind 1 goes to the `notes` tier. Phase 1's
+    // main-thread pool, read from a worker runtime, falls back to the host's
+    // default tier (`selectRelayTier([])` → `other`); phase 2 removes that limit.
+    const tier = placement === 'worker' && relay === 'main' ? 'other' : 'notes';
+    expect(result.hints).toEqual([expect.stringMatching(new RegExp(`/relay\\?tier=${tier}$`))]);
+    expect(await call(page, (api) => api.revocations())).toEqual([]);
+  });
+}
+
+test('a worker-placed relay service handles its link off the main thread', async ({ page }) => {
+  await openRelay(page, 'worker', 'worker');
+  await relayCheck(page);
+  const stats = await call<Record<string, { messages: number }>>(page, (api) => api.serviceStats());
+  expect(stats.relay?.messages).toBeGreaterThan(0);
+});
+
+test('audio blocks go napplet → runtime worker → AudioWorklet', async ({ page }) => {
+  await page.goto('/placement.html?placement=worker&observe=1&audio=1');
+  await expect(page.locator('#status')).toHaveText('ready:worker');
+  await call(page, (api) => api.loadAudioSource(16));
+  await expect.poll(() => call<number[]>(page, (api) => api.audioCounts()).then((counts) => Math.max(0, ...counts)), { timeout: 10_000 }).toBe(16);
+});
+
+test('attachMediaPort fails closed in main placement', async ({ page }) => {
+  await open(page, 'main');
+  const error = await page.evaluate(() => {
+    try {
+      window.__placement__.attachMediaPort();
+      return null;
+    } catch (failure) {
+      return (failure as Error).message;
+    }
+  }).catch((failure: Error) => failure.message);
+  expect(error).toContain('KEHTO_MEDIA_PORT_REQUIRES_WORKER');
+});

@@ -57,3 +57,67 @@ if (cfg.role === 'echo') {
 export function renderBenchNapplet(config: BenchNappletConfig): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>bench ${config.role} ${config.pair}</title></head><body><script>${nappletScript(config)}</script></body></html>`;
 }
+
+/** One relay benchmark napplet (kehto/web#568, phase 2). */
+export interface RelayBenchConfig {
+  readonly index: number;
+  /** `check`: one probe subscribe that logs its result and relay hints; `bench`: firehose plus probes. */
+  readonly mode: 'check' | 'bench';
+  readonly probeId: string;
+  readonly probeHz: number;
+  readonly warmupMs: number;
+  readonly durationMs: number;
+}
+
+function relayScript(config: RelayBenchConfig): string {
+  return `
+const cfg = ${JSON.stringify(config)};
+const relay = window.napplet.relay;
+if (cfg.mode === 'check') {
+  const hints = [];
+  const sub = relay.subscribe({ kinds: [1], ids: [cfg.probeId] }, (result) => {
+    hints.push(...((result.sidecar && result.sidecar.relayHints) || []));
+  }, () => {
+    console.log('KEHTO_RELAY_CHECK ' + JSON.stringify({ index: cfg.index, events: hints.length > 0 ? 1 : 0, hints }));
+    sub.close();
+  });
+} else {
+  let fire = 0;
+  let measuring = false;
+  const rtts = [];
+  let probes = 0;
+  relay.subscribe({ kinds: [1], '#t': ['fire'] }, () => { if (measuring) fire += 1; }, () => {});
+  setTimeout(() => {
+    measuring = true;
+    const timer = setInterval(() => {
+      probes += 1;
+      const started = performance.now();
+      let done = false;
+      const sub = relay.subscribe({ ids: [cfg.probeId] }, () => {}, () => {
+        if (done) return;
+        done = true;
+        if (measuring) rtts.push(performance.now() - started);
+        sub.close();
+      });
+    }, 1000 / cfg.probeHz);
+    setTimeout(() => {
+      clearInterval(timer);
+      setTimeout(() => {
+        measuring = false;
+        console.log('KEHTO_RELAY_BENCH ' + JSON.stringify({ index: cfg.index, probes, answered: rtts.length, rtts, fire }));
+      }, 500);
+    }, cfg.durationMs);
+  }, cfg.warmupMs);
+}
+`;
+}
+
+/**
+ * Render a relay benchmark napplet's HTML, before `prepareNappletSrcdoc`.
+ *
+ * @param config - Mode, probe and timing settings
+ * @returns The napplet HTML
+ */
+export function renderRelayBenchNapplet(config: RelayBenchConfig): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>relay bench ${config.index}</title></head><body><script>${relayScript(config)}</script></body></html>`;
+}
