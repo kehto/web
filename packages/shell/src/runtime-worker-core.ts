@@ -270,6 +270,11 @@ function handleControl(state: WorkerState, message: HostToWorker): void {
     case 'stats':
       state.post({ t: 'stats-result', id: message.id, busyMs: state.busyMs, messages: state.messages, uptimeMs: performance.now() - state.startedAt });
       return;
+    case 'endpoint': {
+      const endpointId = state.runtime?.getIncEndpointId(message.windowId);
+      state.post(endpointId === undefined ? { t: 'endpoint-result', id: message.id } : { t: 'endpoint-result', id: message.id, endpointId });
+      return;
+    }
     case 'destroy':
       for (const windowId of Array.from(state.bindings.keys())) revoke(state, windowId);
       state.runtime?.destroy();

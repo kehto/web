@@ -76,6 +76,7 @@ export function createWorkerShellBridge(hooks: ShellAdapter, options: RuntimeWor
     runtimePlacement: 'worker',
     syncHostState: () => host.syncHostState(),
     getRuntimeWorkerStats: () => host.stats(),
+    getIncEndpointId: (windowId) => host.endpointId(windowId),
     getServiceWorkerStats: () => host.serviceStats(),
     attachMediaPort: (target, name, port) => host.attachMediaPort(target, name, port),
   };

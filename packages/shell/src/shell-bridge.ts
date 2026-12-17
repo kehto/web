@@ -284,6 +284,24 @@ export interface ShellBridge {
   getRuntimeWorkerStats(): Promise<RuntimeWorkerStats | null>;
 
   /**
+   * The NAP-INC endpoint identifier the runtime assigned to a window, in either
+   * placement. A host that opens channels from its own endpoint uses this as the
+   * `inc.channel.open` target. Resolves `undefined` until the window's
+   * `napplet.hello` is bound, and after the window is gone. In main placement it
+   * matches `bridge.runtime.getIncEndpointId(windowId)`; in worker placement it
+   * asks the runtime worker over the ordered link, so it settles after any bind
+   * posted before it.
+   *
+   * @param windowId - The window's identifier
+   * @returns The endpoint identifier, or `undefined`
+   * @example
+   * ```ts
+   * const target = await bridge.getIncEndpointId('window-2');
+   * ```
+   */
+  getIncEndpointId(windowId: string): Promise<string | undefined>;
+
+  /**
    * Time each worker-placed service spent handling its link. Resolves `{}`
    * without worker-placed services.
    *
@@ -428,6 +446,7 @@ export function createShellBridge(hooks: ShellAdapter, options: ShellBridgeOptio
     runtimePlacement: 'main',
     syncHostState(): void { /* main placement reads the host directly */ },
     getRuntimeWorkerStats: () => Promise.resolve(null),
+    getIncEndpointId: (windowId) => Promise.resolve(runtime.getIncEndpointId(windowId)),
     getServiceWorkerStats: () => Promise.resolve({}),
     attachMediaPort(): void {
       throw new Error('[KEHTO_MEDIA_PORT_REQUIRES_WORKER] attachMediaPort needs runtimePlacement \'worker\': in main placement the media path already runs on the main thread.');

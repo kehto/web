@@ -227,6 +227,8 @@ export interface RuntimeWorkerHost {
   registerConsentHandler(handler: (request: ConsentRequest) => void): void;
   syncHostState(): void;
   stats(): Promise<{ busyMs: number; messages: number; uptimeMs: number } | null>;
+  /** Ask the worker's runtime for a window's NAP-INC endpoint identifier. */
+  endpointId(windowId: string): Promise<string | undefined>;
   /** Hand a port (such as an `AudioWorkletNode.port`) to the runtime worker or a worker-placed service. */
   attachMediaPort(target: string, name: string, port: MessagePort): void;
   serviceStats(): Promise<Record<string, ServiceWorkerStats>>;
@@ -272,6 +274,7 @@ export function createRuntimeWorkerHost(
   const cancelled = new Set<number>();
   const statsWaiters = new Map<number, (value: { busyMs: number; messages: number; uptimeMs: number }) => void>();
   let nextStats = 0;
+  const endpointWaiters = new Map<number, (endpointId: string | undefined) => void>();
   let consentHandler: ((request: ConsentRequest) => void) | null = null;
 
   function invoke(method: string, args: unknown[], windowId: string | undefined): unknown {
@@ -381,6 +384,7 @@ export function createRuntimeWorkerHost(
         else consentHandler({ ...message.request, resolve: (allowed: boolean) => post({ t: 'consent-result', id: message.id, allowed }) } as ConsentRequest);
         return;
       case 'stats-result': statsWaiters.get(message.id)?.(message); statsWaiters.delete(message.id); return;
+      case 'endpoint-result': endpointWaiters.get(message.id)?.(message.endpointId); endpointWaiters.delete(message.id); return;
       case 'fatal': events.onWorkerFailed(`${message.code}: ${message.detail}`); return;
       default: events.onWorkerMessage(message);
     }
@@ -432,6 +436,14 @@ export function createRuntimeWorkerHost(
         post({ t: 'stats', id });
       });
     },
+    endpointId(windowId) {
+      if (!alive) return Promise.resolve(undefined);
+      const id = ++nextStats;
+      return new Promise((resolve) => {
+        endpointWaiters.set(id, resolve);
+        post({ t: 'endpoint', id, windowId });
+      });
+    },
     attachMediaPort(target, name, port) {
       if (target === 'runtime') post({ t: 'media-port', name, port }, [port]);
       else serviceWorkers.attachMediaPort(target, name, port);
@@ -445,6 +457,8 @@ export function createRuntimeWorkerHost(
       closeAll();
       for (const resolve of statsWaiters.values()) resolve({ busyMs: 0, messages: 0, uptimeMs: 0 });
       statsWaiters.clear();
+      for (const resolve of endpointWaiters.values()) resolve(undefined);
+      endpointWaiters.clear();
     },
     destroy() {
       // The worker closes every port it owns; terminating it is the backstop.

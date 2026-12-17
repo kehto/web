@@ -167,6 +167,7 @@ export type HostToWorker =
   | { t: 'inject'; topic: string; payload: unknown }
   | { t: 'release-ok'; windowId: string; ok: boolean }
   | { t: 'stats'; id: number }
+  | { t: 'endpoint'; id: number; windowId: string }
   | { t: 'service-failed'; name: string; detail: string }
   | { t: 'media-port'; name: string; port: MessagePort }
   | { t: 'destroy' };
@@ -189,6 +190,7 @@ export type WorkerToHost =
   | { t: 'persist'; seq: number; op: 'set' | 'remove'; key: string; value?: string }
   | { t: 'consent'; id: number; request: Record<string, unknown> }
   | { t: 'stats-result'; id: number; busyMs: number; messages: number; uptimeMs: number }
+  | { t: 'endpoint-result'; id: number; endpointId?: string }
   | { t: 'fatal'; code: string; detail: string };
 
 /** One end of the link: a `Worker`, a worker's global scope, or a `MessagePort`. */

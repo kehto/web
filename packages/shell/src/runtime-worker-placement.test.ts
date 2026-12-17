@@ -198,6 +198,31 @@ describe('worker placement: port handoff', () => {
   });
 });
 
+describe('worker placement: INC endpoint lookup', () => {
+  it('resolves the endpoint id the runtime assigned, matching an inc.event sender', async () => {
+    const { bridge } = workerBridge(makeHooks());
+    expect(await bridge.getIncEndpointId('wa')).toBeUndefined();
+    const a = loadNapplet(bridge, 'wa', 'alpha');
+    const b = loadNapplet(bridge, 'wb', 'beta');
+    a.send({ type: 'inc.subscribe', id: 's', topic: 'hi' });
+    await a.next('inc.subscribe.result');
+    b.send({ type: 'inc.emit', topic: 'hi' });
+    const { sender } = await a.next('inc.event') as unknown as { sender: string };
+    expect(await bridge.getIncEndpointId('wb')).toBe(sender);
+    // A host that opens channels from its own endpoint targets the looked-up id.
+    a.send({ type: 'inc.channel.open', id: 'o', target: await bridge.getIncEndpointId('wb') });
+    expect((await a.next('inc.channel.open.result') as unknown as { error?: string }).error).toBeUndefined();
+  });
+
+  it('resolves undefined once the worker is gone', async () => {
+    const { bridge, handle } = workerBridge(makeHooks());
+    loadNapplet(bridge, 'wa', 'alpha');
+    handle.terminate();
+    bridge.destroy();
+    expect(await bridge.getIncEndpointId('wa')).toBeUndefined();
+  });
+});
+
 describe('worker placement: teardown', () => {
   it('closes the port in the worker before the host removes the frame', async () => {
     const revocations: NappletRevocation[] = [];
