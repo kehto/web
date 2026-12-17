@@ -31,7 +31,7 @@ import {
 } from './nip5d-transport.js';
 import { isClaimedPort, originRegistry } from './origin-registry.js';
 import type { BindRegistration, WorkerToHost } from './runtime-link.js';
-import { createRuntimeWorkerHost, type RuntimeWorkerHost, type RuntimeWorkerOptions } from './runtime-worker-host.js';
+import { createRuntimeWorkerHost, type PlacedServices, type RuntimeWorkerHost, type RuntimeWorkerOptions } from './runtime-worker-host.js';
 import { resolveShellEnvironment } from './shell-init.js';
 import { resolveNip5dIdentity } from './shell-ready.js';
 import type { NappletRevocationReason, ShellAdapter } from './types.js';
@@ -79,7 +79,7 @@ function registrationFor(hooks: ShellAdapter, windowId: string, sourceWindow: Wi
  * window.addEventListener('message', transport.handleMessage);
  * ```
  */
-export function createWorkerTransport(hooks: ShellAdapter, options: RuntimeWorkerOptions): WorkerTransport {
+export function createWorkerTransport(hooks: ShellAdapter, options: RuntimeWorkerOptions, placed?: PlacedServices): WorkerTransport {
   const frames = new Map<string, FrameBinding>();
   const observed = new WeakMap<Window, HTMLIFrameElement>();
   let failed = false;
@@ -181,7 +181,7 @@ export function createWorkerTransport(hooks: ShellAdapter, options: RuntimeWorke
       failWorker();
     },
     boundWindows: () => new Map(Array.from(frames).filter(([, b]) => b.bound && !b.revoking).map(([id, b]) => [id, b.dTag])),
-  });
+  }, placed);
 
   function bindPort(windowId: string, sourceWindow: Window, origin: string, port: MessagePort): void {
     if (failed || !originRegistry.bindPort(windowId, port)) {

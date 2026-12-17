@@ -18,6 +18,18 @@ import type { NappletRevocationReason, ShellEnvironment } from './types.js';
 /** Where the runtime runs. `'main'` is the in-thread default. */
 export type RuntimePlacement = 'main' | 'worker';
 
+/**
+ * Where one service runs (kehto/web#568, phase 2). `'runtime'` (default) keeps
+ * phase 1 behaviour; `'worker'` runs it in its own dedicated worker.
+ */
+export type ServicePlacement = 'runtime' | 'worker';
+
+/** One worker-placed service's end of its dedicated link, handed to the runtime worker. */
+export interface PlacedServiceLink {
+  readonly name: string;
+  readonly port: MessagePort;
+}
+
 /** Timing policy for a runtime worker. Every value has a hard ceiling. */
 export interface RuntimeWorkerPolicy {
   /** How long a call from the worker to a main-thread API may take. Default 60000, ceiling 600000. */
@@ -26,6 +38,15 @@ export interface RuntimeWorkerPolicy {
   readonly revokeDeadlineMs: number;
   /** Shortest gap between two `activity` reports for nested-context checks. Default 16, ceiling 1000. */
   readonly activityIntervalMs: number;
+  /** How long the runtime worker waits for a worker-placed service to start. Default 10000, ceiling 60000. */
+  readonly serviceStartTimeoutMs: number;
+  /** How long a worker-placed relay service may take to plan one operation. Default 10000, ceiling 120000. */
+  readonly servicePlanTimeoutMs: number;
+  /**
+   * Reply routes kept per worker-placed service. Past this, the oldest route is
+   * dropped and a late reply for it goes to its window's latest route. Default 4096, ceiling 65536.
+   */
+  readonly maxPendingServiceRequests: number;
 }
 
 /** Default runtime worker timings. */
@@ -33,6 +54,9 @@ export const DEFAULT_RUNTIME_WORKER_POLICY: Readonly<RuntimeWorkerPolicy> = Obje
   rpcTimeoutMs: 60_000,
   revokeDeadlineMs: 2_000,
   activityIntervalMs: 16,
+  serviceStartTimeoutMs: 10_000,
+  servicePlanTimeoutMs: 10_000,
+  maxPendingServiceRequests: 4_096,
 });
 
 /** Hard ceilings a host setting can't exceed. */
@@ -40,6 +64,9 @@ export const RUNTIME_WORKER_POLICY_CEILINGS: Readonly<RuntimeWorkerPolicy> = Obj
   rpcTimeoutMs: 600_000,
   revokeDeadlineMs: 30_000,
   activityIntervalMs: 1_000,
+  serviceStartTimeoutMs: 60_000,
+  servicePlanTimeoutMs: 120_000,
+  maxPendingServiceRequests: 65_536,
 });
 
 /**
@@ -63,6 +90,10 @@ export function resolveRuntimeWorkerPolicy(policy: Partial<RuntimeWorkerPolicy> 
     rpcTimeoutMs: pick('rpcTimeoutMs'),
     revokeDeadlineMs: pick('revokeDeadlineMs'),
     activityIntervalMs: pick('activityIntervalMs'),
+    serviceStartTimeoutMs: pick('serviceStartTimeoutMs'),
+    servicePlanTimeoutMs: pick('servicePlanTimeoutMs'),
+    // At least one route, or no reply could ever be routed.
+    maxPendingServiceRequests: Math.max(1, Math.floor(pick('maxPendingServiceRequests'))),
   });
 }
 
@@ -116,7 +147,8 @@ export interface BindRegistration {
 /** Messages from the frame host to the runtime worker. */
 export type HostToWorker =
   | { t: 'init'; snapshot: HostSnapshot; policy: RuntimeWorkerPolicy; setupModule?: string;
-    services: readonly ServiceProxyDescriptor[]; mainOnly: MainOnlyHooks; persisted: ReadonlyArray<readonly [string, string]> }
+    services: readonly ServiceProxyDescriptor[]; mainOnly: MainOnlyHooks; persisted: ReadonlyArray<readonly [string, string]>;
+    placed: readonly PlacedServiceLink[] }
   | { t: 'bind'; windowId: string; port: MessagePort; registration: BindRegistration }
   | { t: 'revoke'; windowId: string; reason: NappletRevocationReason }
   | { t: 'state'; patch: Partial<HostSnapshot> }
@@ -133,6 +165,8 @@ export type HostToWorker =
   | { t: 'inject'; topic: string; payload: unknown }
   | { t: 'release-ok'; windowId: string; ok: boolean }
   | { t: 'stats'; id: number }
+  | { t: 'service-failed'; name: string; detail: string }
+  | { t: 'media-port'; name: string; port: MessagePort }
   | { t: 'destroy' };
 
 /** Messages from the runtime worker to the frame host. */

@@ -26,6 +26,7 @@ import { randomUUID } from './random-uuid.js';
 import { DEFAULT_RUNTIME_WORKER_POLICY, type BindRegistration, type HostToWorker, type LinkEndpoint, type RuntimeWorkerPolicy, type WorkerToHost } from './runtime-link.js';
 import { createMirroredStorage, createWorkerShellAdapter, EMPTY_HOST_SNAPSHOT, type HostMirror } from './runtime-worker-adapter.js';
 import { createWorkerRpc, type WorkerRpc } from './runtime-worker-rpc.js';
+import { connectPlacedService, type ForwardedService } from './runtime-service-forward.js';
 import { createServiceProxies, type ServiceSends } from './runtime-worker-services.js';
 import { loadRuntimeWorkerSetup, type RuntimeWorkerSetup } from './runtime-worker-setup.js';
 import { nappKeyRegistry } from './session-registry.js';
@@ -56,6 +57,10 @@ interface WorkerState {
   activity: Set<string>;
   activityTimer?: ReturnType<typeof setTimeout>;
   nextConsent: number;
+  /** Services in their own workers, by name (phase 2). */
+  readonly placed: Map<string, ForwardedService>;
+  readonly mediaPorts: Map<string, MessagePort>;
+  readonly mediaListeners: Set<(name: string, port: MessagePort) => void>;
 }
 
 /** Report inbound traffic for the frame host's nested-context check, at most once per interval. */
@@ -144,6 +149,7 @@ function registerSession(state: WorkerState, windowId: string, registration: Bin
   };
   runtime.sessionRegistry.register(windowId, entry);
   state.environments.set(windowId, registration.environment);
+  for (const service of state.placed.values()) service.window(windowId, registration.dTag);
 }
 
 function bind(state: WorkerState, windowId: string, port: MessagePort, registration: BindRegistration): void {
@@ -185,6 +191,7 @@ function revoke(state: WorkerState, windowId: string): void {
   // destroyWindow sends `peer destroyed` to surviving INC peers while their ports are still bound.
   state.runtime?.destroyWindow(windowId);
   state.runtime?.sessionRegistry.unregister(windowId);
+  for (const service of state.placed.values()) service.window(windowId, null);
   state.environments.delete(windowId);
   state.mirror.focus.delete(windowId);
   state.post({ t: 'revoked', windowId });
@@ -255,6 +262,11 @@ function handleControl(state: WorkerState, message: HostToWorker): void {
       for (const resolve of waiting) resolve(message.ok);
       return;
     }
+    case 'service-failed': state.placed.get(message.name)?.fail(message.detail); return;
+    case 'media-port':
+      state.mediaPorts.set(message.name, message.port);
+      for (const listener of state.mediaListeners) listener(message.name, message.port);
+      return;
     case 'stats':
       state.post({ t: 'stats-result', id: message.id, busyMs: state.busyMs, messages: state.messages, uptimeMs: performance.now() - state.startedAt });
       return;
@@ -283,6 +295,12 @@ async function initialize(state: WorkerState, init: Extract<HostToWorker, { t: '
     notifyHost: (name, ...args) => state.rpc.notify(`host:${name}`, args),
     releaseDeferred: (windowId) => releaseDeferred(state, windowId),
     policy: init.policy,
+    mediaPort: (name) => state.mediaPorts.get(name),
+    onMediaPort(listener) {
+      state.mediaListeners.add(listener);
+      for (const [name, port] of state.mediaPorts) listener(name, port);
+      return () => { state.mediaListeners.delete(listener); };
+    },
   });
   const missing = missingMainOnlyHooks(init, state.setup);
   if (missing.length > 0) {
@@ -290,9 +308,20 @@ async function initialize(state: WorkerState, init: Extract<HostToWorker, { t: '
       detail: `ShellAdapter ${missing.join(', ')} runs on the main thread; supply ${missing.length > 1 ? 'them' : 'it'} from the runtime worker setup module` });
     return;
   }
+  // Fail closed: a worker-placed service that can't start stops the runtime from starting.
+  try {
+    for (const service of await Promise.all(init.placed.map((link) => connectPlacedService(link.name, link.port, init.policy)))) {
+      state.placed.set(service.name, service);
+    }
+  } catch (error) {
+    state.post({ t: 'fatal', code: 'KEHTO_SERVICE_WORKER_FAILED', detail: error instanceof Error ? error.message : String(error) });
+    return;
+  }
+  const placedHandlers = Object.fromEntries(Array.from(state.placed, ([name, service]) => [name, service.handler]));
   const adapter: ShellAdapter = {
     ...createWorkerShellAdapter(state.rpc, state.mirror),
-    services: { ...createServiceProxies(init.services, state.post, state.sends), ...state.setup.services },
+    // A worker-placed service wins over a setup-module service of the same name.
+    services: { ...createServiceProxies(init.services, state.post, state.sends), ...state.setup.services, ...placedHandlers },
     ...(state.setup.permissions ? { permissions: state.setup.permissions } : {}),
     ...(state.setup.legacyFirewall ? { legacyFirewall: state.setup.legacyFirewall } : {}),
   };
@@ -344,6 +373,9 @@ export function startRuntimeWorker(link: LinkEndpoint): () => void {
     startedAt: performance.now(),
     activity: new Set(),
     nextConsent: 0,
+    placed: new Map(),
+    mediaPorts: new Map(),
+    mediaListeners: new Set(),
   };
   let queue: Promise<void> = Promise.resolve();
   const onMessage = (event: MessageEvent): void => {

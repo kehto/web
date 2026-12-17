@@ -8,8 +8,13 @@ export {
   RUNTIME_WORKER_POLICY_CEILINGS,
   resolveRuntimeWorkerPolicy,
 } from './runtime-link.js';
-export type { LinkEndpoint, RuntimePlacement, RuntimeWorkerPolicy } from './runtime-link.js';
-export type { RuntimeWorkerHandle, RuntimeWorkerOptions, RuntimeWorkerPersistFailure } from './runtime-worker-host.js';
+export type { LinkEndpoint, PlacedServiceLink, RuntimePlacement, RuntimeWorkerPolicy, ServicePlacement } from './runtime-link.js';
+export type { ServiceWorkerFailure, ServiceWorkerOptions, ServiceWorkerStats } from './runtime-service-host.js';
+export type { PlacedServiceDescription, RuntimeToService, ServiceToRuntime, HostToService, ServiceToHost } from './runtime-service-link.js';
+export { relayExecutionFailure, SERVICE_ROUTES_EVICTED_WARNING_ID, SERVICE_WORKER_FAILED_WARNING_ID } from './runtime-service-forward.js';
+export { dedicatedWorkerScope, startServiceWorker, SERVICE_WORKER_CAPABILITY_WARNING_ID } from './service-worker-core.js';
+export type { ServiceWorkerSetup, ServiceWorkerSetupContext, ServiceWorkerSetupFunction } from './service-worker-core.js';
+export type { PlacedServices, RuntimeWorkerHandle, RuntimeWorkerOptions, RuntimeWorkerPersistFailure } from './runtime-worker-host.js';
 export type { RuntimeWorkerSetup, RuntimeWorkerSetupContext, RuntimeWorkerSetupFunction } from './runtime-worker-setup.js';
 export { RUNTIME_WORKER_OBSERVER_WARNING_ID } from './runtime-worker-bridge.js';
 export { startRuntimeWorker } from './runtime-worker-core.js';

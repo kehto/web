@@ -20,6 +20,7 @@ import {
   type ServiceProxyDescriptor,
   type WorkerToHost,
 } from './runtime-link.js';
+import { startServiceWorkers, type ServiceWorkerFailure, type ServiceWorkerOptions, type ServiceWorkerStats } from './runtime-service-host.js';
 import type { ShellAdapter } from './types.js';
 
 /** A started runtime worker, or a test double with the same surface. */
@@ -48,6 +49,14 @@ export interface RuntimeWorkerOptions {
   readonly policy?: Partial<RuntimeWorkerPolicy>;
   /** Called for every storage write the main thread failed to save. */
   readonly onPersistError?: (failure: RuntimeWorkerPersistFailure) => void;
+  /** Called once per worker-placed service whose worker failed. Defaults to a warning. */
+  readonly onServiceWorkerFailed?: (failure: ServiceWorkerFailure) => void;
+}
+
+/** Services the bridge runs in their own workers (`servicePlacement`). */
+export interface PlacedServices {
+  readonly names: readonly string[];
+  readonly workers?: Readonly<Record<string, ServiceWorkerOptions>>;
 }
 
 type HostCall = (args: unknown[], windowId: string | undefined) => unknown;
@@ -218,6 +227,9 @@ export interface RuntimeWorkerHost {
   registerConsentHandler(handler: (request: ConsentRequest) => void): void;
   syncHostState(): void;
   stats(): Promise<{ busyMs: number; messages: number; uptimeMs: number } | null>;
+  /** Hand a port (such as an `AudioWorkletNode.port`) to the runtime worker or a worker-placed service. */
+  attachMediaPort(target: string, name: string, port: MessagePort): void;
+  serviceStats(): Promise<Record<string, ServiceWorkerStats>>;
   terminate(): void;
   destroy(): void;
 }
@@ -246,6 +258,7 @@ export function createRuntimeWorkerHost(
   hooks: ShellAdapter,
   options: RuntimeWorkerOptions,
   events: RuntimeWorkerHostEvents,
+  placed: PlacedServices = { names: [] },
 ): RuntimeWorkerHost {
   const policy = resolveRuntimeWorkerPolicy(options.policy);
   const worker = startWorker(options);
@@ -373,6 +386,13 @@ export function createRuntimeWorkerHost(
     }
   }
 
+  // Started before init so their link ends travel in it; a failure ends only that service's work.
+  const serviceWorkers = startServiceWorkers(placed.names, placed.workers, policy, options.hostFunctions, (failure) => {
+    if (options.onServiceWorkerFailed) options.onServiceWorkerFailed(failure);
+    else console.warn(`[KEHTO_SERVICE_WORKER_FAILED] Service ${failure.name} stopped: ${failure.detail}. Its relay operations end with "relay service unavailable"; napplets stay bound.`);
+    post({ t: 'service-failed', name: failure.name, detail: failure.detail });
+  });
+
   worker.addEventListener('message', onMessage);
   worker.addEventListener('error', (event: Event) => events.onWorkerFailed((event as ErrorEvent).message ?? 'runtime worker error'));
   (worker as { start?: () => void }).start?.();
@@ -384,7 +404,8 @@ export function createRuntimeWorkerHost(
     services: describeServices(hooks),
     mainOnly: mainOnlyHooks(hooks),
     persisted: persistedEntries(),
-  });
+    placed: serviceWorkers.links,
+  }, serviceWorkers.links.map((link) => link.port));
 
   function closeAll(): void {
     for (const close of openStreams.values()) close();
@@ -411,10 +432,16 @@ export function createRuntimeWorkerHost(
         post({ t: 'stats', id });
       });
     },
+    attachMediaPort(target, name, port) {
+      if (target === 'runtime') post({ t: 'media-port', name, port }, [port]);
+      else serviceWorkers.attachMediaPort(target, name, port);
+    },
+    serviceStats: () => serviceWorkers.stats(),
     terminate() {
       if (!alive) return;
       alive = false;
       worker.terminate();
+      serviceWorkers.terminate();
       closeAll();
       for (const resolve of statsWaiters.values()) resolve({ busyMs: 0, messages: 0, uptimeMs: 0 });
       statsWaiters.clear();
