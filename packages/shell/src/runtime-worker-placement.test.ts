@@ -234,7 +234,7 @@ describe('worker placement: teardown', () => {
     const link = new MessageChannel();
     // A worker that binds but never confirms a revoke.
     link.port2.addEventListener('message', (event) => {
-      const message = event.data as { t: string; windowId?: string; port?: MessagePort };
+      const message = event.data as { t: string; windowId: string };
       if (message.t === 'bind') link.port2.postMessage({ t: 'bound', windowId: message.windowId } satisfies WorkerToHost);
     });
     link.port2.start();

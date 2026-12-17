@@ -8,7 +8,7 @@ export {
   RUNTIME_WORKER_POLICY_CEILINGS,
   resolveRuntimeWorkerPolicy,
 } from './runtime-link.js';
-export type { RuntimePlacement, RuntimeWorkerPolicy } from './runtime-link.js';
+export type { LinkEndpoint, RuntimePlacement, RuntimeWorkerPolicy } from './runtime-link.js';
 export type { RuntimeWorkerHandle, RuntimeWorkerOptions, RuntimeWorkerPersistFailure } from './runtime-worker-host.js';
 export type { RuntimeWorkerSetup, RuntimeWorkerSetupContext, RuntimeWorkerSetupFunction } from './runtime-worker-setup.js';
 export { RUNTIME_WORKER_OBSERVER_WARNING_ID } from './runtime-worker-bridge.js';

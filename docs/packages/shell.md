@@ -290,7 +290,7 @@ const bridge = createShellBridge(adapter, {
   destroys the window → `revoked` → `onNappletRevoked` and frame removal. A
   missed `revokeDeadlineMs`, a worker `error`, or a fatal setup failure
   terminates the worker and revokes every bound napplet with
-  `runtime-worker-failed`. See [NIP-5D conformance](../policies/NIP-5D-CONFORMANCE.md).
+  `runtime-worker-failed`. See [NIP-5D conformance](https://github.com/kehto/web/blob/main/docs/policies/NIP-5D-CONFORMANCE.md).
 - **Not available in worker placement:** `bridge.runtime` (throws
   `[KEHTO_RUNTIME_IN_WORKER]`), services registered after construction, and
   `bridge.releaseDeferred` (deferral lives with the filter; release it with
