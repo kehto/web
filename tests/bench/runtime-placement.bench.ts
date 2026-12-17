@@ -85,7 +85,7 @@ test('runtime placement sweep', async ({ browser }) => {
     '|---:|---|---:|---:|---:|---:|---:|',
     ...rows.map((r) => `| ${r.modules} | ${r.placement} | ${f(r.main)} | ${f(r.worker)} | ${f(r.p50, 2)} | ${f(r.p99, 2)} | ${f(100 * r.delivery)}% |`),
   ].join('\n');
-  const meta = { browser: browser.version(), runs: RUNS, rateHz: RATE_HZ, payloadBytes: PAYLOAD_BYTES, durationMs: DURATION_MS, headless: process.env.BENCH_HEADLESS === '1' };
+  const meta = { browser: browser.version(), runs: RUNS, rateHz: RATE_HZ, payloadBytes: PAYLOAD_BYTES, durationMs: DURATION_MS, headless: process.env.BENCH_HEADED !== '1' };
   fs.mkdirSync('test-results', { recursive: true });
   fs.writeFileSync(path.join('test-results', 'runtime-placement-bench.json'), JSON.stringify({ meta, samples, rows }, null, 2));
   fs.writeFileSync(path.join('test-results', 'runtime-placement-bench.md'), `${JSON.stringify(meta)}\n\n${table}\n`);
