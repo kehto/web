@@ -655,6 +655,8 @@ The old system required napplets to send a standard REQ to receive INC events. U
 
 #### Capability Mapping
 
+> **Superseded by kehto/web#548:** INC rows below now resolve to `inc:emit`, `inc:subscribe` and `inc:channel`; see `KEHTO_ACL_INC_CAPS_MIGRATED` in [the compatibility register](../compatibility.md).
+
 | Operation | Required Capability | Notes |
 |-----------|-------------------|-------|
 | `inc.emit` | `relay:write` (sender) + `relay:read` (recipient) | Reuses relay capability bits per [ACL-MIGRATION.md section 2](./ACL-MIGRATION.md#2-capability-constant-to-nap-domain-mapping) |

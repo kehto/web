@@ -87,6 +87,8 @@ export type { RelayEventCarrier, RelayEventResult, RelayEventSidecar } from './r
 
 export { createRuntime } from './runtime.js';
 export type { Runtime } from './runtime.js';
+export { DEFAULT_INC_HOST_MAX_CHANNELS, MAX_INC_HOST_CHANNELS } from './inc-host-endpoint.js';
+export type { IncHostEndpoint, IncHostEndpointOptions, IncHostInboundMessage, IncHostOutboundMessage } from './inc-host-endpoint.js';
 
 export { handleStorageNap, cleanupNappState } from './state-handler.js';
 

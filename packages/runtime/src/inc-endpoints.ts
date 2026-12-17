@@ -1,5 +1,22 @@
+import type { NappletMessage } from '@napplet/core';
+
 import type { SessionRegistry } from './session-registry.js';
 import type { RuntimeAdapter, SessionEntry } from './types.js';
+
+/**
+ * A shell-side NAP-INC endpoint (kehto/web#546). It is an internal object, never a
+ * string, so it cannot collide with a host-chosen window id and never enters the
+ * session registry.
+ */
+export interface IncHostRoute {
+  /** Hand an envelope to the host. Throwing means the host could not receive it. */
+  readonly deliver: (message: NappletMessage) => void;
+  /** Concurrent channel bound for this endpoint. */
+  readonly maxChannels: number;
+}
+
+/** Routing key of a live INC endpoint: a napplet window id or a host endpoint. */
+export type IncEndpointKey = string | IncHostRoute;
 
 /**
  * Runtime-assigned NAP-INC endpoint identifiers.
@@ -16,8 +33,20 @@ export interface IncEndpoints {
   idFor(windowId: string): string | undefined;
   /** Return an identifier that was already assigned to the live endpoint. */
   assignedIdFor(windowId: string): string | undefined;
-  /** Resolve an identifier to the window of its live endpoint. */
-  resolve(endpointId: unknown): string | undefined;
+  /** Resolve an identifier to the routing key of its live endpoint. */
+  resolve(endpointId: unknown): IncEndpointKey | undefined;
+  /**
+   * Assign a host endpoint a fresh identifier from the same never-reused pool.
+   *
+   * @returns The identifier, or undefined when no unique identifier could be minted
+   */
+  registerHost(route: IncHostRoute): string | undefined;
+  /** Return the identifier of a live host endpoint. */
+  hostIdFor(route: IncHostRoute): string | undefined;
+  /** Forget a disposed host endpoint. Its identifier stays reserved. */
+  retireHost(route: IncHostRoute): void;
+  /** Return every live host endpoint. */
+  hosts(): readonly IncHostRoute[];
   /** Forget a retired endpoint. Its identifier stays reserved. */
   retire(windowId: string): void;
   /** Report whether the text is the `d` tag of a live endpoint (diagnostics only). */
@@ -59,6 +88,8 @@ function mint(hooks: RuntimeAdapter, issued: Set<string>): string | undefined {
 export function createIncEndpoints(hooks: RuntimeAdapter, sessionRegistry: SessionRegistry): IncEndpoints {
   const byWindow = new Map<string, Binding>();
   const windowById = new Map<string, string>();
+  const hostIds = new Map<IncHostRoute, string>();
+  const hostById = new Map<string, IncHostRoute>();
   // Every identifier issued in this runtime session. A retired identifier is
   // never handed to another endpoint, even if the host UUID source repeats.
   const issued = new Set<string>();
@@ -95,10 +126,32 @@ export function createIncEndpoints(hooks: RuntimeAdapter, sessionRegistry: Sessi
     assignedIdFor(windowId: string): string | undefined {
       return current(windowId)?.id;
     },
-    resolve(endpointId: unknown): string | undefined {
+    resolve(endpointId: unknown): IncEndpointKey | undefined {
       if (typeof endpointId !== 'string' || !endpointId) return undefined;
+      const host = hostById.get(endpointId);
+      if (host) return host;
       const windowId = windowById.get(endpointId);
       return windowId !== undefined && current(windowId) ? windowId : undefined;
+    },
+    registerHost(route: IncHostRoute): string | undefined {
+      const id = mint(hooks, issued);
+      if (!id) return undefined;
+      issued.add(id);
+      hostIds.set(route, id);
+      hostById.set(id, route);
+      return id;
+    },
+    hostIdFor(route: IncHostRoute): string | undefined {
+      return hostIds.get(route);
+    },
+    retireHost(route: IncHostRoute): void {
+      const id = hostIds.get(route);
+      if (id === undefined) return;
+      hostIds.delete(route);
+      hostById.delete(id);
+    },
+    hosts(): readonly IncHostRoute[] {
+      return [...hostIds.keys()];
     },
     retire,
     isLiveDTag(target: unknown): boolean {
@@ -108,6 +161,8 @@ export function createIncEndpoints(hooks: RuntimeAdapter, sessionRegistry: Sessi
     clear(): void {
       byWindow.clear();
       windowById.clear();
+      hostIds.clear();
+      hostById.clear();
       issued.clear();
     },
   };
