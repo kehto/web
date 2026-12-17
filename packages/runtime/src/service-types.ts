@@ -17,6 +17,16 @@ export interface RelayOperationPlan {
 /** Relay selection and execution callbacks for the runtime. */
 export interface RelayPlanningServiceHandler extends ServiceHandler {
   planRelayOperation(windowId: string, message: NappletMessage): RelayOperationPlan;
+  /**
+   * Optional asynchronous planner for a relay service that runs in another
+   * thread, such as a service worker in worker placement (kehto/web#568). When
+   * present the runtime awaits it instead of calling `planRelayOperation`. A
+   * `relay.close`, a newer subscribe with the same `subId`, or a replaced
+   * source cancels a subscribe whose plan is still pending. A rejected plan is
+   * reported as `relay service unavailable`, never as a denial, unless it
+   * rejects with `invalid relay destination` or `too many relays`.
+   */
+  planRelayOperationAsync?(windowId: string, message: NappletMessage): Promise<RelayOperationPlan>;
   executeRelayOperation(
     windowId: string,
     message: NappletMessage,
