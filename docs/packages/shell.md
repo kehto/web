@@ -225,6 +225,85 @@ remain bounded compatibility adapters and warn once per iframe with
 `KEHTO_COMPAT_INTENT_OBJECT_INVOKE`. Their removal conditions are tracked in
 [compatibility](https://github.com/kehto/web/blob/main/docs/compatibility.md).
 
+## Runtime placement (experimental)
+
+`createShellBridge` can run the runtime off the shell's main thread
+([kehto/web#568](https://github.com/kehto/web/issues/568), phase 1). Placement is
+opt-in and `'main'` stays the default, unchanged code path.
+
+```ts
+import { createShellBridge } from '@kehto/shell';
+
+const bridge = createShellBridge(adapter, {
+  experimental: {
+    runtimePlacement: 'worker',
+    runtimeWorker: {
+      setupModule: new URL('/runtime-setup.js', location.href).href, // optional
+      hostFunctions: { notifyUser: (text) => showToast(String(text)) },
+      policy: { rpcTimeoutMs: 30_000, revokeDeadlineMs: 2_000, activityIntervalMs: 16 },
+      onPersistError: (failure) => console.error(failure),
+    },
+  },
+});
+```
+
+| Concern | `'main'` | `'worker'` |
+|---|---|---|
+| iframe creation, `srcdoc`, CSP | main | main |
+| `napplet.hello` acceptance, identity binding | main | main binds, then transfers the port |
+| napplet port, `sendToNapplet`, ACL, sessions, INC | main | runtime worker |
+| host services | main | proxied back to main, or worker-native from the setup module |
+| second-load and nested-context checks | main, per envelope | main, per `activity` batch |
+| signer, relay pool, cache, DM, hotkeys, focus | main | main, called from the worker over the link |
+
+- **Handoff.** After the hello checks the frame host transfers the port in a
+  `bind` message before starting it, so messages already queued move with it.
+  The main thread keeps no usable port and never posts NAP messages.
+- **Synchronous host hooks** (`getUserPubkey`, signer presence, relay config,
+  `getNappUpdateBehavior`, `getConfigOverrides`, the default relay tier) read a
+  copy pushed at start. Call `bridge.syncHostState()` after changing them;
+  `publishIdentityChanged` does it for you. Filter-specific `selectRelayTier`
+  needs a worker-native relay pool.
+- **Storage.** ACL, state, manifest, secret and GUID persistence use an
+  in-memory copy of the `napplet*` / `napp-state:` keys. Writes apply at once in
+  the worker and are saved to `localStorage` in write order on the main thread.
+  A failed save goes to `onPersistError` (or warns
+  `[KEHTO_RUNTIME_WORKER_PERSIST_FAILED]` once).
+- **Link calls** to main-thread APIs carry the window id, are cancelled when
+  that window is revoked, time out after `rpcTimeoutMs`, and report the host's
+  failure as the domain's own error, never as a policy denial.
+- **Fail closed.** `permissions`, `legacyFirewall` and `filterNappletMessage`
+  can't run on the main thread for a worker runtime. Without a setup module the
+  bridge throws `[KEHTO_RUNTIME_WORKER_UNSUPPORTED_HOOK]`; a setup module that
+  doesn't return them makes the worker refuse to start. `onNappletMessage` only
+  warns (`KEHTO_RUNTIME_WORKER_OBSERVER_IGNORED`): export it from the setup
+  module instead. Without a setup module, worker placement runs with no filter.
+- **Setup module.** An ES module exporting
+  `setupRuntimeWorker(context): RuntimeWorkerSetup`. It can return worker-native
+  `services`, `permissions`, `legacyFirewall`, `filterNappletMessage`,
+  `onNappletMessage` and `onSendToNapplet`, and can call `context.callHost(name, ...args)`.
+- **Proxied host services** get a runtime context whose `resolveDTag` and
+  `listWindowIds` read the bound windows, `sendToEligibleNapplet` is checked in
+  the worker, and `hasCapability` reports only that the window is bound: the
+  ACL lives in the worker.
+- **Teardown.** `revoke` → the worker closes the port, ends INC channels,
+  destroys the window → `revoked` → `onNappletRevoked` and frame removal. A
+  missed `revokeDeadlineMs`, a worker `error`, or a fatal setup failure
+  terminates the worker and revokes every bound napplet with
+  `runtime-worker-failed`. See [NIP-5D conformance](../policies/NIP-5D-CONFORMANCE.md).
+- **Not available in worker placement:** `bridge.runtime` (throws
+  `[KEHTO_RUNTIME_IN_WORKER]`), services registered after construction, and
+  `bridge.releaseDeferred` (deferral lives with the filter; release it with
+  `context.releaseDeferred` in the setup module).
+- **Packaging and CSP.** The worker ships as `@kehto/shell/runtime-worker.js`,
+  started with `new Worker(new URL('./runtime-worker.js', import.meta.url), { type: 'module' })`
+  (Vite and other bundlers pick this up). Pass `runtimeWorker.url` or
+  `createWorker` for a custom bundle. The host page CSP needs `worker-src` (or
+  `script-src`) to allow that URL.
+- **Benchmark.** `pnpm build && pnpm bench:runtime-placement` runs a
+  full-Chromium sweep of synthetic NAP-INC echo pairs in both placements and
+  writes `test-results/runtime-placement-bench.md`.
+
 ## Embedding URL and realm locks
 
 A verified napplet is an `about:srcdoc` document and inherits the host page's
