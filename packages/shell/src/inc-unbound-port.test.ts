@@ -76,6 +76,7 @@ describe('NAP-INC channel open to an endpoint without a bound port', () => {
     bridge.runtime.sessionRegistry.register('target', { ...openerEntry, windowId: 'target', dTag: 'target', aggregateHash: 'b'.repeat(64) });
     const targetId = bridge.runtime.getIncEndpointId('target');
     expect(targetId).toEqual(expect.any(String));
+    expect(await bridge.getIncEndpointId('target')).toBe(targetId);
     expect(originRegistry.getPort('target')).toBeUndefined();
 
     opener.port1.postMessage({ type: 'inc.channel.open', id: 'o1', target: targetId });
