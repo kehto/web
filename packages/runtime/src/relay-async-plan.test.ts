@@ -15,9 +15,10 @@ import type { Signer } from './types.js';
 
 declare function setTimeout(callback: () => void, ms: number): unknown;
 const flush = async (): Promise<void> => {
-  for (let i = 0; i < 4; i++) await new Promise((resolve) => { setTimeout(resolve, 0); });
+  for (let i = 0; i < 4; i++) await new Promise<void>((resolve) => { setTimeout(() => resolve(), 0); });
 };
 
+type Wire = NappletMessage & { subId?: string; id?: string; filters?: unknown; event?: { id: string } };
 type Pending = { message: NappletMessage; resolve: (plan: RelayOperationPlan) => void; reject: (error: Error) => void };
 
 function asyncRelay() {
@@ -32,15 +33,15 @@ function asyncRelay() {
     },
     executeRelayOperation(_windowId, message, _plan, _signal, send) {
       executed.push(message);
-      const subId = (message as { subId?: string }).subId;
+      const subId = (message as Wire).subId;
       if (message.type === 'relay.subscribe' && subId) send({ type: 'relay.eose', subId } as NappletMessage);
       if (message.type === 'relay.publish') {
-        const event = (message as { event: { id: string } }).event;
-        send({ type: 'relay.publish.result', id: (message as { id?: string }).id, ok: true, event, eventId: event.id } as NappletMessage);
+        const { event, id } = message as Wire;
+        send({ type: 'relay.publish.result', id, ok: true, event, eventId: event?.id } as NappletMessage);
       }
     },
     handleMessage(_windowId, message) {
-      if (message.type === 'relay.close') closed.push((message as { subId: string }).subId);
+      if (message.type === 'relay.close') closed.push((message as Wire).subId ?? '');
     },
   };
   return { service, plans, executed, closed };
@@ -52,7 +53,7 @@ function setup() {
   const ctx = createMockRuntimeAdapter({ services: { relay: relay.service }, auth: { getUserPubkey: () => 'a'.repeat(64), getSigner: () => signer } });
   const runtime = createRuntime(ctx.hooks);
   runtime.sessionRegistry.register('w1', createNip5dSessionEntry('w1', 'napp-w1', 'd'.repeat(64)));
-  const of = (type: string) => ctx.sent.filter(({ message }) => (message as NappletMessage).type === type).map(({ message }) => message as Record<string, unknown>);
+  const of = (type: string) => ctx.sent.filter(({ message }) => (message as NappletMessage).type === type).map(({ message }) => message as NappletMessage);
   return { ...relay, runtime, of };
 }
 
@@ -87,7 +88,7 @@ describe('relay service with an asynchronous planner', () => {
     plans[0].resolve(local);
     await flush();
     expect(executed).toHaveLength(1);
-    expect((executed[0] as { filters: unknown }).filters).toEqual([{ kinds: [7] }]);
+    expect((executed[0] as Wire).filters).toEqual([{ kinds: [7] }]);
   });
 
   it('a destroyed window gets nothing when its plan settles', async () => {
