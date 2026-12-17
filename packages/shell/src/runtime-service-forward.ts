@@ -135,6 +135,12 @@ function createForwardedService(
 ): ForwardedService {
   const post = (message: RuntimeToService): void => port.postMessage(message);
   const routes = new Map<number, Route>();
+  /**
+   * Request routes (not relay executions) in `routes`. Only these count against
+   * `maxPendingServiceRequests`: an execution lives until its abort, close or
+   * window destroy, so evicting it would drop a live subscription's events.
+   */
+  let requests = 0;
   /** Each window's latest route: where a reply whose route was dropped still goes. */
   const latest = new Map<string, (message: NappletMessage) => void>();
   const plans = new Map<number, PendingPlan>();
@@ -146,17 +152,26 @@ function createForwardedService(
   function route(windowId: string, send: (message: NappletMessage) => void, exec?: NappletMessage, fallback = !exec): number {
     const id = ++nextId;
     routes.set(id, { windowId, send, ...(exec ? { exec } : {}) });
+    if (!exec) requests += 1;
     if (fallback) latest.set(windowId, send);
-    if (routes.size > policy.maxPendingServiceRequests) {
-      const oldest = routes.keys().next().value as number;
-      routes.delete(oldest);
+    if (requests > policy.maxPendingServiceRequests) {
+      for (const [key, entry] of routes) {
+        if (entry.exec) continue;
+        routes.delete(key);
+        requests -= 1;
+        break;
+      }
       warnOnce(SERVICE_ROUTES_EVICTED_WARNING_ID, `Service ${name} has more than maxPendingServiceRequests (${policy.maxPendingServiceRequests}) reply routes; the oldest now replies through its window's latest route.`);
     }
     return id;
   }
 
   function dropWindow(windowId: string): void {
-    for (const [id, entry] of routes) if (entry.windowId === windowId) routes.delete(id);
+    for (const [id, entry] of routes) {
+      if (entry.windowId !== windowId) continue;
+      routes.delete(id);
+      if (!entry.exec) requests -= 1;
+    }
     latest.delete(windowId);
   }
 
@@ -183,6 +198,7 @@ function createForwardedService(
       if (entry.exec) endExecution(id, entry);
     }
     routes.clear();
+    requests = 0;
     latest.clear();
     for (const id of Array.from(plans.keys())) settlePlan(id, new Error(RELAY_SERVICE_UNAVAILABLE));
   }

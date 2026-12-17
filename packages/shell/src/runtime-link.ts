@@ -43,8 +43,10 @@ export interface RuntimeWorkerPolicy {
   /** How long a worker-placed relay service may take to plan one operation. Default 10000, ceiling 120000. */
   readonly servicePlanTimeoutMs: number;
   /**
-   * Reply routes kept per worker-placed service. Past this, the oldest route is
-   * dropped and a late reply for it goes to its window's latest route. Default 4096, ceiling 65536.
+   * Request reply routes kept per worker-placed service. Past this, the oldest
+   * request route is dropped and a late reply for it goes to its window's latest
+   * route. Relay executions don't count: each lives until its abort, close or
+   * window destroy. Default 4096, ceiling 65536.
    */
   readonly maxPendingServiceRequests: number;
 }
