@@ -707,7 +707,8 @@ describe('NIP-5D conformance static guards', () => {
   });
 
   it('keeps handleRelayQuery wired to RelayEventResult query results', () => {
-    const relayHandlerSrc = readRepoFile('packages/runtime/src/relay-handler.ts');
+    // relay-query.ts holds the query collection split out of relay-handler.ts (kehto/web#568 phase 2).
+    const relayHandlerSrc = readRepoFile('packages/runtime/src/relay-handler.ts') + readRepoFile('packages/runtime/src/relay-query.ts');
     const relayTypes = readRepoFile(`${installedNapDist}/relay/types.d.ts`);
     const outboxTypes = readRepoFile(`${installedNapDist}/outbox/types.d.ts`);
     const coreTypes = readRepoFile(installedCoreDist);
