@@ -1,5 +1,38 @@
 # @kehto/shell
 
+## 0.40.0
+
+### Minor Changes
+
+- 5d9dc7e: Add experimental off-main-thread runtime placement (kehto/web#568, phase 1).
+  `createShellBridge(adapter, { experimental: { runtimePlacement: 'worker' } })`
+  keeps frames, `napplet.hello` and the NIP-5D frame checks on the main thread and
+  moves napplet ports, routing, ACL, INC and worker-capable services into a runtime
+  worker shipped as `@kehto/shell/runtime-worker.js`. The default `'main'` path is
+  unchanged. `NappletRevocationReason` gains `runtime-worker-failed`, so an
+  exhaustive `switch` over it needs a new case. `ShellBridge` gains
+  `runtimePlacement`, `syncHostState()` and `getRuntimeWorkerStats()`, and
+  `BrowserDeps` gains an optional `storage`.
+- ffec463: Run services in their own workers (kehto/web#568, phase 2).
+  `createShellBridge(adapter, { experimental: { runtimePlacement: 'worker', servicePlacement: { relay: 'worker' }, serviceWorkers: { relay: { module } } } })`
+  starts the service in a dedicated worker (`@kehto/shell/service-worker.js`, or
+  your own bundle with `startServiceWorker`) and forwards `(windowId, message)`,
+  relay plans, relay executions and lifecycle calls to it over an ordered link from
+  the runtime worker. `bridge.attachMediaPort` hands an `AudioWorkletNode.port`
+  to the runtime worker or a service worker, and `bridge.getServiceWorkerStats`
+  reports their busy time. `RuntimeWorkerPolicy` gains `serviceStartTimeoutMs`,
+  `servicePlanTimeoutMs` and `maxPendingServiceRequests`, each with a ceiling.
+
+  `@kehto/runtime`: `RelayPlanningServiceHandler` gains an optional
+  `planRelayOperationAsync`, which the runtime awaits for a relay service in
+  another thread; a failed planner is reported as `relay service unavailable`
+  (`RELAY_SERVICE_UNAVAILABLE`), never as a denial. Services without it are unchanged.
+
+### Patch Changes
+
+- Updated dependencies [ffec463]
+  - @kehto/runtime@0.33.0
+
 ## 0.39.0
 
 ### Minor Changes
