@@ -12,7 +12,8 @@ import type { Theme } from '@napplet/nap/theme/types';
 import { createShellReadyState } from './shell-ready.js';
 import { bindShellServiceRouting } from './shell-init.js';
 import { createNip5dTransport, type NappletFrameObservation } from './nip5d-transport.js';
-import type { RuntimePlacement } from './runtime-link.js';
+import type { RuntimePlacement, ServicePlacement } from './runtime-link.js';
+import { workerPlacedServices, type ServiceWorkerOptions, type ServiceWorkerStats } from './runtime-service-host.js';
 import type { RuntimeWorkerOptions } from './runtime-worker-host.js';
 import { createWorkerShellBridge } from './runtime-worker-bridge.js';
 
@@ -38,6 +39,15 @@ export interface ShellBridgeExperimentalOptions {
   readonly runtimePlacement?: RuntimePlacement;
   /** Worker placement settings. Ignored in main placement. */
   readonly runtimeWorker?: RuntimeWorkerOptions;
+  /**
+   * Where each service runs (kehto/web#568, phase 2). `'runtime'` (default)
+   * keeps phase 1 behaviour. `'worker'` runs the service in its own dedicated
+   * worker, reached from the runtime worker over an ordered link; it needs
+   * `runtimePlacement: 'worker'` and a `serviceWorkers` entry.
+   */
+  readonly servicePlacement?: Readonly<Record<string, ServicePlacement>>;
+  /** How to start each service that `servicePlacement` puts in `'worker'`. */
+  readonly serviceWorkers?: Readonly<Record<string, ServiceWorkerOptions>>;
 }
 
 /** Options for {@link createShellBridge}. */
@@ -273,6 +283,37 @@ export interface ShellBridge {
    */
   getRuntimeWorkerStats(): Promise<RuntimeWorkerStats | null>;
 
+  /**
+   * Time each worker-placed service spent handling its link. Resolves `{}`
+   * without worker-placed services.
+   *
+   * @returns Stats by service name
+   * @example
+   * ```ts
+   * const { relay } = await bridge.getServiceWorkerStats();
+   * ```
+   */
+  getServiceWorkerStats(): Promise<Record<string, ServiceWorkerStats>>;
+
+  /**
+   * Hand a port, such as an `AudioWorkletNode.port`, to the runtime worker
+   * (`'runtime'`) or to a worker-placed service, so media blocks go napplet →
+   * worker → port without touching the main thread. The port is transferred.
+   * The setup module or service module reads it with `context.mediaPort(name)`
+   * or `context.onMediaPort(listener)`. Worker placement only: main placement
+   * throws `[KEHTO_MEDIA_PORT_REQUIRES_WORKER]`.
+   *
+   * @param target - `'runtime'` or a service name `servicePlacement` puts in `'worker'`
+   * @param name - The name the worker side looks the port up by
+   * @param port - The port to transfer
+   * @example
+   * ```ts
+   * const node = new AudioWorkletNode(audioContext, 'pcm-sink');
+   * bridge.attachMediaPort('runtime', 'pcm', node.port);
+   * ```
+   */
+  attachMediaPort(target: string, name: string, port: MessagePort): void;
+
 }
 
 /**
@@ -302,8 +343,14 @@ export interface ShellBridge {
  * ```
  */
 export function createShellBridge(hooks: ShellAdapter, options: ShellBridgeOptions = {}): ShellBridge {
-  if (options.experimental?.runtimePlacement === 'worker') {
-    return createWorkerShellBridge(hooks, options.experimental.runtimeWorker ?? {});
+  const experimental = options.experimental;
+  const runtimeInWorker = experimental?.runtimePlacement === 'worker';
+  const placedNames = workerPlacedServices(hooks, experimental?.servicePlacement, experimental?.serviceWorkers, runtimeInWorker);
+  if (runtimeInWorker) {
+    return createWorkerShellBridge(hooks, experimental.runtimeWorker ?? {}, {
+      names: placedNames,
+      ...(experimental.serviceWorkers ? { workers: experimental.serviceWorkers } : {}),
+    });
   }
   const shellReadyState = createShellReadyState();
   const runtimeHooks = adaptHooks(hooks, {
@@ -381,5 +428,9 @@ export function createShellBridge(hooks: ShellAdapter, options: ShellBridgeOptio
     runtimePlacement: 'main',
     syncHostState(): void { /* main placement reads the host directly */ },
     getRuntimeWorkerStats: () => Promise.resolve(null),
+    getServiceWorkerStats: () => Promise.resolve({}),
+    attachMediaPort(): void {
+      throw new Error('[KEHTO_MEDIA_PORT_REQUIRES_WORKER] attachMediaPort needs runtimePlacement \'worker\': in main placement the media path already runs on the main thread.');
+    },
   };
 }

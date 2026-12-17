@@ -13,13 +13,17 @@
     },
     "./runtime-worker.js": {
       "import": "./dist/runtime-worker.js"
+    },
+    "./service-worker.js": {
+      "import": "./dist/service-worker.js"
     }
   },
   "files": [
     "dist"
   ],
   "sideEffects": [
-    "./dist/runtime-worker.js"
+    "./dist/runtime-worker.js",
+    "./dist/service-worker.js"
   ],
   "publishConfig": {
     "access": "public"

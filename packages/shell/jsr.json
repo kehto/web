@@ -4,7 +4,8 @@
   "license": "MIT",
   "exports": {
     ".": "./src/index.ts",
-    "./runtime-worker.js": "./src/runtime-worker.ts"
+    "./runtime-worker.js": "./src/runtime-worker.ts",
+    "./service-worker.js": "./src/service-worker.ts"
   },
   "imports": {
     "@kehto/acl": "jsr:@kehto/acl@^0.20.8",

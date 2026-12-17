@@ -4,24 +4,24 @@ import type { RelayMessage } from '@napplet/nap/relay/types';
 import { matchesAnyFilter, type EventBuffer, type SubscriptionEntry } from './event-buffer.js';
 import type { ReplayDetector } from './replay.js';
 import {
-  createRelayEventResult,
   createRelayEventResultWithHints,
   relayEventResultFromCarrier,
   type RelayEventResult,
 } from './relay-result.js';
 import type { RuntimeAdapter, ServiceHandler, ServiceRegistry, ServiceRuntimeContext, Signer } from './types.js';
-import { isRelayPlanningServiceHandler, type RelayOperationPlan } from './service-types.js';
+import { isRelayPlanningServiceHandler, type RelayOperationPlan, type RelayPlanningServiceHandler } from './service-types.js';
 import { authorizeRelay, snapshotRelayPlan } from './relay-authorization.js';
 import type { ApprovalSignal } from './approval-coordinator.js';
 import { snapshotApprovalEnvelope } from './approval-envelope.js';
-import { relayFailureReason } from './relay-failure.js';
+import { relayFailureReason, relayPlanFailureReason } from './relay-failure.js';
+import { runRelayQuery } from './relay-query.js';
 
 declare const console: { warn(message: string): void };
 
 declare function setTimeout(callback: () => void, ms: number): unknown;
 declare function clearTimeout(id: unknown): void;
 
-type RuntimeRelayMessage = RelayMessage & {
+export type RuntimeRelayMessage = RelayMessage & {
   subId?: string;
   filters?: NostrFilter[];
   event?: EventTemplate | NostrEvent;
@@ -30,7 +30,7 @@ type RuntimeRelayMessage = RelayMessage & {
   relay?: string;
 };
 
-type RelayHandlerContext = {
+export type RelayHandlerContext = {
   hooks: RuntimeAdapter;
   serviceRegistry: ServiceRegistry;
   subscriptions: Map<string, SubscriptionEntry>;
@@ -41,12 +41,16 @@ type RelayHandlerContext = {
   authorizeOperation?: ServiceRuntimeContext['authorizeOperation'];
 };
 
+/** Handler state: subscribes whose asynchronous plan is still pending, by `windowId:subId`. */
+type RelayHandlerState = RelayHandlerContext & { pendingPlans: Map<string, object> };
+
 const legacyRelayServiceWarnings = new WeakSet<object>();
 const legacyRelayAdapterWarnings = new WeakSet<object>();
 
 export type RelayHandler = (windowId: string, msg: NappletMessage) => void;
 
-export function createRelayHandler(context: RelayHandlerContext): RelayHandler {
+export function createRelayHandler(handlerContext: RelayHandlerContext): RelayHandler {
+  const context: RelayHandlerState = { ...handlerContext, pendingPlans: new Map() };
   return function handleRelayMessage(windowId: string, msg: NappletMessage): void {
     const m = msg as RuntimeRelayMessage;
     const dotIdx = msg.type.indexOf('.');
@@ -80,11 +84,36 @@ export function createRelayHandler(context: RelayHandlerContext): RelayHandler {
   };
 }
 
-function relayServiceFrom(context: RelayHandlerContext): ServiceHandler | undefined {
+export function relayServiceFrom(context: RelayHandlerContext): ServiceHandler | undefined {
   return context.serviceRegistry['relay'] ?? context.serviceRegistry['relay-pool'];
 }
 
-function isShellKindQuery(filters: NostrFilter[]): boolean {
+/**
+ * Plan with the service. A synchronous planner settles before this returns, so
+ * the in-thread path keeps its ordering. `planRelayOperationAsync` (a relay
+ * service in another thread) settles later; `deferred` tells `onError` which.
+ */
+function withRelayPlan(
+  service: RelayPlanningServiceHandler,
+  windowId: string,
+  message: NappletMessage,
+  onPlan: (plan: RelayOperationPlan) => void,
+  onError: (error: unknown, deferred: boolean) => void,
+): void {
+  if (typeof service.planRelayOperationAsync === 'function') {
+    let pending: Promise<RelayOperationPlan>;
+    try { pending = Promise.resolve(service.planRelayOperationAsync(windowId, message)); }
+    catch (error) { onError(error, true); return; }
+    pending.then(onPlan, (error: unknown) => onError(error, true));
+    return;
+  }
+  let plan: RelayOperationPlan;
+  try { plan = service.planRelayOperation(windowId, message); }
+  catch (error) { onError(error, false); return; }
+  onPlan(plan);
+}
+
+export function isShellKindQuery(filters: NostrFilter[]): boolean {
   return filters.length > 0 && filters.every((filter) => filter.kinds?.every((kind) => kind >= 29000 && kind < 30000));
 }
 
@@ -100,7 +129,7 @@ function normalizeRelayServiceResponse(resp: NappletMessage): NappletMessage {
 }
 
 function handleRelaySubscribe(
-  context: RelayHandlerContext,
+  context: RelayHandlerState,
   windowId: string,
   msg: NappletMessage,
   m: RuntimeRelayMessage,
@@ -122,31 +151,29 @@ function handleRelaySubscribe(
       hooks.sendToNapplet(windowId, { type: 'relay.closed', subId, reason: 'relay service requires explicit planned execution' } as NappletMessage);
       return;
     }
-    let plan: RelayOperationPlan;
-    try { plan = snapshotRelayPlan(relayService.planRelayOperation(windowId, msg)); }
-    catch {
-      hooks.sendToNapplet(windowId, { type: 'relay.closed', subId, reason: 'invalid relay destination' } as NappletMessage);
-      return;
-    }
     const subKey = `${windowId}:${subId}`;
-    let opened: object | undefined;
-    void authorizeRelay(context, windowId, 'relay.subscribe', plan, (signal) => {
-      if (signal.aborted || !current()) return;
-      const { entry, isActive, send } = openSubscriptionEntry(context, windowId, subKey, filters, signal, current);
-      opened = entry;
-      const seenIds = new Set<string>();
-      const deliver = (event: NostrEvent, relayHints?: string[]): void => {
-        if (!isActive() || seenIds.has(event.id)) return;
-        seenIds.add(event.id);
-        sendRelayEvent(hooks, windowId, subId, createRelayEventResultWithHints(event, relayHints));
-      };
-      for (const bufferedEvent of eventBuffer.getBufferedEvents()) {
-        if (matchesAnyFilter(bufferedEvent, filters)) deliver(bufferedEvent);
+    // A close, a newer subscribe with this subId, or a replaced source cancels a pending async plan.
+    const token = {};
+    context.pendingPlans.set(subKey, token);
+    const settle = (): boolean => {
+      if (context.pendingPlans.get(subKey) !== token) return false;
+      context.pendingPlans.delete(subKey);
+      return current();
+    };
+    withRelayPlan(relayService, windowId, msg, (planned) => {
+      if (!settle()) return;
+      let plan: RelayOperationPlan;
+      try { plan = snapshotRelayPlan(planned); }
+      catch {
+        hooks.sendToNapplet(windowId, { type: 'relay.closed', subId, reason: 'invalid relay destination' } as NappletMessage);
+        return;
       }
-      relayService.executeRelayOperation(windowId, msg, plan, signal, send);
-      retireOnAbort(context, signal, windowId, subId, entry);
-      if (!isActive()) closeRelayBackends(context, windowId, subId, subKey);
-    }, m.relay).catch((error: unknown) => closeFailedSubscription(context, windowId, subId, opened, error, current));
+      subscribeWithService(context, windowId, msg, m, relayService, plan, current);
+    }, (error, deferred) => {
+      if (!settle()) return;
+      const reason = deferred ? relayPlanFailureReason(error) : 'invalid relay destination';
+      hooks.sendToNapplet(windowId, { type: 'relay.closed', subId, reason } as NappletMessage);
+    });
     return;
   }
 
@@ -181,6 +208,40 @@ function handleRelaySubscribe(
     deliverFromRuntimeBackends(context, subId, subKey, filters, isShellKind, deliver, send, isActive, plan.relayUrls);
     retireOnAbort(context, signal, windowId, subId, entry);
   }, m.relay).catch((error: unknown) => closeFailedSubscription(context, windowId, subId, opened, error, current));
+}
+
+/** Authorize an already planned subscribe and hand it to the relay service. */
+function subscribeWithService(
+  context: RelayHandlerContext,
+  windowId: string,
+  msg: NappletMessage,
+  m: RuntimeRelayMessage,
+  relayService: RelayPlanningServiceHandler,
+  plan: RelayOperationPlan,
+  current: () => boolean,
+): void {
+  const { eventBuffer, hooks } = context;
+  const subId = m.subId ?? '';
+  const filters = m.filters ?? [];
+  const subKey = `${windowId}:${subId}`;
+  let opened: object | undefined;
+  void authorizeRelay(context, windowId, 'relay.subscribe', plan, (signal) => {
+    if (signal.aborted || !current()) return;
+    const { entry, isActive, send } = openSubscriptionEntry(context, windowId, subKey, filters, signal, current);
+    opened = entry;
+    const seenIds = new Set<string>();
+    const deliver = (event: NostrEvent, relayHints?: string[]): void => {
+      if (!isActive() || seenIds.has(event.id)) return;
+      seenIds.add(event.id);
+      sendRelayEvent(hooks, windowId, subId, createRelayEventResultWithHints(event, relayHints));
+    };
+    for (const bufferedEvent of eventBuffer.getBufferedEvents()) {
+      if (matchesAnyFilter(bufferedEvent, filters)) deliver(bufferedEvent);
+    }
+    relayService.executeRelayOperation(windowId, msg, plan, signal, send);
+    retireOnAbort(context, signal, windowId, subId, entry);
+    if (!isActive()) closeRelayBackends(context, windowId, subId, subKey);
+}, m.relay).catch((error: unknown) => closeFailedSubscription(context, windowId, subId, opened, error, current));
 }
 
 /** Register one approved subscription and gate its delivery on that registration. */
@@ -309,7 +370,7 @@ export function revokeRelaySubscriptions(context: RelayLifecycleContext, windowI
 }
 
 function handleRelayClose(
-  context: RelayHandlerContext,
+  context: RelayHandlerState,
   windowId: string,
   msg: NappletMessage,
   m: RuntimeRelayMessage,
@@ -319,6 +380,7 @@ function handleRelayClose(
   if (!subId) return;
   const subKey = `${windowId}:${subId}`;
   subscriptions.delete(subKey);
+  context.pendingPlans.delete(subKey);
 
   const relayService = relayServiceFrom(context);
   if (relayService) relayService.handleMessage(windowId, msg, () => {});
@@ -331,7 +393,7 @@ function handleRelayPublish(
   windowId: string,
   m: RuntimeRelayMessage,
 ): void {
-  const { hooks, replayDetector } = context;
+  const { hooks } = context;
   const eventTemplate = m.event;
   const id = m.id ?? '';
   if (!eventTemplate || typeof eventTemplate !== 'object') {
@@ -340,17 +402,7 @@ function handleRelayPublish(
   }
 
   const relayService = relayServiceFrom(context);
-  let plan: RelayOperationPlan;
-  try {
-    if (relayService) {
-      if (!isRelayPlanningServiceHandler(relayService)) throw new Error('legacy relay service');
-      plan = relayService.planRelayOperation(windowId, { type: 'relay.publish', id, event: eventTemplate } as NappletMessage);
-    } else {
-      const pool = hooks.relayPool;
-      if (!pool?.publishToRelays) throw new Error('legacy relay adapter');
-      plan = Object.freeze({ operation: 'publish', relayUrls: Object.freeze([...new Set(pool.selectRelayTier([]))]), localOnly: false });
-    }
-  } catch {
+  const refuseLegacy = (): void => {
     if (relayService && !legacyRelayServiceWarnings.has(relayService)) {
       legacyRelayServiceWarnings.add(relayService);
       console.warn('FW-RELAY-SERVICE-LEGACY-001: relay service must implement planRelayOperation and executeRelayOperation; legacy service was denied (warns once per service instance).');
@@ -359,9 +411,30 @@ function handleRelayPublish(
       console.warn('FW-RELAY-ADAPTER-LEGACY-001: relay adapter must implement subscribeToRelays/publishToRelays; legacy adapter was denied (warns once per adapter instance).');
     }
     sendRelayPublishResult(hooks, windowId, id, false, undefined, 'relay operation requires explicit planned execution');
+  };
+  const run = (plan: RelayOperationPlan): void => publishWithPlan(context, windowId, id, eventTemplate, plan);
+  if (relayService && isRelayPlanningServiceHandler(relayService)) {
+    withRelayPlan(relayService, windowId, { type: 'relay.publish', id, event: eventTemplate } as NappletMessage, run,
+      (error, deferred) => (deferred ? sendRelayPublishResult(hooks, windowId, id, false, undefined, relayPlanFailureReason(error)) : refuseLegacy()));
     return;
   }
+  const pool = hooks.relayPool;
+  if (relayService || !pool?.publishToRelays) {
+    refuseLegacy();
+    return;
+  }
+  run(Object.freeze({ operation: 'publish', relayUrls: Object.freeze([...new Set(pool.selectRelayTier([]))]), localOnly: false }));
+}
 
+/** Sign, authorize and publish once the destination plan is known. */
+function publishWithPlan(
+  context: RelayHandlerContext,
+  windowId: string,
+  id: string,
+  eventTemplate: EventTemplate | NostrEvent,
+  plan: RelayOperationPlan,
+): void {
+  const { hooks, replayDetector } = context;
   const signer = hooks.auth.getSigner(windowId);
   const signEvent = signer?.signEvent?.bind(signer);
   if (!signEvent) {
@@ -546,22 +619,35 @@ function publishEncrypted(
   peSigner: Signer,
   replyPe: (ok: boolean, extra?: Record<string, unknown>) => void,
 ): void {
-  let plan: RelayOperationPlan;
-  try {
-    const relayService = relayServiceFrom(context);
-    if (relayService) {
-      if (!isRelayPlanningServiceHandler(relayService)) throw new Error('legacy relay service');
-      plan = relayService.planRelayOperation(windowId,
-        { type: 'relay.publishEncrypted', id, event: eventTemplate, recipient, encryption } as NappletMessage);
-    } else {
-      const pool = context.hooks.relayPool;
-      if (!pool?.publishToRelays) throw new Error('legacy relay adapter');
-      plan = Object.freeze({ operation: 'publishEncrypted', relayUrls: Object.freeze([...new Set(pool.selectRelayTier([]))]), localOnly: false });
-    }
-  } catch {
-    replyPe(false, { error: 'relay operation requires explicit planned execution' });
+  const refuse = (): void => replyPe(false, { error: 'relay operation requires explicit planned execution' });
+  const run = (plan: RelayOperationPlan): void => encryptAndPublish(context, windowId, id, recipient, encryption, eventTemplate, peSigner, replyPe, plan);
+  const relayService = relayServiceFrom(context);
+  if (relayService && isRelayPlanningServiceHandler(relayService)) {
+    withRelayPlan(relayService, windowId,
+      { type: 'relay.publishEncrypted', id, event: eventTemplate, recipient, encryption } as NappletMessage, run,
+      (error, deferred) => (deferred ? replyPe(false, { error: relayPlanFailureReason(error) }) : refuse()));
     return;
   }
+  const pool = context.hooks.relayPool;
+  if (relayService || !pool?.publishToRelays) {
+    refuse();
+    return;
+  }
+  run(Object.freeze({ operation: 'publishEncrypted', relayUrls: Object.freeze([...new Set(pool.selectRelayTier([]))]), localOnly: false }));
+}
+
+/** Encrypt, sign, authorize and publish once the destination plan is known. */
+function encryptAndPublish(
+  context: RelayHandlerContext,
+  windowId: string,
+  id: string,
+  recipient: string,
+  encryption: 'nip04' | 'nip44',
+  eventTemplate: EventTemplate,
+  peSigner: Signer,
+  replyPe: (ok: boolean, extra?: Record<string, unknown>) => void,
+  plan: RelayOperationPlan,
+): void {
   void authorizeRelay(context, windowId, 'relay.publishEncrypted', plan, async (signal): Promise<void> => {
     try {
       if (signal.aborted) return;
@@ -606,7 +692,22 @@ function handleRelayQuery(context: RelayHandlerContext, windowId: string, input:
     return;
   }
   const filters = message.filters ?? [];
-  let service = relayServiceFrom(context);
+  const candidate = relayServiceFrom(context);
+  if (!isShellKindQuery(filters) && isRelayPlanningServiceHandler(candidate)
+    && typeof candidate.planRelayOperationAsync === 'function') {
+    withRelayPlan(candidate, windowId, message, (planned) => {
+      if (!current()) return;
+      let plan: RelayOperationPlan;
+      try { plan = snapshotRelayPlan({ ...planned, operation: 'query' }); }
+      catch (error) {
+        respond({ error: error instanceof Error ? error.message : 'invalid relay destination' });
+        return;
+      }
+      runRelayQuery(context, windowId, message, plan, candidate, current, respond);
+    }, (error) => respond({ error: relayPlanFailureReason(error) }));
+    return;
+  }
+  let service = candidate;
   let plan: RelayOperationPlan;
   try {
     if (isShellKindQuery(filters)) {
@@ -642,100 +743,5 @@ function handleRelayQuery(context: RelayHandlerContext, windowId: string, input:
     respond({ error: error instanceof Error ? error.message : 'invalid relay destination' });
     return;
   }
-  const plannedService = isRelayPlanningServiceHandler(service) ? service : undefined;
-  void authorizeRelay(context, windowId, 'relay.query', plan, (signal) =>
-    collectRelayQuery(context, windowId, message, plan, plannedService, signal, current, respond), message.relay,
-  ).catch((error: unknown) => respond({ error: relayFailureReason(error, 'relay query failed') }));
-}
-
-/** Keep the one query authorization alive until all reads finish or abort. */
-function collectRelayQuery(
-  context: RelayHandlerContext, windowId: string, message: RuntimeRelayMessage,
-  plan: RelayOperationPlan, service: ReturnType<typeof relayServiceFrom>, signal: ApprovalSignal,
-  current: () => boolean, respond: (result: { events: RelayEventResult[] } | { error: string }) => void,
-): Promise<void> {
-  const filters = message.filters ?? [];
-  const events: RelayEventResult[] = [];
-  const seen = new Set<string>();
-  const active = (): boolean => !signal.aborted && current() && context.canReadRelay(windowId);
-  const collect = (result: RelayEventResult): void => {
-    if (!active() || seen.has(result.event.id)) return;
-    seen.add(result.event.id);
-    events.push(result);
-  };
-  for (const event of context.eventBuffer.getBufferedEvents()) {
-    if (matchesAnyFilter(event, filters)) collect(createRelayEventResult(event));
-  }
-  if (isShellKindQuery(filters)) {
-    if (active()) respond({ events });
-    return Promise.resolve();
-  }
-  return new Promise<void>((resolve) => {
-    const subId = `__query__:${message.id ?? ''}:${context.hooks.crypto.randomUUID()}`;
-    const cacheService = service && !context.serviceRegistry['relay'] ? context.serviceRegistry['cache'] : undefined;
-    const cache = !service && context.hooks.cache?.isAvailable() ? context.hooks.cache : undefined;
-    let remaining = 1 + (cacheService || cache ? 1 : 0);
-    let settled = false;
-    let subscription: { unsubscribe(): void } | undefined;
-    let timer: unknown;
-    const close = (): void => {
-      const closeMessage = { type: 'relay.close', subId } as NappletMessage;
-      for (const backend of new Set([service, cacheService])) {
-        try { backend?.handleMessage(windowId, closeMessage, () => {}); }
-        catch { /* Every backend must still get its cleanup. */ }
-      }
-      try { subscription?.unsubscribe(); } catch { /* Transport cleanup cannot prevent settlement. */ }
-    };
-    const finish = (error?: string): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal.removeEventListener('abort', abort);
-      try { close(); } finally {
-        if (error) respond({ error });
-        else if (active()) respond({ events });
-        resolve();
-      }
-    };
-    const abort = (): void => finish('relay authorization cancelled');
-    const completed = (): void => { if (--remaining === 0) finish(); };
-    const collector = (): ((response: NappletMessage) => void) => {
-      let ended = false;
-      return (response) => {
-        if (settled || ended || !active()) return;
-        const result = relayEventResultFromCarrier(response as RuntimeRelayMessage);
-        if (response.type === 'relay.event' && result) collect(result);
-        else if (response.type === 'relay.eose' || response.type === 'relay.closed') {
-          ended = true;
-          if (response.type === 'relay.closed') finish('relay query closed');
-          else completed();
-        }
-      };
-    };
-    signal.addEventListener('abort', abort, { once: true });
-    if (!active()) { abort(); return; }
-    timer = setTimeout(() => finish(), 15_000);
-    try {
-      if (isRelayPlanningServiceHandler(service)) {
-        const subscribe = { ...message, type: 'relay.subscribe', subId, filters } as NappletMessage;
-        service.executeRelayOperation(windowId, subscribe, plan, signal, collector());
-        if (!settled) cacheService?.handleMessage(windowId, subscribe, collector());
-      } else {
-        if (cache) void cache.query(filters).then((cached) => {
-          if (!settled) for (const event of cached) collect(createRelayEventResult(event));
-        }).catch(() => {}).finally(completed);
-        const pool = context.hooks.relayPool;
-        if (!pool?.isAvailable()) { completed(); return; }
-        const receive = collector();
-        subscription = pool.subscribeToRelays!([...plan.relayUrls], filters, (item) => {
-          if (settled || !active()) return;
-          receive(item === 'EOSE' ? { type: 'relay.eose' } : {
-            type: 'relay.event', result: createRelayEventResultWithHints(item, [...plan.relayUrls]),
-          } as NappletMessage);
-          if (item !== 'EOSE') { try { cache?.store(item); } catch { /* Cache writes are best-effort. */ } }
-        });
-        if (settled) subscription.unsubscribe();
-      }
-    } catch { finish('relay query failed'); }
-  });
+  runRelayQuery(context, windowId, message, plan, isRelayPlanningServiceHandler(service) ? service : undefined, current, respond);
 }

@@ -29,6 +29,10 @@ export interface RuntimeWorkerSetupContext {
   releaseDeferred(windowId: string): Promise<number>;
   /** The effective timing policy. */
   readonly policy: RuntimeWorkerPolicy;
+  /** A port the host handed over with `bridge.attachMediaPort('runtime', name, port)`, such as an `AudioWorkletNode.port`. */
+  mediaPort(name: string): MessagePort | undefined;
+  /** Called for every media port handed over, including ones that arrived earlier. Returns an unsubscribe. */
+  onMediaPort(listener: (name: string, port: MessagePort) => void): () => void;
 }
 
 /** The worker-native parts a setup module returns. Every member is optional. */

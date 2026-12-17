@@ -15,6 +15,7 @@
  */
 import { test } from '@playwright/test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const MODULES = (process.env.BENCH_MODULES ?? '8,16,32,64,96,128').split(',').map(Number);
@@ -33,6 +34,7 @@ const percentile = (sorted: number[], p: number): number => sorted.length ? sort
 const median = (values: number[]): number => percentile([...values].sort((a, b) => a - b), 0.5);
 
 test('runtime placement sweep', async ({ browser }) => {
+  test.skip(process.env.BENCH_SCENARIO === 'relay', 'BENCH_SCENARIO=relay runs the relay sweep only');
   const samples: Sample[] = [];
   for (const modules of MODULES) {
     for (const placement of ['main', 'worker'] as const) {
@@ -89,5 +91,102 @@ test('runtime placement sweep', async ({ browser }) => {
   fs.mkdirSync('test-results', { recursive: true });
   fs.writeFileSync(path.join('test-results', 'runtime-placement-bench.json'), JSON.stringify({ meta, samples, rows }, null, 2));
   fs.writeFileSync(path.join('test-results', 'runtime-placement-bench.md'), `${JSON.stringify(meta)}\n\n${table}\n`);
+  console.log(`\n${table}`);
+});
+
+/**
+ * Relay-heavy scenario (kehto/web#568, phase 2): `BENCH_SCENARIO=relay`.
+ * Each napplet holds one firehose subscription (the harness relay broadcasts
+ * kind-1 `#t: fire` events at BENCH_FIREHOSE_HZ, only during the measured
+ * window) and runs subscribe probes (`{ ids: [probe] }`, time to EOSE on the
+ * napplet's clock) at BENCH_PROBE_HZ. Arms:
+ *   - main/main: runtime and relay pool on the main thread (reference);
+ *   - phase 1: runtime worker, relay pool on the main thread via the link;
+ *   - runtime: relay service inside the runtime worker (setup module);
+ *   - phase 2: relay service in its own worker (`servicePlacement`).
+ * Results go to test-results/runtime-placement-relay-bench.{json,md}.
+ */
+const RELAY_ARMS = [
+  { label: 'main thread (reference)', placement: 'main', relay: 'main' },
+  { label: 'phase 1: runtime worker, relay pool on main', placement: 'worker', relay: 'main' },
+  { label: 'relay service in runtime worker', placement: 'worker', relay: 'runtime' },
+  { label: 'phase 2: relay service in own worker', placement: 'worker', relay: 'worker' },
+] as const;
+const RELAY_MODULES = (process.env.BENCH_MODULES ?? '8,32,64').split(',').map(Number);
+const FIREHOSE_HZ = Number(process.env.BENCH_FIREHOSE_HZ ?? 50);
+const PROBE_HZ = Number(process.env.BENCH_PROBE_HZ ?? 20);
+const PROBE_ID = 'f'.repeat(64);
+
+interface RelaySample {
+  arm: string; modules: number; run: number; mainBusyPct: number; workerBusyPct: number | null; serviceBusyPct: number | null;
+  p50: number; p99: number; probeDelivery: number; firehoseDelivery: number;
+}
+
+test('relay placement sweep', async ({ browser, baseURL }) => {
+  test.skip(process.env.BENCH_SCENARIO !== 'relay', 'set BENCH_SCENARIO=relay');
+  const control = (query: string) => fetch(`${baseURL}/relay-control?${query}`).then((r) => r.json() as Promise<{ firehoseSent: number }>);
+  const samples: RelaySample[] = [];
+  for (const modules of RELAY_MODULES) {
+    for (const arm of RELAY_ARMS) {
+      for (let run = 1; run <= RUNS; run++) {
+        await control('firehoseHz=0&reset=1');
+        const page = await browser.newPage();
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Performance.enable', { timeDomain: 'timeTicks' });
+        const results: Array<{ probes: number; answered: number; rtts: number[]; fire: number }> = [];
+        page.on('console', (message) => {
+          if (message.text().startsWith('KEHTO_RELAY_BENCH ')) results.push(JSON.parse(message.text().slice(18)));
+        });
+        await page.goto(`/placement.html?placement=${arm.placement}&relay=${arm.relay}`);
+        await page.waitForFunction((p) => document.getElementById('status')?.textContent === `ready:${p}`, arm.placement);
+        await page.evaluate(([n, load]) => window.__placement__.loadRelayBench(n, load),
+          [modules, { mode: 'bench', probeId: PROBE_ID, probeHz: PROBE_HZ, warmupMs: WARMUP_MS, durationMs: DURATION_MS }] as const);
+        await page.waitForTimeout(WARMUP_MS);
+        await control(`firehoseHz=${FIREHOSE_HZ}`);
+        const metric = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]));
+        const snapshot = () => page.evaluate(async () => ({ worker: await window.__placement__.workerStats(), services: await window.__placement__.serviceStats() }));
+        const [m0, s0] = [await metric(), await snapshot()];
+        await page.waitForTimeout(DURATION_MS - 200);
+        const [m1, s1] = [await metric(), await snapshot()];
+        const { firehoseSent } = await control('firehoseHz=0');
+        const deadline = Date.now() + 15000;
+        while (results.length < modules && Date.now() < deadline) await page.waitForTimeout(100);
+        const busy = (a?: { busyMs: number; uptimeMs: number } | null, b?: { busyMs: number; uptimeMs: number } | null) =>
+          (a && b ? 100 * (b.busyMs - a.busyMs) / (b.uptimeMs - a.uptimeMs) : null);
+        const rtts = results.flatMap((r) => r.rtts).sort((a, b) => a - b);
+        const probes = results.reduce((sum, r) => sum + r.probes, 0);
+        samples.push({
+          arm: arm.label, modules, run,
+          mainBusyPct: 100 * (m1.TaskDuration - m0.TaskDuration) / (m1.Timestamp - m0.Timestamp),
+          workerBusyPct: busy(s0.worker, s1.worker),
+          serviceBusyPct: busy(s0.services.relay, s1.services.relay),
+          p50: percentile(rtts, 0.5), p99: percentile(rtts, 0.99),
+          probeDelivery: probes ? results.reduce((sum, r) => sum + r.answered, 0) / probes : 0,
+          firehoseDelivery: firehoseSent ? results.reduce((sum, r) => sum + r.fire, 0) / firehoseSent : 0,
+        });
+        console.log(JSON.stringify(samples.at(-1)));
+        await page.close();
+      }
+    }
+  }
+  const rows = RELAY_MODULES.flatMap((modules) => RELAY_ARMS.map((arm) => {
+    const set = samples.filter((s) => s.modules === modules && s.arm === arm.label);
+    const pick = (key: keyof RelaySample) => median(set.map((s) => (s[key] === null ? Number.NaN : Number(s[key]))));
+    return { modules, arm: arm.label, main: pick('mainBusyPct'), worker: pick('workerBusyPct'), service: pick('serviceBusyPct'),
+      p50: pick('p50'), p99: pick('p99'), probe: pick('probeDelivery'), fire: pick('firehoseDelivery') };
+  }));
+  const f = (n: number, d = 1) => (Number.isFinite(n) ? n.toFixed(d) : '—');
+  const table = [
+    '| Modules | Placement | Main thread busy % | Runtime worker busy % | Relay worker busy % | Relay RTT p50 (ms) | Relay RTT p99 (ms) | Probes answered | Firehose delivered |',
+    '|---:|---|---:|---:|---:|---:|---:|---:|---:|',
+    ...rows.map((r) => `| ${r.modules} | ${r.arm} | ${f(r.main)} | ${f(r.worker)} | ${f(r.service)} | ${f(r.p50, 2)} | ${f(r.p99, 2)} | ${f(100 * r.probe)}% | ${f(100 * r.fire)}% |`),
+  ].join('\n');
+  const meta = {
+    browser: browser.version(), runs: RUNS, firehoseHz: FIREHOSE_HZ, probeHz: PROBE_HZ, durationMs: DURATION_MS, warmupMs: WARMUP_MS,
+    headless: process.env.BENCH_HEADED !== '1', machine: `${os.cpus()[0]?.model ?? 'unknown'} (${os.cpus().length} cores), ${os.platform()} ${os.arch()}, ${Math.round(os.totalmem() / 2 ** 30)} GiB`,
+  };
+  fs.mkdirSync('test-results', { recursive: true });
+  fs.writeFileSync(path.join('test-results', 'runtime-placement-relay-bench.json'), JSON.stringify({ meta, samples, rows }, null, 2));
+  fs.writeFileSync(path.join('test-results', 'runtime-placement-relay-bench.md'), `${JSON.stringify(meta)}\n\n${table}\n`);
   console.log(`\n${table}`);
 });

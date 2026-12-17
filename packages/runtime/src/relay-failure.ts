@@ -27,6 +27,24 @@ export const RELAY_APPROVAL_UNAVAILABLE = 'approval unavailable';
 /** Host approval conditions; NAP-RELAY napplet/naps#2 @ 9f30b350 error strings are free text. */
 const RELAY_HOST_REASONS: ReadonlySet<string> = new Set([RELAY_APPROVAL_CAPACITY, RELAY_APPROVAL_BUSY, RELAY_APPROVAL_UNAVAILABLE]);
 
+/** An asynchronous relay planner failed or went away (kehto/web#568): a transport condition, not a denial. */
+export const RELAY_SERVICE_UNAVAILABLE = 'relay service unavailable';
+
+/**
+ * Pick the wire reason for a rejected asynchronous relay plan.
+ *
+ * @param error - The planner's rejection.
+ * @returns `invalid relay destination` or `too many relays` when the planner said so, otherwise `relay service unavailable`.
+ * @example
+ * ```ts
+ * relayPlanFailureReason(new Error('link closed')); // 'relay service unavailable'
+ * ```
+ */
+export function relayPlanFailureReason(error: unknown): string {
+  if (error instanceof Error && (error.message === 'invalid relay destination' || error.message === RELAY_TOO_MANY_RELAYS)) return error.message;
+  return RELAY_SERVICE_UNAVAILABLE;
+}
+
 /** A relay transport failure raised while an approved operation ran. */
 class RelayTransportFailure {
   constructor(readonly cause: unknown) {}

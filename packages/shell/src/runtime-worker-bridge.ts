@@ -7,7 +7,7 @@
 import type { ConsentRequest } from '@kehto/runtime';
 import type { NappletMessage } from '@napplet/core';
 import type { Theme } from '@napplet/nap/theme/types';
-import { mainOnlyHooks, type RuntimeWorkerOptions } from './runtime-worker-host.js';
+import { mainOnlyHooks, type PlacedServices, type RuntimeWorkerOptions } from './runtime-worker-host.js';
 import { createWorkerTransport } from './runtime-worker-transport.js';
 import type { ShellBridge } from './shell-bridge.js';
 import type { ShellAdapter } from './types.js';
@@ -44,9 +44,9 @@ function assertWorkerPlaceable(hooks: ShellAdapter, options: RuntimeWorkerOption
  * const bridge = createShellBridge(hooks, { experimental: { runtimePlacement: 'worker' } });
  * ```
  */
-export function createWorkerShellBridge(hooks: ShellAdapter, options: RuntimeWorkerOptions): ShellBridge {
+export function createWorkerShellBridge(hooks: ShellAdapter, options: RuntimeWorkerOptions, placed?: PlacedServices): ShellBridge {
   assertWorkerPlaceable(hooks, options);
-  const transport = createWorkerTransport(hooks, options);
+  const transport = createWorkerTransport(hooks, options, placed);
   const { host } = transport;
 
   return {
@@ -76,5 +76,7 @@ export function createWorkerShellBridge(hooks: ShellAdapter, options: RuntimeWor
     runtimePlacement: 'worker',
     syncHostState: () => host.syncHostState(),
     getRuntimeWorkerStats: () => host.stats(),
+    getServiceWorkerStats: () => host.serviceStats(),
+    attachMediaPort: (target, name, port) => host.attachMediaPort(target, name, port),
   };
 }
