@@ -1,5 +1,14 @@
 # @test/harness
 
+## 0.0.52
+
+### Patch Changes
+
+- Updated dependencies [5d9dc7e]
+- Updated dependencies [ffec463]
+  - @kehto/shell@0.40.0
+  - @kehto/services@0.36.2
+
 ## 0.0.51
 
 ### Patch Changes

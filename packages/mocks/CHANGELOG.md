@@ -1,5 +1,12 @@
 # @kehto/mocks
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [ffec463]
+  - @kehto/runtime@0.33.0
+
 ## 0.3.0
 
 ### Minor Changes
