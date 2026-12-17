@@ -302,7 +302,127 @@ const bridge = createShellBridge(adapter, {
   `script-src`) to allow that URL.
 - **Benchmark.** `pnpm build && pnpm bench:runtime-placement` runs a
   full-Chromium sweep of synthetic NAP-INC echo pairs in both placements and
-  writes `test-results/runtime-placement-bench.md`.
+  writes `test-results/runtime-placement-bench.md`. It also runs a relay-heavy
+  scenario that compares a relay service on the main thread, in the runtime
+  worker, and in its own worker (`test-results/runtime-placement-relay-bench.md`).
+
+### Service placement (experimental)
+
+With the runtime in a worker, a service can run in its own dedicated worker
+([kehto/web#568](https://github.com/kehto/web/issues/568), phase 2). This is a
+plain `Worker`, not a browser `ServiceWorker`.
+
+```ts
+const bridge = createShellBridge(adapter, {
+  experimental: {
+    runtimePlacement: 'worker',
+    servicePlacement: { relay: 'worker' }, // default: 'runtime'
+    serviceWorkers: { relay: { module: new URL('/relay-service.js', location.href).href } },
+    runtimeWorker: {
+      policy: { serviceStartTimeoutMs: 10_000, servicePlanTimeoutMs: 10_000, maxPendingServiceRequests: 4_096 },
+      onServiceWorkerFailed: ({ name, detail }) => console.warn(name, detail),
+    },
+  },
+});
+```
+
+```mermaid
+flowchart LR
+  subgraph Main["Main thread: frame host"]
+    FH[frames, hello, NIP-5D checks]
+    SH[service worker control<br/>start, host calls, media ports, stats]
+  end
+  subgraph RW["Runtime worker"]
+    P[napplet ports]
+    R[createRuntime: routing, ACL,<br/>relay authorization, signing]
+    F[forwarding service 'relay']
+  end
+  subgraph SW["Service worker 'relay'"]
+    S[relay service<br/>plan + execute]
+    WS[(WebSockets)]
+  end
+  N[napplet] <-- NAP over its port --> P
+  P --> R --> F
+  F <-- "dedicated ordered link<br/>(MessageChannel)" --> S
+  S <--> WS
+  SH -- "init + link end" --> S
+  SH -- "link end in init" --> RW
+```
+
+- **`'runtime'`** (default) keeps phase 1 behaviour: a `ShellAdapter.services`
+  entry is proxied back to the main thread; a setup-module service runs in the
+  runtime worker.
+- **`'worker'`** needs `runtimePlacement: 'worker'` and a `serviceWorkers[name]`
+  entry: a `module` that the default `@kehto/shell/service-worker.js` imports
+  (it exports `setupServiceWorker(context)` returning `{ service }`), or your own
+  bundled worker (`url` / `createWorker`) that calls
+  `startServiceWorker(dedicatedWorkerScope(), setup)`.
+- **Fail closed.** An unknown placement value, `'worker'` without a worker
+  runtime, a missing module, or a name that is also in `ShellAdapter.services`
+  throws (`KEHTO_SERVICE_PLACEMENT_INVALID`, `KEHTO_SERVICE_PLACEMENT_REQUIRES_WORKER`,
+  `KEHTO_SERVICE_WORKER_MODULE_MISSING`, `KEHTO_SERVICE_PLACEMENT_CONFLICT`).
+  A service worker that doesn't start within `serviceStartTimeoutMs` stops the
+  runtime worker from starting (`KEHTO_SERVICE_WORKER_FAILED`).
+- **Forwarding.** The main thread starts each service worker and hands one end
+  of a dedicated `MessageChannel` to it and the other to the runtime worker. The
+  runtime worker's forwarding service passes `(windowId, message)` with a
+  correlation id per request, and replies leave through the runtime worker,
+  which owns the napplet ports. `onPermissionDenied`, `onPermissionRevoked`,
+  `onCapabilityRevoked` and window destroy travel in order on the same link, so
+  a revoke reaches the service after the requests sent before it, and a reply
+  that arrives after the window is destroyed is dropped.
+- **Relay.** The relay service plans and executes in its own worker, next to
+  the pool that owns the WebSockets, so filter-specific `selectRelayTier` and the
+  explicit `relay` hint bypass work there. The runtime worker awaits the plan
+  (`planRelayOperationAsync`, at most `servicePlanTimeoutMs`) and keeps relay
+  authorization and signing.
+- **Failure is not denial.** If a service worker fails, open relay
+  subscriptions get `relay.closed` with `relay service unavailable`, pending
+  publishes and queries fail with the same error, and napplets stay bound.
+  `onServiceWorkerFailed` (or a `KEHTO_SERVICE_WORKER_FAILED` warning) reports it.
+- **Service context in a service worker.** `resolveDTag` and `listWindowIds`
+  read windows the runtime worker reported; `sendToEligibleNapplet` is checked
+  again in the runtime worker. `hasCapability` returns `false` and warns
+  `KEHTO_SERVICE_WORKER_CAPABILITY_UNAVAILABLE` once, because the ACL lives in
+  the runtime worker. `authorizeOperation` is not offered.
+- **Reply routes** are bounded by `maxPendingServiceRequests`; past it the
+  oldest route replies through its window's latest route
+  (`KEHTO_SERVICE_WORKER_ROUTES_EVICTED`, warned once).
+- **Media ports.** `bridge.attachMediaPort(target, name, port)` transfers a port,
+  such as an `AudioWorkletNode.port`, to the runtime worker (`'runtime'`) or a
+  worker-placed service. The setup or service module reads it with
+  `context.mediaPort(name)` or `context.onMediaPort(listener)`, so audio blocks
+  go napplet → worker → AudioWorklet without touching the main thread. No wire
+  message is involved.
+- **Stats.** `bridge.getServiceWorkerStats()` reports each service worker's busy
+  time.
+- **Packaging and CSP.** The service worker ships as
+  `@kehto/shell/service-worker.js`; the host page CSP needs `worker-src` for it.
+
+```mermaid
+sequenceDiagram
+  participant N as napplet
+  participant RW as runtime worker
+  participant SW as relay service worker
+  participant R as relay (WebSocket)
+  N->>RW: relay.subscribe {subId, filters}
+  RW->>SW: plan {id, windowId, message}
+  SW->>SW: selectRelayTier(filters) or relay hint
+  SW-->>RW: plan-result {relayUrls}
+  RW->>RW: authorize relay.subscribe (firewall)
+  RW->>SW: exec {id, windowId, message, plan}
+  SW->>R: REQ
+  R-->>SW: EVENT, EOSE
+  SW-->>RW: reply {id, relay.event / relay.eose}
+  RW->>N: relay.event, relay.eose (via its port)
+  N->>RW: relay.close
+  RW->>SW: message relay.close (same link, in order)
+  SW->>R: CLOSE
+  Note over RW,SW: revoke: revoked / destroyed follow in order;<br/>late replies for the window are dropped
+  alt service worker fails
+    RW->>N: relay.closed {reason: "relay service unavailable"}
+  end
+```
 
 ## Embedding URL and realm locks
 
