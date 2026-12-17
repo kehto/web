@@ -146,6 +146,7 @@ export default defineConfig({
       input: {
         main: path.resolve(__dirname, 'index.html'),
         gamepad: path.resolve(__dirname, 'gamepad.html'),
+        placement: path.resolve(__dirname, 'placement.html'),
       },
     },
   },

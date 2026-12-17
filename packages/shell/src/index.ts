@@ -2,7 +2,17 @@
 // Factory function — main entry point
 export { createShellBridge, MAX_DEFERRED_MESSAGES, NAPPLET_HELLO } from './shell-bridge.js';
 export { denyNappletControllerAccess } from './gamepad-policy.js';
-export type { ShellBridge } from './shell-bridge.js';
+export type { ShellBridge, ShellBridgeOptions, ShellBridgeExperimentalOptions, RuntimeWorkerStats } from './shell-bridge.js';
+export {
+  DEFAULT_RUNTIME_WORKER_POLICY,
+  RUNTIME_WORKER_POLICY_CEILINGS,
+  resolveRuntimeWorkerPolicy,
+} from './runtime-link.js';
+export type { LinkEndpoint, RuntimePlacement, RuntimeWorkerPolicy } from './runtime-link.js';
+export type { RuntimeWorkerHandle, RuntimeWorkerOptions, RuntimeWorkerPersistFailure } from './runtime-worker-host.js';
+export type { RuntimeWorkerSetup, RuntimeWorkerSetupContext, RuntimeWorkerSetupFunction } from './runtime-worker-setup.js';
+export { RUNTIME_WORKER_OBSERVER_WARNING_ID } from './runtime-worker-bridge.js';
+export { startRuntimeWorker } from './runtime-worker-core.js';
 export type { NappletFrameObservation } from './nip5d-transport.js';
 export {
   injectNappletNamespacePrelude,
@@ -35,7 +45,7 @@ export type { NappletSrcdocOptions } from './napplet-srcdoc.js';
 // Hooks adapter — for advanced integrators who need to customize the adapter
 export { adaptHooks } from './hooks-adapter.js';
 export { randomUUID } from './random-uuid.js';
-export type { BrowserDeps } from './hooks-adapter.js';
+export type { BrowserDeps, StorageLike } from './hooks-adapter.js';
 
 // Protocol types (re-exported from @napplet/core + @kehto/runtime).
 // Phase 24 DRIFT-01: former @napplet/core compatibility shim deleted; legacy

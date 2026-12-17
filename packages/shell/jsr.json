@@ -2,7 +2,10 @@
   "name": "@kehto/shell",
   "version": "0.39.0",
   "license": "MIT",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./runtime-worker.js": "./src/runtime-worker.ts"
+  },
   "imports": {
     "@kehto/acl": "jsr:@kehto/acl@^0.20.8",
     "@kehto/runtime": "jsr:@kehto/runtime@^0.32.0",

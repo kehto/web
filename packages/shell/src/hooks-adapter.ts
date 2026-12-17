@@ -53,12 +53,24 @@ import type { sessionRegistry as SessionRegistryType } from './session-registry.
  * that the runtime cannot access directly.
  */
 export interface BrowserDeps {
-  originRegistry: typeof OriginRegistryType;
+  /** Port delivery. A runtime worker passes its own port table with the same two methods. */
+  originRegistry: Pick<typeof OriginRegistryType, 'postToNapplet' | 'getNappletTarget'>;
   manifestCache: typeof ManifestCacheType;
   aclStore: typeof AclStoreType;
   audioManager: typeof AudioManagerType;
   nappKeyRegistry: typeof SessionRegistryType;
+  /**
+   * Storage behind the runtime's ACL, manifest, state, secret and GUID persistence.
+   * Defaults to `localStorage`. A runtime worker passes an in-memory copy whose
+   * writes the frame host saves in order (kehto/web#568).
+   */
+  storage?: StorageLike;
 }
+
+/** The part of the Web Storage API the runtime's persistence uses. */
+export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
+
+type StorageSource = () => StorageLike;
 
 function createSendToNapplet(originRegistry: BrowserDeps['originRegistry']): SendToNapplet {
   return (windowId, msg) => {
@@ -216,54 +228,54 @@ function createCryptoAdapter(shellHooks: ShellAdapter): CryptoAdapter {
   };
 }
 
-function createAclPersistence(): AclPersistence {
+function createAclPersistence(store: StorageSource): AclPersistence {
   return {
     persist(data: string): void {
-      localStorage.setItem('napplet:acl', data);
+      store().setItem('napplet:acl', data);
     },
     load(): string | null {
-      try { return localStorage.getItem('napplet:acl'); } catch { return null; }
+      try { return store().getItem('napplet:acl'); } catch { return null; }
     },
   };
 }
 
-function createManifestPersistence(): ManifestPersistence {
+function createManifestPersistence(store: StorageSource): ManifestPersistence {
   return {
     persist(data: string): void {
-      try { localStorage.setItem('napplet:manifest-cache', data); } catch { /* best-effort */ }
+      try { store().setItem('napplet:manifest-cache', data); } catch { /* best-effort */ }
     },
     load(): string | null {
-      try { return localStorage.getItem('napplet:manifest-cache'); } catch { return null; }
+      try { return store().getItem('napplet:manifest-cache'); } catch { return null; }
     },
   };
 }
 
-function createStatePersistence(): StatePersistence {
+function createStatePersistence(store: StorageSource): StatePersistence {
   return {
     get(scopedKey: string): string | null {
-      try { return localStorage.getItem(scopedKey); } catch { return null; }
+      try { return store().getItem(scopedKey); } catch { return null; }
     },
     set(scopedKey: string, value: string): boolean {
-      try { localStorage.setItem(scopedKey, value); return true; } catch { return false; }
+      try { store().setItem(scopedKey, value); return true; } catch { return false; }
     },
     remove(scopedKey: string): void {
-      try { localStorage.removeItem(scopedKey); } catch { /* best-effort */ }
+      try { store().removeItem(scopedKey); } catch { /* best-effort */ }
     },
     clear(prefix: string): void {
       try {
         const keysToRemove: string[] = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
+        for (let i = 0; i < store().length; i++) {
+          const key = store().key(i);
           if (key?.startsWith(prefix)) keysToRemove.push(key);
         }
-        for (const key of keysToRemove) localStorage.removeItem(key);
+        for (const key of keysToRemove) store().removeItem(key);
       } catch { /* best-effort */ }
     },
     keys(prefix: string): string[] {
       try {
         const result: string[] = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
+        for (let i = 0; i < store().length; i++) {
+          const key = store().key(i);
           if (key?.startsWith(prefix)) result.push(key);
         }
         return result;
@@ -272,11 +284,11 @@ function createStatePersistence(): StatePersistence {
     calculateBytes(prefix: string, excludeKey?: string): number {
       try {
         let total = 0;
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
+        for (let i = 0; i < store().length; i++) {
+          const key = store().key(i);
           if (!key?.startsWith(prefix)) continue;
           if (excludeKey && key === excludeKey) continue;
-          const value = localStorage.getItem(key) ?? '';
+          const value = store().getItem(key) ?? '';
           total += new TextEncoder().encode(key + value).length;
         }
         return total;
@@ -310,38 +322,38 @@ function createRelayConfigAdapter(shellHooks: ShellAdapter): RelayConfigAdapter 
   };
 }
 
-function createShellSecretPersistence(): ShellSecretPersistence {
+function createShellSecretPersistence(store: StorageSource): ShellSecretPersistence {
   return {
     get(): Uint8Array | null {
       try {
-        const hex = localStorage.getItem('napplet-shell-secret');
+        const hex = store().getItem('napplet-shell-secret');
         if (!hex) return null;
         return hexToBytes(hex);
       } catch { return null; }
     },
     set(secret: Uint8Array): void {
       try {
-        localStorage.setItem('napplet-shell-secret', bytesToHex(secret));
+        store().setItem('napplet-shell-secret', bytesToHex(secret));
       } catch { /* localStorage unavailable */ }
     },
   };
 }
 
-function createGuidPersistence(): GuidPersistence {
+function createGuidPersistence(store: StorageSource): GuidPersistence {
   return {
     get(windowId: string): string | null {
       try {
-        return localStorage.getItem(`napplet-guid:${windowId}`);
+        return store().getItem(`napplet-guid:${windowId}`);
       } catch { return null; }
     },
     set(windowId: string, guid: string): void {
       try {
-        localStorage.setItem(`napplet-guid:${windowId}`, guid);
+        store().setItem(`napplet-guid:${windowId}`, guid);
       } catch { /* localStorage unavailable */ }
     },
     remove(windowId: string): void {
       try {
-        localStorage.removeItem(`napplet-guid:${windowId}`);
+        store().removeItem(`napplet-guid:${windowId}`);
       } catch { /* localStorage unavailable */ }
     },
   };
@@ -380,6 +392,7 @@ function createDmAdapter(shellHooks: ShellAdapter): DmAdapter | undefined {
  */
 export function adaptHooks(shellHooks: ShellAdapter, deps: BrowserDeps): RuntimeAdapter {
   const { originRegistry } = deps;
+  const store: StorageSource = () => deps.storage ?? localStorage;
 
   return {
     permissions: shellHooks.permissions,
@@ -390,14 +403,14 @@ export function adaptHooks(shellHooks: ShellAdapter, deps: BrowserDeps): Runtime
     config: createConfigAdapter(shellHooks),
     hotkeys: createHotkeyAdapter(shellHooks),
     crypto: createCryptoAdapter(shellHooks),
-    aclPersistence: createAclPersistence(),
-    manifestPersistence: createManifestPersistence(),
-    statePersistence: createStatePersistence(),
+    aclPersistence: createAclPersistence(store),
+    manifestPersistence: createManifestPersistence(store),
+    statePersistence: createStatePersistence(store),
     windowManager: createWindowManagerAdapter(shellHooks),
     relayConfig: createRelayConfigAdapter(shellHooks),
     dm: createDmAdapter(shellHooks),
-    shellSecretPersistence: createShellSecretPersistence(),
-    guidPersistence: createGuidPersistence(),
+    shellSecretPersistence: createShellSecretPersistence(store),
+    guidPersistence: createGuidPersistence(store),
     onAclCheck: shellHooks.onAclCheck,
     legacyFirewall: shellHooks.legacyFirewall,
     onFirewallEvent: shellHooks.onFirewallEvent,

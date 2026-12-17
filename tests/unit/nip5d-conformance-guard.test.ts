@@ -274,6 +274,24 @@ describe('NIP-5D conformance static guards', () => {
     expect(policy).toContain('### Nested browsing contexts');
   });
 
+  it('keeps the nested-context checks and explicit close in worker placement (kehto/web#568)', () => {
+    const transport = readRepoFile('packages/shell/src/runtime-worker-transport.ts');
+    const worker = readRepoFile('packages/shell/src/runtime-worker-core.ts');
+    const policy = readRepoFile('docs/policies/NIP-5D-CONFORMANCE.md');
+    // Hello and load reuse the in-thread checks; each activity batch and deferred release re-checks the frame.
+    expect(transport).toContain("else if (hasNestedContext(sourceWindow)) {");
+    expect(transport).toContain('createFrameObserver(observed, revokeNapplet)');
+    expect(transport).toContain("for (const windowId of message.windowIds) if (checkFrame(windowId)) pushFocus(windowId);");
+    expect(transport).toContain("case 'release-check': host.post({ t: 'release-ok', windowId: message.windowId, ok: checkFrame(message.windowId) });");
+    // The port moves before start(), and the main thread never posts NAP messages on it.
+    expect(transport).toContain("host.post({ t: 'bind', windowId, port, registration }, [port]);");
+    expect(transport).not.toMatch(/port\.(postMessage|start)\(/);
+    // NIP-5D: close() is explicit on every teardown path in the worker.
+    expect(worker).toMatch(/function revoke\(state: WorkerState, windowId: string\): void \{[\s\S]*?binding\.port\.close\(\);/);
+    expect(policy).toContain('**Worker placement cadence**');
+    expect(policy).toContain('**Known window:**');
+  });
+
   it('locks CSP-exempt resource hints by default, with a host byte scan', () => {
     const lock = removeComments(readRepoFile('packages/shell/src/napplet-realm-lock.ts'));
     const scan = readRepoFile('packages/shell/src/napplet-hint-scan.ts');

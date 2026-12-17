@@ -12,8 +12,39 @@ import type { Theme } from '@napplet/nap/theme/types';
 import { createShellReadyState } from './shell-ready.js';
 import { bindShellServiceRouting } from './shell-init.js';
 import { createNip5dTransport, type NappletFrameObservation } from './nip5d-transport.js';
+import type { RuntimePlacement } from './runtime-link.js';
+import type { RuntimeWorkerOptions } from './runtime-worker-host.js';
+import { createWorkerShellBridge } from './runtime-worker-bridge.js';
 
 export { MAX_DEFERRED_MESSAGES, NAPPLET_HELLO } from './nip5d-transport.js';
+
+/** Time a runtime worker spent handling messages, from `getRuntimeWorkerStats`. */
+export interface RuntimeWorkerStats {
+  readonly busyMs: number;
+  readonly messages: number;
+  readonly uptimeMs: number;
+}
+
+/**
+ * Opinionated, unstable host policies (docs/policies/EXPERIMENTAL.md). Off by default.
+ */
+export interface ShellBridgeExperimentalOptions {
+  /**
+   * Where the runtime runs (kehto/web#568). `'main'` (default) is the in-thread
+   * path. `'worker'` keeps frames, `napplet.hello` and the NIP-5D frame checks on
+   * the main thread and moves napplet ports, routing, ACL, INC and worker-capable
+   * services into a dedicated worker.
+   */
+  readonly runtimePlacement?: RuntimePlacement;
+  /** Worker placement settings. Ignored in main placement. */
+  readonly runtimeWorker?: RuntimeWorkerOptions;
+}
+
+/** Options for {@link createShellBridge}. */
+export interface ShellBridgeOptions {
+  /** Opinionated host policies, off by default. */
+  readonly experimental?: ShellBridgeExperimentalOptions;
+}
 
 /**
  * Shell-side message bridge that handles NIP-5D communication with napplet iframes.
@@ -208,8 +239,39 @@ export interface ShellBridge {
    * Access the underlying runtime instance for advanced use cases.
    * Provides direct access to the runtime's sessionRegistry, aclState,
    * and manifestCache.
+   *
+   * In worker placement the runtime lives in another thread, so reading this
+   * throws `[KEHTO_RUNTIME_IN_WORKER]`.
    */
   readonly runtime: Runtime;
+
+  /** Where this bridge's runtime runs. */
+  readonly runtimePlacement: RuntimePlacement;
+
+  /**
+   * Worker placement: push the host values the worker reads synchronously
+   * (user pubkey, signer presence, relay config, update behaviour, config
+   * overrides, availability) after the host changed them. `publishIdentityChanged`
+   * does this on its own. No-op in main placement.
+   *
+   * @example
+   * ```ts
+   * signer.connect().then(() => bridge.syncHostState());
+   * ```
+   */
+  syncHostState(): void;
+
+  /**
+   * Worker placement: time the runtime worker spent handling napplet and link
+   * messages since it started. Resolves `null` in main placement.
+   *
+   * @returns Busy time, message count and uptime in milliseconds
+   * @example
+   * ```ts
+   * const stats = await bridge.getRuntimeWorkerStats();
+   * ```
+   */
+  getRuntimeWorkerStats(): Promise<RuntimeWorkerStats | null>;
 
 }
 
@@ -220,6 +282,7 @@ export interface ShellBridge {
  * browser-oriented ShellAdapter into environment-agnostic RuntimeAdapter.
  *
  * @param hooks - Host application provides relay pool, auth, config, etc.
+ * @param options - Optional settings; `experimental.runtimePlacement: 'worker'` runs the runtime in a worker
  * @returns A ShellBridge instance ready to handle napplet messages
  * @example
  * ```ts
@@ -238,7 +301,10 @@ export interface ShellBridge {
  * const bridge = createShellBridge(hooks);
  * ```
  */
-export function createShellBridge(hooks: ShellAdapter): ShellBridge {
+export function createShellBridge(hooks: ShellAdapter, options: ShellBridgeOptions = {}): ShellBridge {
+  if (options.experimental?.runtimePlacement === 'worker') {
+    return createWorkerShellBridge(hooks, options.experimental.runtimeWorker ?? {});
+  }
   const shellReadyState = createShellReadyState();
   const runtimeHooks = adaptHooks(hooks, {
     originRegistry,
@@ -311,5 +377,9 @@ export function createShellBridge(hooks: ShellAdapter): ShellBridge {
     get runtime() {
       return runtime;
     },
+
+    runtimePlacement: 'main',
+    syncHostState(): void { /* main placement reads the host directly */ },
+    getRuntimeWorkerStats: () => Promise.resolve(null),
   };
 }

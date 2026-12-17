@@ -68,7 +68,7 @@ export interface Nip5dTransport {
  * (the message-shape guard hasn't run yet at the drop points) and never throws —
  * a misbehaving host hook must not break message handling.
  */
-function reportUnrouted(
+export function reportUnrouted(
   hooks: ShellAdapter,
   event: MessageEvent,
   reason: UnroutedMessageInfo['reason'],
@@ -94,7 +94,7 @@ interface PortBinding {
   readonly deferred: NappletMessage[];
 }
 
-const REVOCATION_DETAIL: Readonly<Record<NappletRevocationReason, string>> = {
+export const REVOCATION_DETAIL: Readonly<Record<NappletRevocationReason, string>> = {
   'window-message': 'A window-level message other than the single napplet.hello arrived from the frame',
   'second-hello': 'A second napplet.hello arrived from the frame',
   'invalid-hello': 'napplet.hello did not carry exactly one MessagePort',
@@ -103,6 +103,7 @@ const REVOCATION_DETAIL: Readonly<Record<NappletRevocationReason, string>> = {
   'deferred-overflow': `More than ${MAX_DEFERRED_MESSAGES} deferred messages were waiting for this frame`,
   'nested-context': 'A napplet held a child browsing context',
   host: 'The host revoked the napplet binding',
+  'runtime-worker-failed': 'The runtime worker failed, was terminated, or missed the revoke deadline',
 };
 
 /**
@@ -168,7 +169,7 @@ function helloFailure(event: MessageEvent, alreadyBound: boolean): NappletRevoca
  * 15b7044, Identity): on a bootstrap fault "the shell MUST close every port the message transferred".
  * Kehto applies the same rule after the handoff, so a rejected message never leaves a live port behind.
  */
-function closeTransferredPorts(event: MessageEvent): void {
+export function closeTransferredPorts(event: MessageEvent): void {
   for (const port of event.ports ?? []) {
     if (isClaimedPort(port)) continue;
     try {
@@ -183,7 +184,7 @@ function closeTransferredPorts(event: MessageEvent): void {
  * Classify a window-level message and, when it must be rejected, close every port it transferred.
  * A rejected message revokes at once: dropping it and waiting would let a later hello from napplet code bind.
  */
-function rejectWindowMessage(event: MessageEvent, alreadyBound: boolean): NappletRevocationReason | null {
+export function rejectWindowMessage(event: MessageEvent, alreadyBound: boolean): NappletRevocationReason | null {
   const failure = helloFailure(event, alreadyBound);
   if (failure) closeTransferredPorts(event);
   return failure;
@@ -203,7 +204,7 @@ function warnIgnoredObservationOptOut(observation: NappletFrameObservation): voi
 let revocationHookWarned = false;
 
 /** Warn once when the host cannot remove a revoked frame because it has no revocation hook. */
-function warnWithoutRevocationHook(hooks: ShellAdapter): void {
+export function warnWithoutRevocationHook(hooks: ShellAdapter): void {
   if (revocationHookWarned || hooks.onNappletRevoked) return;
   revocationHookWarned = true;
   console.warn(
@@ -212,7 +213,7 @@ function warnWithoutRevocationHook(hooks: ShellAdapter): void {
 }
 
 /** Check the host document and remember which element to remove on a fault. */
-function createFrameObserver(
+export function createFrameObserver(
   observed: WeakMap<Window, HTMLIFrameElement>,
   revokeNapplet: Nip5dTransport['revokeNapplet'],
 ): Nip5dTransport['observeFrame'] {
