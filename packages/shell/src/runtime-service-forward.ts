@@ -39,8 +39,8 @@ export const SERVICE_WORKER_FAILED_WARNING_ID = 'KEHTO_SERVICE_WORKER_FAILED';
 /** A worker-placed service, as the runtime worker sees it. */
 export interface ForwardedService {
   readonly name: string;
-  /** Register this with the runtime under `name`. */
-  readonly handler: ServiceHandler;
+  /** Register this with the runtime under `name`. A relay service also has `planRelayOperationAsync`. */
+  readonly handler: ServiceHandler & Partial<RelayPlanningServiceHandler>;
   /** Tell the service worker a window was bound (`dTag`) or is gone (`null`). */
   window(windowId: string, dTag: string | null): void;
   /** End every open request: the service worker failed. Idempotent. */

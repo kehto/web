@@ -37,6 +37,19 @@ const relaySubscribeRoutingSurfaces = [
     markers: ['relay hints require RuntimeAdapter.permissions', 'new URL(value)', 'snapshotRelayPlan'],
   },
   {
+    // kehto/web#568 phase 2: a relay service in its own worker plans there, so the hint bypass holds.
+    file: 'packages/shell/src/service-worker-core.ts',
+    markers: ['service.planRelayOperation(message.windowId, message.message)', 'executeRelayOperation'],
+  },
+  {
+    file: 'packages/shell/src/runtime-service-forward.ts',
+    markers: ['planRelayOperationAsync', "t: 'plan'", "t: 'exec'"],
+  },
+  {
+    file: 'packages/shell/src/service-placement.test.ts',
+    markers: ["relay: 'wss://explicit.test'", 'expect(pool.selectRelayTier).not.toHaveBeenCalled()'],
+  },
+  {
     file: 'tests/unit/relay-hint-authority.test.ts',
     markers: ["'fallback', 'pool', 'coordinated'", 'origin revocation', 'replacement source'],
   },
@@ -648,6 +661,14 @@ describe('NIP-5D conformance static guards', () => {
         expect(source, `${file} missing ${marker}`).toContain(marker);
       }
     }
+  });
+
+  it('keeps relay selection out of the worker-placed relay forwarder (NAP-RELAY napplet/naps#2 @ 9f30b35, kehto/web#568)', () => {
+    // The forwarder must ask the worker's own relay service for a plan, so an explicit
+    // `relay` hint bypasses selection exactly as in createRelayPoolService / createCoordinatedRelay.
+    const forward = readRepoFile('packages/shell/src/runtime-service-forward.ts');
+    expect(forward).not.toMatch(/selectRelayTier|selectPublishRelayTier/);
+    expect(forward).toContain("post({ t: 'plan', id, windowId, message })");
   });
 
   it('keeps canonical NAP-RESOURCE URL/base64 transport wired through shell, services, Paja, and tests', () => {
