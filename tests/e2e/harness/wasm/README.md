@@ -16,4 +16,8 @@ It signs a copy of the metadata with a disposable test key and serves the
 bundle and module on loopback. Chromium runs headless with audio muted and
 requests confined to that origin. The test checks rejected signatures, altered
 bytes, required and optional contracts, guest requests, rendered pixels,
-keyboard input, a theme push and cleanup. No relay or wallet is needed.
+keyboard input, a theme push and cleanup. A second signed test manifest adds
+optional INC to the same module. The harness injects a subscription for that
+instance, checks that incompatible topics never reach an earlier host peer,
+sends binary data and verifies that one failed channel leaves another open.
+No relay or wallet is needed.

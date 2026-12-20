@@ -2,6 +2,7 @@ import { createShellBridge } from '@kehto/shell';
 import { createThemeService } from '@kehto/services';
 import { parseManifest, prepareWasm } from '@napplet/wasm';
 import { verifyEvent } from 'nostr-tools/pure';
+import { exerciseInc } from './inc.js';
 
 const find = (id) => document.getElementById(id);
 const canvas = document.querySelector('canvas');
@@ -91,6 +92,11 @@ find('status').textContent = 'Running';
 window.demo = {
   rejected, domains: mount.domains, requests,
   changeTheme: () => theme.publishTheme({ colors: { background: '#eff4eb', text: '#162e2c', primary: '#277b48' } }),
+  async checkInc() {
+    mount.close();
+    if (bridge.runtime.sessionRegistry.getAllEntries().length) throw new Error('Session leaked after first mount');
+    await exerciseInc(bridge, options);
+  },
   close() {
     mount.close();
     const remaining = bridge.runtime.sessionRegistry.getAllEntries().length;

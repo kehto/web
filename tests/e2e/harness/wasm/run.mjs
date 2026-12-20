@@ -28,6 +28,9 @@ const files = new Map(bundle.output.map((output) => [
 ]));
 files.set('/app.wasm', await readFile(resolve(sample, 'app.wasm')));
 files.set('/manifest.json', JSON.stringify(manifest));
+files.set('/inc-manifest.json', JSON.stringify(finalizeEvent({
+  ...template, tags: [...manifest.tags, ['O', 'inc']],
+}, generateSecretKey())));
 
 const server = createServer(({ url }, response) => {
   const path = url === '/' ? '/index.html' : url;
@@ -74,10 +77,11 @@ try {
     const pixel = document.querySelector('canvas').getContext('2d').getImageData(0, 0, 1, 1).data;
     return pixel[0] === 239 && pixel[1] === 244 && pixel[2] === 235 && pixel[3] === 255;
   });
+  await page.evaluate(() => window.demo.checkInc());
   assert.equal(await page.evaluate(() => window.demo.close()), 0);
   assert.equal(await page.locator('canvas button').count(), 0);
   assert.deepEqual(errors, []);
-  console.log('Verified signature, bytes, required and optional contracts, guest requests, input, theme push and cleanup.');
+  console.log('Verified signature, bytes, required and optional contracts, guest requests, input, theme push, mixed INC fanout, channel isolation and cleanup.');
 } finally {
   await browser?.close();
   server.close();
