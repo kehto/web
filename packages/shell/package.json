@@ -1,7 +1,7 @@
 {
   "name": "@kehto/shell",
   "version": "0.40.0",
-  "description": "Shell runtime — relay bridge, ACL enforcement, signer proxy, storage proxy for hosting napplet iframe applications",
+  "description": "Browser host for napplet documents and the experimental WASM projection, with routing, permissions and service proxies",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",

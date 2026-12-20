@@ -4,8 +4,9 @@
 "@kehto/shell": minor
 ---
 
-Add experimental `bridge.mountWasm` and an INC-only `bridge.attachHostPeer` on
-main-placement shells. Supply a trusted toolkit and an explicit host policy.
+Add a browser binding for the experimental WASM projection. Main-placement
+shells can use `bridge.mountWasm` and an INC-only `bridge.attachHostPeer`.
+Supply a trusted toolkit and an explicit host policy.
 A signed kind 1063 snapshot or a pinned local bundle starts in a dedicated
 guest worker after admission. Each instance uses the existing runtime,
 approval, ACL and teardown paths. Hosts matching `SessionEntry.provenance`

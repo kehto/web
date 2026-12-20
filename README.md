@@ -9,7 +9,7 @@
 <!-- AI Slop Badge scans main and publishes generated JSON to the badges branch.
      Manual runs on other branches calculate the score without publishing it. -->
 
-Kehto is an unopinionated toolkit and protocol kernel for building NIP-5D Nostr
+Kehto is an unopinionated toolkit and protocol kernel for building Nostr
 applet ("napplet") runtimes. It supplies routing, lifecycle, capability, service,
 and browser-shell primitives without deciding a runtime's origin, signer, or
 deployment policy. Paja is Kehto's reference developer runtime.
@@ -30,9 +30,11 @@ development tooling. The applet-side packages (`@napplet/core`, `@napplet/shim`,
 [@napplet](https://github.com/napplet/web) repo; Kehto supplies the
 runtime toolkit, while Paja demonstrates one complete implementation.
 
-For a standalone WebAssembly napplet, the [experimental WASM Web adapter](./docs/packages/shell.md#wasm-web-projection-experimental)
-verifies a signed artifact or trusted local bundle, admits its required and
-optional contracts, and connects a guest worker to the same runtime.
+Kehto provides a [browser binding for the WASM projection](./docs/packages/shell.md#wasm-projection).
+The projection defines a portable WebAssembly module, manifest and guest ABI
+for native and browser hosts. Kehto's experimental binding verifies a signed
+artifact or trusted local bundle, checks required and optional contracts,
+and connects a dedicated guest worker to the same runtime.
 The [browser smoke test](./tests/e2e/harness/wasm/README.md) runs a signed Snake
 Scoreboard guest with storage and theme support.
 
@@ -70,8 +72,8 @@ documentation site.
 | `@kehto/acl` | Pure capability state, grants, blocks, quotas, and policy checks. | [packages/acl](./packages/acl/) | [docs/packages/acl.md](./docs/packages/acl.md) | [ACL docs](https://kehto.github.io/web/docs/packages/acl) |
 | `@kehto/firewall` | Pure scoped approval and access policy. | [packages/firewall](./packages/firewall/) | [docs/packages/firewall.md](./docs/packages/firewall.md) | [Firewall docs](https://kehto.github.io/web/docs/packages/firewall) |
 | `@kehto/rate-limit` | Optional temporal budgets, burst controls and legacy behavioral migration. | [packages/rate-limit](./packages/rate-limit/) | [docs/packages/rate-limit.md](./docs/packages/rate-limit.md) | [Rate-limit docs](https://kehto.github.io/web/docs/packages/rate-limit) |
-| `@kehto/runtime` | Browser-agnostic NIP-5D dispatch, ACL gates, service registry, sessions, manifests, replay checks, and event buffering. | [packages/runtime](./packages/runtime/) | [docs/packages/runtime.md](./docs/packages/runtime.md) | [Runtime docs](https://kehto.github.io/web/docs/packages/runtime) |
-| `@kehto/shell` | Browser sessions, gateway loading, document ports, experimental WASM mounts, hosted `supports()`, and shell policy. | [packages/shell](./packages/shell/) | [docs/packages/shell.md](./docs/packages/shell.md) | [Shell docs](https://kehto.github.io/web/docs/packages/shell) |
+| `@kehto/runtime` | Browser-agnostic NAP dispatch, ACL gates, service registry, sessions, manifests, replay checks, and event buffering. | [packages/runtime](./packages/runtime/) | [docs/packages/runtime.md](./docs/packages/runtime.md) | [Runtime docs](https://kehto.github.io/web/docs/packages/runtime) |
+| `@kehto/shell` | Browser sessions, gateway loading, document ports, an experimental WASM binding, hosted `supports()`, and shell policy. | [packages/shell](./packages/shell/) | [docs/packages/shell.md](./docs/packages/shell.md) | [Shell docs](https://kehto.github.io/web/docs/packages/shell) |
 | `@kehto/services` | Reference handlers for identity, relay, keys, media, notify, config, resource, cache, theme, and audio surfaces. | [packages/services](./packages/services/) | [docs/packages/services.md](./docs/packages/services.md) | [Services docs](https://kehto.github.io/web/docs/packages/services) |
 | `@kehto/mocks` | Deterministic mock services for every NAP domain (merged and draft), so a shell has data while implementing a NAP without a real relay, device, downloader, or provider. | [packages/mocks](./packages/mocks/) | [docs/packages/mocks.md](./docs/packages/mocks.md) | [Mocks docs](https://kehto.github.io/web/docs/packages/mocks) |
 | `@kehto/nip` | Tree-shakable bundle of unique Nostr NIP utilities, including NIP-5A/5D napplet artifact verification and optional Cache Storage reuse, plus NIP-51/65/66/89 helpers. | [packages/nip](./packages/nip/) | [docs/packages/nip.md](./docs/packages/nip.md) | [NIP docs](https://kehto.github.io/web/docs/packages/nip) |

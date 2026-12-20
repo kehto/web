@@ -14,8 +14,8 @@ Use these pages when you need to choose or integrate one part of Kehto. Each pag
 | `@kehto/paja` | [Paja](./paja.md) | Reference developer runtime and local authoring workshop. |
 | `@kehto/firewall` | [Firewall](./firewall.md) | Pure scoped approval and access policy. |
 | `@kehto/rate-limit` | [Rate limits](./rate-limit.md) | Optional host-installed temporal budgets. |
-| `@kehto/runtime` | [Runtime](./runtime.md) | Browser-agnostic NIP-5D protocol engine. |
-| `@kehto/shell` | [Shell](./shell.md) | Browser shell adapter over the runtime. |
+| `@kehto/runtime` | [Runtime](./runtime.md) | Browser-agnostic NAP protocol engine. |
+| `@kehto/shell` | [Shell](./shell.md) | Browser host for document guests and the experimental [WASM projection](./shell.md#wasm-projection). |
 | `@kehto/services` | [Services](./services.md) | Reference service handlers for runtime domains. |
 | `@kehto/mocks` | [Mocks](./mocks.md) | Deterministic mock services for every NAP domain, for shells implementing NAPs without real data sources. |
 | `@kehto/nip` | [NIP utilities](./nip.md) | Unique Nostr NIP utilities, including NIP-5A/5D napplet artifact verification and Cache Storage reuse. |
@@ -24,7 +24,7 @@ Use these pages when you need to choose or integrate one part of Kehto. Each pag
 ## Reading Order
 
 1. Start with `@kehto/runtime` if you are building a host.
-2. Add `@kehto/shell` when you need browser iframe/session integration.
+2. Add `@kehto/shell` to host document or WASM guests in the browser.
 3. Add `@kehto/services` for reference implementations of runtime services, or `@kehto/mocks` while a domain's real backend does not exist yet.
 4. Use `@kehto/acl` directly when you need capability-state persistence or policy tests, and `@kehto/firewall` for scoped approval policy. Install `@kehto/rate-limit` separately when the host wants temporal protection.
 5. Use `@kehto/nip` and `@kehto/wm` as optional utilities.

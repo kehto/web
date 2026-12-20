@@ -84,9 +84,9 @@ export interface ShellBridgeOptions {
  */
 export interface ShellBridge {
   /**
-   * Verify and start a standalone WASM guest using the experimental web
-   * projection. Requires main runtime placement. Guest code runs in a separate
-   * worker. With no identity policy or approvals, pass explicit host domains.
+   * Verify and start a guest using the browser binding for the experimental
+   * WASM projection. Requires main runtime placement. Guest code runs in a
+   * dedicated worker. With no identity policy or approvals, pass explicit host domains.
    *
    * @param options - Trusted toolkit, artifact bytes, manifest, surface and host policy
    * @returns A live endpoint, or a rejected promise on verification or admission failure

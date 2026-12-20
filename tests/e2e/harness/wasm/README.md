@@ -1,6 +1,7 @@
-# WASM guest smoke test
+# WASM projection browser test
 
-This opt-in test runs a real Snake Scoreboard module from a trusted local
+This opt-in test exercises Kehto's browser binding for the WASM projection.
+It runs a real Snake Scoreboard module from a trusted local
 [napplet/wasm checkout](https://github.com/napplet/wasm). Use its matching
 toolkit and guest. Keep the two checkouts separate.
 

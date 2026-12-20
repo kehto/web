@@ -1,6 +1,6 @@
 # @kehto/runtime
 
-The experimental WASM projection uses the same `runtime.handleMessage` path and authorization checks as other endpoints. `SessionEntry.provenance` records `wasm` for a verified or locally pinned guest and `host-peer` for a bundled INC peer. The shell registers a fresh live identifier at admission. Use `getIncEndpointId` to address an INC peer and preserve the complete session identity when applying policy.
+Kehto routes the WASM projection through the same `runtime.handleMessage` path and authorization checks as other endpoints. `SessionEntry.provenance` records `wasm` for a verified or locally pinned guest and `host-peer` for a bundled INC peer. The shell registers a fresh live identifier at admission. Use `getIncEndpointId` to address an INC peer and preserve the complete session identity when applying policy.
 
 Hosts bridging INC between projections can supply `RuntimeAdapter.canDeliverIncEvent`.
 It receives each subscriber's window ID and the complete outgoing `inc.event`,

@@ -1,6 +1,7 @@
 # @kehto/shell
 
-Browser adapter over @kehto/runtime — ShellBridge and domain proxies.
+Browser adapter over `@kehto/runtime` for document sessions and the
+experimental [WASM projection](#wasm-projection).
 
 `ShellAdapter.permissions` forwards approval UI, storage, clock, and cancellation
 adapters to runtime. Supply a resolver-verified `permissionPrincipal` with
@@ -227,9 +228,11 @@ Services added to the adapter after `createShellBridge()` are advertised only
 once they are also registered with `bridge.runtime.registerService()`; until
 then the shell leaves them out and logs `[KEHTO_SERVICE_NOT_REGISTERED]` once.
 
-## WASM Web projection (experimental)
+## WASM projection
 
-Select a standalone WebAssembly guest explicitly with `bridge.mountWasm`.
+The experimental WASM projection defines a portable module, manifest and
+guest ABI. Kehto provides the browser binding. Select a standalone WebAssembly
+guest explicitly with `bridge.mountWasm`.
 Pass `prepareWasm` from a trusted version of
 [the toolkit](https://github.com/napplet/wasm), the exact bytes and a signed
 kind 1063 manifest. Implement `hooks.crypto.verifyEvent` to validate the event ID
@@ -264,7 +267,7 @@ live guest. Kehto checks each WASM subscriber before INC topic fanout. If one
 can't accept the value, no subscriber receives it. A channel handoff failure
 closes just that channel and tells both peers why.
 
-See the [integration guide](../../docs/packages/shell.md#wasm-web-projection-experimental)
+See the [integration guide](../../docs/packages/shell.md#wasm-projection)
 and [real-browser test](../../tests/e2e/harness/wasm/README.md).
 
 ## Public API

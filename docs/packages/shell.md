@@ -6,7 +6,8 @@ The shell relay adapter executes approved destination snapshots through
 `subscribeToRelays()` and `publishToRelays()`. Its selector is used only while
 planning and never re-runs after approval.
 
-Browser adapter over `@kehto/runtime` for iframe/session hosting.
+Browser adapter over `@kehto/runtime` for document sessions and the
+experimental [WASM projection](#wasm-projection).
 
 `ShellAdapter.permissions` connects host approval adapters to runtime. Trusted
 `OriginIdentity.permissionPrincipal` is carried into the source session; app
@@ -226,12 +227,18 @@ remain bounded compatibility adapters and warn once per iframe with
 `KEHTO_COMPAT_INTENT_OBJECT_INVOKE`. Their removal conditions are tracked in
 [compatibility](https://github.com/kehto/web/blob/main/docs/compatibility.md).
 
-## WASM Web projection (experimental)
+## WASM projection
 
-The [WASM Web draft](https://github.com/napplet/naps/blob/6ca494ce66a7ad51e124ff3519d4414d078cbd57/projections/wasm-web.md)
-describes a standalone module, a signed kind 1063 file event and a worker
-binding. A host selects this projection explicitly. Kehto never infers it
-from the URL and does not create a document, iframe or shim for the guest.
+The experimental [WASM projection](https://github.com/napplet/naps/blob/c10e73c8ed0e81bc3e2421a3f336eed4defadb39/projections/wasm.md)
+defines one portable WebAssembly module, a kind 1063 manifest and an
+application binary interface (ABI). Native and browser hosts can run the
+same guest when they support its surface and required contracts.
+
+Kehto implements the browser binding. The host explicitly selects
+`bridge.mountWasm` and supplies the trusted toolkit. A dedicated worker
+isolates each guest. A visible guest draws its own pixels on a host canvas.
+A headless guest needs no display. Kehto never infers this binding from a
+URL and creates no guest document, iframe or shim.
 
 ### Mount a signed guest
 
@@ -270,7 +277,7 @@ the publisher, event ID and artifact digest for policy. Local pins and bundled
 peers have distinct development identities and cannot persist grants.
 
 For `rgba8`, provide a dedicated canvas with CSS width and height independent
-of its backing store. The guest draws its own pixels and consumes surface
+of its backing store. One logical layout unit maps to one CSS pixel. The guest draws its own pixels and consumes surface
 events. The toolkit owns input, resize, accessibility, watchdog and cleanup.
 A `none` surface needs no canvas. The page CSP needs permission to compile
 WebAssembly and load the trusted module worker. For a same-origin build,
@@ -340,10 +347,11 @@ peer.close();
 Both methods require the default main runtime placement and reject early
 with `KEHTO_WASM_REQUIRES_MAIN` under worker placement. The guest itself
 always runs in a separate worker. The opt-in
-[browser test](https://github.com/kehto/web/tree/main/tests/e2e/harness/wasm)
+[browser test](https://github.com/kehto/web/tree/4b3d471ccd8c28247758cb2b933785370092c205/tests/e2e/harness/wasm)
 runs with `pnpm test:wasm /path/to/wasm` after building both projects. It
 signs the local Snake Scoreboard fixture with a disposable key and checks
-rejections, rendered pixels, guest input, theme changes and teardown.
+rejections, rendered pixels, guest input, theme changes, mixed INC delivery
+and teardown.
 
 ## Runtime placement (experimental)
 

@@ -1,5 +1,5 @@
 /**
- * Browser binding for the experimental WASM Web projection. The trusted host
+ * Browser binding for the experimental WASM projection. The trusted host
  * supplies `prepareWasm` from `@napplet/wasm`. Ordinary HTML hosts need no toolkit or
  * guest worker in their bundle.
  *

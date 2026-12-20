@@ -8,7 +8,7 @@ status: verifying
 stopped_at: Quick task 261220-e27 verified on feat/wasm-projection
 last_updated: "2026-12-20T09:56:23Z"
 last_activity: 2026-12-20
-last_activity_desc: "Quick task 261220-e27 added the experimental WASM Web projection"
+last_activity_desc: "Quick task 261220-e27 added the browser binding for the WASM projection"
 state_head: 4b3d471ccd8c28247758cb2b933785370092c205
 progress:
   total_phases: 5
@@ -48,7 +48,7 @@ See: .planning/PROJECT.md (updated 2026-07-28)
 Phase: 115 — Firewall final audit complete
 Plan: PR review follow-up
 Status: PR #336 review fixes verified; CONFIG denial/backpressure spec gap explicitly retained.
-Last activity: 2026-12-20 - Completed quick task 261220-e27 for the WASM Web projection.
+Last activity: 2026-12-20 - Completed quick task 261220-e27 for the WASM projection browser binding.
 
 ## Performance Metrics
 
