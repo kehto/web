@@ -1,5 +1,7 @@
 # @kehto/runtime
 
+The experimental WASM projection uses the same `runtime.handleMessage` path and authorization checks as other endpoints. `SessionEntry.provenance` records `wasm` for a verified or locally pinned guest and `host-peer` for a bundled INC peer. The shell registers a fresh live identifier at admission. Use `getIncEndpointId` to address an INC peer and preserve the complete session identity when applying policy.
+
 ## Relay approval boundary
 
 Relay requests create an immutable destination plan before approval. Registered

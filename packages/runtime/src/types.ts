@@ -427,9 +427,11 @@ export interface SessionEntry {
    * How session identity was established (RENAME-01, v1.8 Phase 42).
    * 'nip-5d' = identity registered at iframe creation via originRegistry (canonical NIP-5D path).
    * 'legacy-auth' = legacy AUTH handshake (pubkey is the derived keypair pubkey).
+   * 'wasm' = verified WebAssembly artifact or explicitly pinned local module.
+   * 'host-peer' = host-bundled INC peer with a private MessagePort.
    * Renamed from `identitySource: 'auth' | 'source'` in v1.8; see .changeset/v1-8-rename-01-session-provenance.md.
    */
-  provenance: 'nip-5d' | 'legacy-auth';
+  provenance: 'nip-5d' | 'legacy-auth' | 'wasm' | 'host-peer';
 }
 
 /** @deprecated Use SessionEntry. Will be removed in v0.9.0. */

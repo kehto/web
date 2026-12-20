@@ -16,6 +16,8 @@ pnpm add @kehto/firewall
 
 ## Approval policy
 
+The experimental WASM projection uses `wasm:1063:<publisher>:<event-id>` as its verified manifest key. Both identifiers are lowercase hexadecimal with 64 digits. The artifact digest stays in `artifactHash`. The shell verifies the signature and bytes before calling this package. Local pins and bundled peers use development principals, which cannot retain persistent grants.
+
 The pure approval API evaluates NAP interface access, resource scopes, network
 origins, and explicitly registered extension categories. `evaluatePermissions`
 automatically requires interface access for every requested domain. A resource or
