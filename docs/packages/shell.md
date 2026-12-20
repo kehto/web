@@ -287,7 +287,9 @@ Use `workerFactory` when the bundler requires an explicit worker entry.
   its backing service and dependencies are available for this identity.
 - To offer a custom contract, list it in `domains` and register a live
   service on the adapter with an explicit inbound `messageCapabilities`
-  map. The identity policy must retain both the service and its domain.
+  map. `resolveShellEnvironment(hooks, identity, offeredExtensions)`
+  also accepts an explicit list of extension candidates for host previews.
+  The identity policy must retain both the service and its domain.
   Attachment-only services and disabled backends stay unavailable. The
   ordinary runtime checks each operation's ACL mapping before dispatch.
 - With `permissions`, interface approvals complete before execution. A

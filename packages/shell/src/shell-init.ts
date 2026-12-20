@@ -68,24 +68,6 @@ export function buildShellCapabilities(hooks: ShellAdapter): ShellCapabilities {
   return Object.freeze({ domains: freezeList(domains) });
 }
 
-/**
- * Resolve a trusted creation identity's immutable NAP-SHELL environment.
- *
- * This host-adapter API is intentionally not part of `window.napplet`: it
- * bounds host policy to current runtime wiring before `shell.init` crosses into
- * an untrusted iframe.
- *
- * @param hooks - Shell host wiring and optional per-identity grant policy.
- * @param identity - The source's creation-time identity.
- * @returns A fresh immutable environment whose entries are exact live subsets.
- */
-export function resolveShellEnvironment(
-  hooks: ShellAdapter,
-  identity: OriginIdentity,
-): ShellEnvironment {
-  return resolveEndpointEnvironment(hooks, identity);
-}
-
 // An explicitly offered extension needs a registered handler with an inbound
 // policy. A service name alone cannot opt in or replace a missing built-in.
 const RESERVED = new Set<string>([...RUNTIME_NATIVE_DOMAINS, ...SERVICE_ONLY_DOMAINS, 'signer']);
@@ -98,16 +80,29 @@ function hasExtensionRoute(hooks: ShellAdapter, domain: string): boolean {
     && (capability === null || ALL_CAPABILITIES.includes(capability)));
 }
 
-/** Internal environment builder. Document bindings never pass extension candidates. */
-export function resolveEndpointEnvironment(
+/**
+ * Resolve the live, immutable NAP-SHELL environment for one trusted identity.
+ * Document bindings use the built-in domain list. A host may explicitly
+ * offer additional registered service contracts before applying policy.
+ *
+ * @param hooks - Shell wiring and optional per-identity grant policy.
+ * @param identity - The source's creation-time identity.
+ * @param offeredExtensions - Host-selected service domains with inbound ACL mappings.
+ * @returns A fresh immutable environment containing only live, granted entries.
+ * @example
+ * ```ts
+ * const environment = resolveShellEnvironment(hooks, identity, ['x-palette']);
+ * ```
+ */
+export function resolveShellEnvironment(
   hooks: ShellAdapter,
   identity: OriginIdentity,
-  offered: readonly string[] = [],
+  offeredExtensions: readonly string[] = [],
 ): ShellEnvironment {
   const capabilities = buildShellCapabilities(hooks);
   const disabled = new Set(hooks.capabilities?.disabledDomains ?? []);
   const services = getLiveServices(hooks, capabilities.domains, disabled);
-  const extensions = services.filter((name) => offered.includes(name) && hasExtensionRoute(hooks, name));
+  const extensions = services.filter((name) => offeredExtensions.includes(name) && hasExtensionRoute(hooks, name));
   const available = Object.freeze({
     domains: freezeList([...capabilities.domains, ...extensions]),
     services: freezeList(services),

@@ -165,8 +165,12 @@ describe('WASM admission', () => {
     expect(handleMessage).toHaveBeenCalledExactlyOnceWith(
       mount.windowId, { type: 'x-palette.read', id: 'one' }, expect.any(Function),
     );
-    const document = resolveShellEnvironment(adapter(hooks), { dTag: 'document', aggregateHash: HASH });
+    const identity = { dTag: 'document', aggregateHash: HASH };
+    const document = resolveShellEnvironment(adapter(hooks), identity);
     expect(document.capabilities.domains).not.toContain('x-palette');
+    const custom = resolveShellEnvironment(adapter(hooks), identity, ['x-palette', 'unwired']);
+    expect(custom.capabilities.domains).toContain('x-palette');
+    expect(custom.capabilities.domains).not.toContain('unwired');
     const deny = shell({ ...hooks, capabilities: { resolveEnvironment: () => ({ domains: ['x-palette'], services: [] }) } });
     await expect(deny.mountWasm(wasm.input)).rejects.toThrow('x-palette');
     const disabled = shell({ ...hooks, capabilities: { disabledDomains: ['x-palette'] } });
