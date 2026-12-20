@@ -133,6 +133,16 @@ describe('runtime worker policy', () => {
 });
 
 describe('worker placement: bridge surface', () => {
+  it('rejects private endpoints before verifying bytes or registering a peer', async () => {
+    const { bridge } = workerBridge(makeHooks());
+    const prepareWasm = vi.fn();
+    await expect(bridge.mountWasm({ prepareWasm, bytes: new Uint8Array(), manifest: {} }))
+      .rejects.toThrow('KEHTO_WASM_REQUIRES_MAIN');
+    await expect(bridge.attachHostPeer({ dTag: 'peer', aggregateHash: HASH }))
+      .rejects.toThrow('KEHTO_WASM_REQUIRES_MAIN');
+    expect(prepareWasm).not.toHaveBeenCalled();
+  });
+
   it('keeps main placement as the default and reports the placement', () => {
     const bridge = createShellBridge(makeHooks());
     bridges.push(bridge);

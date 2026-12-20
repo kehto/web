@@ -16,6 +16,8 @@ import type { RuntimePlacement, ServicePlacement } from './runtime-link.js';
 import { workerPlacedServices, type ServiceWorkerOptions, type ServiceWorkerStats } from './runtime-service-host.js';
 import type { RuntimeWorkerOptions } from './runtime-worker-host.js';
 import { createWorkerShellBridge } from './runtime-worker-bridge.js';
+import { EndpointRegistry } from './shell-endpoints.js';
+import { attachHostPeer, mountWasm, type HostPeer, type HostPeerOptions, type WasmMount, type WasmMountOptions } from './wasm.js';
 
 export { MAX_DEFERRED_MESSAGES, NAPPLET_HELLO } from './nip5d-transport.js';
 
@@ -81,6 +83,36 @@ export interface ShellBridgeOptions {
  * ```
  */
 export interface ShellBridge {
+  /**
+   * Verify and start a standalone WASM guest using the experimental web
+   * projection. Requires main runtime placement. Guest code runs in a separate
+   * worker. With no identity policy or approvals, pass explicit host domains.
+   *
+   * @param options - Trusted toolkit, artifact bytes, manifest, surface and host policy
+   * @returns A live endpoint, or a rejected promise on verification or admission failure
+   * @example
+   * ```ts
+   * const mount = await bridge.mountWasm({ prepareWasm, bytes, manifest, canvas, domains: ['theme'] });
+   * mount.close();
+   * ```
+   */
+  mountWasm(options: WasmMountOptions): Promise<WasmMount>;
+
+  /**
+   * Attach a host-bundled peer napplet over a fresh, INC-only port on a
+   * main-placement bridge. The peer and any remote guests have distinct grants.
+   *
+   * @param options - Trusted peer identity and optional cancellation signal
+   * @returns A private port and endpoint lifecycle handle
+   * @example
+   * ```ts
+   * const peer = await bridge.attachHostPeer({ dTag: 'controller', aggregateHash });
+   * peer.port.onmessage = ({ data }) => receiveInc(data);
+   * peer.port.postMessage({ type: 'inc.channel.open', id: 'open', target });
+   * ```
+   */
+  attachHostPeer(options: HostPeerOptions): Promise<HostPeer>;
+
   /**
    * Handle a window-level message from a napplet iframe.
    *
@@ -216,9 +248,9 @@ export interface ShellBridge {
   ): () => void;
 
   /**
-   * Revoke one napplet binding: close its port, unregister it, destroy its
-   * sessions and subscriptions, and call `ShellAdapter.onNappletRevoked` so
-   * the host removes the frame. No-op for unknown windows.
+   * Retire one guest or host peer, close the transport, unregister the session,
+   * release subscriptions, then notify `ShellAdapter.onNappletRevoked`.
+   * Hosts also remove the frame for document guests. Unknown IDs are ignored.
    *
    * @param windowId - The window to revoke
    * @param reason - Why the binding is revoked (defaults to `host`)
@@ -353,8 +385,9 @@ export function createShellBridge(hooks: ShellAdapter, options: ShellBridgeOptio
     });
   }
   const shellReadyState = createShellReadyState();
+  const endpoints = new EndpointRegistry(hooks, shellReadyState, originRegistry);
   const runtimeHooks = adaptHooks(hooks, {
-    originRegistry,
+    originRegistry: endpoints,
     manifestCache,
     aclStore,
     audioManager,
@@ -379,7 +412,7 @@ export function createShellBridge(hooks: ShellAdapter, options: ShellBridgeOptio
       const environment = shellReadyState.environments.get(entry.windowId);
       if (!environment?.capabilities.domains.includes(domain)) continue;
       if (!runtime.aclState.check(entry.pubkey, entry.dTag, entry.aggregateHash, capability)) continue;
-      originRegistry.postToNapplet(entry.windowId, envelope);
+      endpoints.postToNapplet(entry.windowId, envelope);
     }
   }
 
@@ -389,6 +422,8 @@ export function createShellBridge(hooks: ShellAdapter, options: ShellBridgeOptio
   const transport = createNip5dTransport({ hooks, runtime, state: shellReadyState });
 
   return {
+    mountWasm: (options) => mountWasm(endpoints, runtime, hooks, options),
+    attachHostPeer: (options) => attachHostPeer(endpoints, runtime, options),
     handleMessage: transport.handleMessage,
 
     injectEvent(topic: string, payload: unknown): void {
@@ -396,6 +431,7 @@ export function createShellBridge(hooks: ShellAdapter, options: ShellBridgeOptio
     },
 
     destroy(): void {
+      endpoints.destroy();
       transport.destroy();
       runtime.destroy();
       releaseServiceRouting();
@@ -418,8 +454,13 @@ export function createShellBridge(hooks: ShellAdapter, options: ShellBridgeOptio
 
     observeFrame: transport.observeFrame,
 
-    revokeNapplet: transport.revokeNapplet,
-    releaseDeferred: transport.releaseDeferred,
+    revokeNapplet(windowId, reason = 'host') {
+      const endpoint = endpoints.get(windowId);
+      if (endpoint) endpoint.revoke(reason);
+      else transport.revokeNapplet(windowId, reason);
+    },
+    releaseDeferred: (windowId) =>
+      endpoints.get(windowId)?.releaseDeferred() ?? transport.releaseDeferred(windowId),
 
     get runtime() {
       return runtime;
