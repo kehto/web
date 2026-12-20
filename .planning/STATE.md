@@ -6,10 +6,10 @@ current_phase: 115
 current_phase_name: Firewall final audit complete
 status: verifying
 stopped_at: Quick task 261220-e27 verified on feat/wasm-projection
-last_updated: "2026-12-20T09:43:06Z"
+last_updated: "2026-12-20T09:56:23Z"
 last_activity: 2026-12-20
 last_activity_desc: "Quick task 261220-e27 added the experimental WASM Web projection"
-state_head: d15b9cd5a5600c1904fa426bab86f7b7ba0ebe87
+state_head: 4b3d471ccd8c28247758cb2b933785370092c205
 progress:
   total_phases: 5
   completed_phases: 0
@@ -165,7 +165,7 @@ Authoritative: `nostr-protocol/nips` PR #2303 (`5D.md`) + `napplet/naps` registr
 
 | # | Description | Date | Commit | Status | Directory |
 |---|-------------|------|--------|--------|-----------|
-| 261220-e27 | Add experimental WASM mounts and trusted INC peers | 2026-12-20 | d15b9cd5 | 4,747 unit tests and 216 browser cases passed across runs, one opt-in skip. Build, types, docs, quality and Snake smoke passed. | [261220-e27](./quick/261220-e27-add-experimental-wasm-projection-mount-t/) |
+| 261220-e27 | Add experimental WASM mounts and trusted INC peers | 2026-12-20 | 4b3d471c | 4,755 unit tests and 216 browser cases passed across runs, one opt-in skip. Build, types, docs, quality, Snake and mixed INC smoke passed. | [261220-e27](./quick/261220-e27-add-experimental-wasm-projection-mount-t/) |
 | 261213-hg5 | Enforce the NIP-5D host policy and WebRTC isolation at c56ab13d | 2026-12-13 | fix/nip5d-host-policy | 4,678 unit and 201 browser tests passed, 1 opt-in skip. Build, types, docs, maps and quality passed. | [261213-hg5](./quick/261213-hg5-enforce-nip5d-host-policy-and-realm-isol/) |
 | 261209-fra | Realm locks (iframe security policy) on by default in shell + Paja; warned opt-out; NIP-5D tripwire always on | 2026-12-09 | feat/realm-locks-default-on | passed; 4667 unit tests; docs:check; aislop 100; e2e 195 passed, 1 skipped | [261209-fra](./quick/261209-fra-realm-locks-default-on-with-opt-out-warn/) |
 | 261207-kq0 | Realm locks tolerate napplet-registered Trusted Types policies (pinned createPolicy stand-in; Svelte 5 mounts) | 2026-12-07 | fix/nested-lock-napplet-tt-policies | passed; 4651 unit tests; docs:check; aislop 100; e2e 190 passed (2 Paja WebRTC fail on main too) | [261207-kq0](./quick/261207-kq0-nested-lock-napplet-trusted-types-polici/) |
