@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalAnswer, ApprovalPrompt } from '@kehto/runtime';
 import {
-  createShellBridge, MAX_DEFERRED_MESSAGES, originRegistry,
+  createShellBridge, MAX_DEFERRED_MESSAGES, originRegistry, resolveShellEnvironment,
   type ShellAdapter, type ShellBridge, type WasmEnvelope, type WasmManifest,
   type WasmMountOptions, type WasmStartOptions, type WasmVerification,
 } from './index.js';
@@ -13,8 +13,8 @@ const EVENT = 'b'.repeat(64);
 const THEME = { colors: { background: '#101917', text: '#eff8eb', primary: '#b0f668' } };
 const bridges: ShellBridge[] = [];
 
-function shell(overrides: Partial<ShellAdapter> = {}) {
-  const hooks: ShellAdapter = {
+function adapter(overrides: Partial<ShellAdapter> = {}): ShellAdapter {
+  return {
     services: {},
     auth: { getUserPubkey: () => null, getSigner: () => null },
     config: { getNappUpdateBehavior: () => 'banner' },
@@ -34,7 +34,10 @@ function shell(overrides: Partial<ShellAdapter> = {}) {
     workerRelay: { getWorkerRelay: () => null },
     ...overrides,
   };
-  const bridge = createShellBridge(hooks);
+}
+
+function shell(overrides: Partial<ShellAdapter> = {}) {
+  const bridge = createShellBridge(adapter(overrides));
   bridges.push(bridge);
   return bridge;
 }
@@ -141,6 +144,51 @@ describe('WASM admission', () => {
     expect(wasm.send).toHaveBeenCalledExactlyOnceWith({
       type: 'shell.init', capabilities: { domains: mount.domains }, services: ['resource'],
     });
+  });
+
+  it('routes explicitly offered custom contracts subject to identity and operation policy', async () => {
+    const handleMessage = vi.fn();
+    const hooks = {
+      services: {
+        'x-palette': {
+          descriptor: { name: 'x-palette', version: '1' },
+          messageCapabilities: { 'x-palette.read': null },
+          handleMessage,
+        },
+      },
+    };
+    const bridge = shell(hooks);
+    const wasm = guest({ required: ['x-palette'] });
+    const mount = await bridge.mountWasm(wasm.input);
+    wasm.emit({ type: 'x-palette.read', id: 'one' });
+    wasm.emit({ type: 'x-palette.write', id: 'two' });
+    expect(handleMessage).toHaveBeenCalledExactlyOnceWith(
+      mount.windowId, { type: 'x-palette.read', id: 'one' }, expect.any(Function),
+    );
+    const document = resolveShellEnvironment(adapter(hooks), { dTag: 'document', aggregateHash: HASH });
+    expect(document.capabilities.domains).not.toContain('x-palette');
+    const deny = shell({ ...hooks, capabilities: { resolveEnvironment: () => ({ domains: ['x-palette'], services: [] }) } });
+    await expect(deny.mountWasm(wasm.input)).rejects.toThrow('x-palette');
+    const disabled = shell({ ...hooks, capabilities: { disabledDomains: ['x-palette'] } });
+    await expect(disabled.mountWasm(wasm.input)).rejects.toThrow('x-palette');
+    const policy = shell({ ...hooks, permissions: approvals(async () => ({ effect: 'deny', lifetime: 'session' })) });
+    await expect(policy.mountWasm(wasm.input)).rejects.toThrow('admission denied');
+    await expect(policy.mountWasm({ ...wasm.input, domains: undefined })).rejects.toThrow('x-palette');
+    expect(wasm.start).toHaveBeenCalledOnce();
+  });
+
+  it('never promotes an attachment-only service or a missing built-in backend to an extension', async () => {
+    const bridge = shell({
+      services: {
+        helper: { descriptor: { name: 'helper', version: '1' }, handleMessage() {} },
+        upload: {
+          descriptor: { name: 'upload', version: '1' }, handleMessage() {},
+          messageCapabilities: { 'upload.upload': null },
+        },
+      },
+    });
+    const wasm = guest({ optional: ['helper', 'upload'] });
+    expect((await bridge.mountWasm(wasm.input)).domains).toEqual(['storage']);
   });
 
   it('waits for approvals, omits denied options and retires a revoked grant', async () => {

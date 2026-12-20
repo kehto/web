@@ -1,5 +1,5 @@
 import type { OriginIdentity } from './origin-registry.js';
-import type { Runtime } from '@kehto/runtime';
+import { ALL_CAPABILITIES, type Runtime } from '@kehto/runtime';
 import type { ShellAdapter, ShellCapabilities, ShellDomainState, ShellEnvironment } from './types.js';
 
 type ServiceRouting = { runtime: Pick<Runtime, 'hasService'>; warned: Set<string> };
@@ -83,20 +83,43 @@ export function resolveShellEnvironment(
   hooks: ShellAdapter,
   identity: OriginIdentity,
 ): ShellEnvironment {
+  return resolveEndpointEnvironment(hooks, identity);
+}
+
+// An explicitly offered extension needs a registered handler with an inbound
+// policy. A service name alone cannot opt in or replace a missing built-in.
+const RESERVED = new Set<string>([...RUNTIME_NATIVE_DOMAINS, ...SERVICE_ONLY_DOMAINS, 'signer']);
+
+function hasExtensionRoute(hooks: ShellAdapter, domain: string): boolean {
+  if (RESERVED.has(domain) || !/^[a-z][a-z0-9-]*$/.test(domain)) return false;
+  const policies = hooks.services?.[domain]?.messageCapabilities;
+  return !!policies && Object.entries(policies).some(([type, capability]) =>
+    type.startsWith(domain + '.') && /^(?:\.[A-Za-z0-9_-]+)+$/.test(type.slice(domain.length))
+    && (capability === null || ALL_CAPABILITIES.includes(capability)));
+}
+
+/** Internal environment builder. Document bindings never pass extension candidates. */
+export function resolveEndpointEnvironment(
+  hooks: ShellAdapter,
+  identity: OriginIdentity,
+  offered: readonly string[] = [],
+): ShellEnvironment {
   const capabilities = buildShellCapabilities(hooks);
   const disabled = new Set(hooks.capabilities?.disabledDomains ?? []);
   const services = getLiveServices(hooks, capabilities.domains, disabled);
+  const extensions = services.filter((name) => offered.includes(name) && hasExtensionRoute(hooks, name));
   const available = Object.freeze({
-    domains: freezeList(capabilities.domains),
+    domains: freezeList([...capabilities.domains, ...extensions]),
     services: freezeList(services),
   });
   const granted = hooks.capabilities?.resolveEnvironment?.(identity, available) ?? available;
 
+  const allowedServices = intersectInOrder(available.services, granted.services);
+  const domains = intersectInOrder(available.domains, granted.domains)
+    .filter((name) => !extensions.includes(name) || allowedServices.includes(name));
   return Object.freeze({
-    capabilities: Object.freeze({
-      domains: freezeList(intersectInOrder(available.domains, granted.domains)),
-    }),
-    services: freezeList(intersectInOrder(available.services, granted.services)),
+    capabilities: Object.freeze({ domains: freezeList(domains) }),
+    services: freezeList(allowedServices),
   });
 }
 

@@ -11,7 +11,7 @@ import type { BrowserDeps } from './hooks-adapter.js';
 import { decideDispatch, MAX_DEFERRED_MESSAGES, REVOCATION_DETAIL } from './nip5d-transport.js';
 import type { OriginIdentity } from './origin-registry.js';
 import { randomUUID } from './random-uuid.js';
-import { resolveShellEnvironment } from './shell-init.js';
+import { resolveEndpointEnvironment } from './shell-init.js';
 import type { ShellReadyState } from './shell-ready.js';
 import type { NappletRevocationReason, ShellAdapter, ShellEnvironment } from './types.js';
 
@@ -289,7 +289,7 @@ export class EndpointRegistry {
     this.assertOpen();
     request.signal?.throwIfAborted();
     Object.freeze(request.identity.permissionPrincipal);
-    const live = resolveShellEnvironment(this.hooks, Object.freeze(request.identity));
+    const live = resolveEndpointEnvironment(this.hooks, Object.freeze(request.identity), request.ceiling);
     this.assertOpen();
     this.prefix ??= `endpoint:${randomUUID()}:`;
     const windowId = this.prefix + (++this.nextId);
