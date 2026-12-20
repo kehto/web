@@ -89,6 +89,26 @@ describe('identity and lifetime boundaries', () => {
     }
   });
 
+  it('isolates verified WASM snapshots by publisher, signed event and artifact', () => {
+    const eventId = 'c'.repeat(64);
+    const manifestKey = `wasm:1063:${publisher}:${eventId}`;
+    const wasm = { ...principal, manifestKey };
+    const state = putPermissionGrant(createPermissionState(), { ...grant(access), principal: wasm });
+    const check = (identity: PermissionPrincipal) =>
+      evaluatePermissions(state, { ...request, principal: identity, requirements: [access] }).decision;
+    expect(check(wasm)).toBe('allow');
+    expect(check(principal)).toBe('ask');
+    expect(check({ ...wasm, manifestKey: `wasm:1063:${'f'.repeat(64)}:${eventId}` })).toBe('ask');
+    expect(check({ ...wasm, manifestKey: `wasm:1063:${publisher}:${'d'.repeat(64)}` })).toBe('ask');
+    expect(check({ ...wasm, artifactHash: '0'.repeat(64) })).toBe('ask');
+    expect(check({ kind: 'development', target: manifestKey, artifactHash })).toBe('ask');
+    expect(deserializePermissions(serializePermissions(state))).toMatchObject({ ok: true, state });
+    for (const invalid of [`wasm:1063:${publisher}`, `${manifestKey}:suffix`, manifestKey.toUpperCase(),
+      `wasm:1:${publisher}:${eventId}`, `wasm:1063:${publisher}:slug`]) {
+      expect(() => permissionPrincipalKey({ ...wasm, manifestKey: invalid })).toThrow();
+    }
+  });
+
   it('rejects bare d tags and refuses durable development authority', () => {
     expect(() => permissionPrincipalKey({ ...principal, manifestKey: 'my-napplet' })).toThrow();
     expect(() => putPermissionGrant(createPermissionState(), {

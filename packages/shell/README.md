@@ -1,6 +1,7 @@
 # @kehto/shell
 
-Browser adapter over @kehto/runtime — ShellBridge and domain proxies.
+Browser adapter over `@kehto/runtime` for document sessions and the
+experimental [WASM projection](#wasm-projection).
 
 `ShellAdapter.permissions` forwards approval UI, storage, clock, and cancellation
 adapters to runtime. Supply a resolver-verified `permissionPrincipal` with
@@ -227,12 +228,56 @@ Services added to the adapter after `createShellBridge()` are advertised only
 once they are also registered with `bridge.runtime.registerService()`; until
 then the shell leaves them out and logs `[KEHTO_SERVICE_NOT_REGISTERED]` once.
 
+## WASM projection
+
+The experimental WASM projection defines a portable module, manifest and
+guest ABI. Kehto provides the browser binding. Select a standalone WebAssembly
+guest explicitly with `bridge.mountWasm`.
+Pass `prepareWasm` from a trusted version of
+[the toolkit](https://github.com/napplet/wasm), the exact bytes and a signed
+kind 1063 manifest. Implement `hooks.crypto.verifyEvent` to validate the event ID
+and signature. The guest runs in a dedicated worker and can draw to an
+independently CSS-sized canvas. Headless guests need no canvas.
+
+```ts
+import { createShellBridge } from '@kehto/shell';
+import { prepareWasm } from '@napplet/wasm';
+
+const bridge = createShellBridge(hooks);
+const guest = await bridge.mountWasm({
+  prepareWasm, bytes, manifest, canvas, domains: ['storage', 'theme'],
+});
+// When the host view closes
+guest.close();
+```
+
+Kehto admits declared domains against live wiring, host limits and configured
+approvals before guest code runs. It refuses missing required domains and
+omits unavailable optional ones. Without an explicit `domains` list, a
+per-identity policy or scoped approvals, no domains are exposed. A custom
+service also needs an explicit entry in `domains`, a registered handler with
+`messageCapabilities` and host approval of both the domain and the service.
+A trusted local installation supplies its own manifest template and an independently
+pinned `trustedLocalHash`. Never derive that pin from a downloaded event.
+
+The default main runtime placement supports both `mountWasm` and
+`attachHostPeer`. The latter returns a private, INC-only port for a trusted
+bundled peer. Use a toolkit with synchronous `canDeliver` on the prepared and
+live guest. Kehto checks each WASM subscriber before INC topic fanout. If one
+can't accept the value, no subscriber receives it. A channel handoff failure
+closes just that channel and tells both peers why.
+
+See the [integration guide](../../docs/packages/shell.md#wasm-projection)
+and [real-browser test](../../tests/e2e/harness/wasm/README.md).
+
 ## Public API
 
 ### Bridge factory
 - `createShellBridge` — primary entry point; returns a `ShellBridge` (exposed `runtime`, `shell.ready`, lifecycle hooks, `observeFrame`, `revokeNapplet`)
 - `NAPPLET_HELLO` — the NIP-5D port handoff message type
 - `ShellBridge` — interface type for the returned bridge
+- `ShellBridge.mountWasm(options: WasmMountOptions)` — verifies and admits a guest, returning a `Promise<WasmMount>`
+- `ShellBridge.attachHostPeer(options: HostPeerOptions)` — creates a private INC peer, returning a `Promise<HostPeer>`
 
 ### Hooks adapter
 - `randomUUID` — secure UUID v4 for host identifiers; falls back to `crypto.getRandomValues()` where the browser omits `crypto.randomUUID()` and throws when neither exists
@@ -249,9 +294,9 @@ permissions can explicitly pass `legacyFirewall` from `@kehto/rate-limit/legacy`
 and audit it through `onFirewallEvent`. The legacy adapter owns its config storage.
 
 ### Diagnostics
-- `ShellAdapter.onNappletRevoked?(revocation)` — called once when the bridge revokes a NIP-5D binding (`NappletRevocation`: `{ windowId, reason, detail }`, `reason` one of `NappletRevocationReason`). The host must remove the frame.
-- `ShellAdapter.onNappletMessage?(windowId, message)` — observe-only; called for each NAP envelope received on a bound port before dispatch.
-- `ShellAdapter.filterNappletMessage?(windowId, message)` — returns `'dispatch'`, `'drop'` or `'defer'` (`NappletMessageDecision`) for each NAP envelope on a bound port, before the runtime sees it. A filter that throws or returns anything else drops the envelope. `shell.ready` skips the filter, because NAP-SHELL requires its first `shell.init` reply. A dropped request gets no reply.
+- `ShellAdapter.onNappletRevoked?(revocation)` — called once when the bridge retires a binding. The host removes the frame for a document guest. The new `endpoint-failed` reason identifies a private transport failure.
+- `ShellAdapter.onNappletMessage?(windowId, message)` — observe-only; called for each NAP envelope received on a bound endpoint before dispatch.
+- `ShellAdapter.filterNappletMessage?(windowId, message)` — returns `'dispatch'`, `'drop'` or `'defer'` (`NappletMessageDecision`) for each NAP envelope on a bound endpoint, before the runtime sees it. A filter that throws or returns anything else drops the envelope. `shell.ready` skips the filter, because NAP-SHELL requires its first `shell.init` reply. A dropped request gets no reply.
 - `ShellBridge.releaseDeferred(windowId)` — dispatches a window's deferred envelopes in arrival order and returns how many went through. ACL checks, firewall approvals and budgets run at release, so a held request can prompt or be refused then, and a source retired meanwhile runs nothing. While envelopes are deferred, later ones can't overtake them. A window holding more than `MAX_DEFERRED_MESSAGES` (1024) is revoked with `deferred-overflow`, and revoking discards whatever was held.
 - `ShellAdapter.onUnroutedMessage?(info)` — optional observe-only hook fired when `ShellBridge.handleMessage` drops an incoming postMessage it can't route to a registered napplet window. `info` is an `UnroutedMessageInfo` (`{ type?, origin, reason }`) where `reason` is `'no-source-window'` or `'unregistered-window'`. The message is still dropped — this exists so otherwise-silent drops (e.g. an intent/`srcdoc` iframe whose `contentWindow` was never registered in `originRegistry`, or was swapped by a reload) are diagnosable instead of vanishing. Host can `console.warn` inside its own hook; the bridge adds no console output and swallows hook errors so routing is never broken.
 

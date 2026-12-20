@@ -1,5 +1,5 @@
 import type { OriginIdentity } from './origin-registry.js';
-import type { Runtime } from '@kehto/runtime';
+import { ALL_CAPABILITIES, type Runtime } from '@kehto/runtime';
 import type { ShellAdapter, ShellCapabilities, ShellDomainState, ShellEnvironment } from './types.js';
 
 type ServiceRouting = { runtime: Pick<Runtime, 'hasService'>; warned: Set<string> };
@@ -68,35 +68,53 @@ export function buildShellCapabilities(hooks: ShellAdapter): ShellCapabilities {
   return Object.freeze({ domains: freezeList(domains) });
 }
 
+// An explicitly offered extension needs a registered handler with an inbound
+// policy. A service name alone cannot opt in or replace a missing built-in.
+const RESERVED = new Set<string>([...RUNTIME_NATIVE_DOMAINS, ...SERVICE_ONLY_DOMAINS, 'signer']);
+
+function hasExtensionRoute(hooks: ShellAdapter, domain: string): boolean {
+  if (RESERVED.has(domain) || !/^[a-z][a-z0-9-]*$/.test(domain)) return false;
+  const policies = hooks.services?.[domain]?.messageCapabilities;
+  return !!policies && Object.entries(policies).some(([type, capability]) =>
+    type.startsWith(domain + '.') && /^(?:\.[A-Za-z0-9_-]+)+$/.test(type.slice(domain.length))
+    && (capability === null || ALL_CAPABILITIES.includes(capability)));
+}
+
 /**
- * Resolve a trusted creation identity's immutable NAP-SHELL environment.
+ * Resolve the live, immutable NAP-SHELL environment for one trusted identity.
+ * Document bindings use the built-in domain list. A host may explicitly
+ * offer additional registered service contracts before applying policy.
  *
- * This host-adapter API is intentionally not part of `window.napplet`: it
- * bounds host policy to current runtime wiring before `shell.init` crosses into
- * an untrusted iframe.
- *
- * @param hooks - Shell host wiring and optional per-identity grant policy.
+ * @param hooks - Shell wiring and optional per-identity grant policy.
  * @param identity - The source's creation-time identity.
- * @returns A fresh immutable environment whose entries are exact live subsets.
+ * @param offeredExtensions - Host-selected service domains with inbound ACL mappings.
+ * @returns A fresh immutable environment containing only live, granted entries.
+ * @example
+ * ```ts
+ * const environment = resolveShellEnvironment(hooks, identity, ['x-palette']);
+ * ```
  */
 export function resolveShellEnvironment(
   hooks: ShellAdapter,
   identity: OriginIdentity,
+  offeredExtensions: readonly string[] = [],
 ): ShellEnvironment {
   const capabilities = buildShellCapabilities(hooks);
   const disabled = new Set(hooks.capabilities?.disabledDomains ?? []);
   const services = getLiveServices(hooks, capabilities.domains, disabled);
+  const extensions = services.filter((name) => offeredExtensions.includes(name) && hasExtensionRoute(hooks, name));
   const available = Object.freeze({
-    domains: freezeList(capabilities.domains),
+    domains: freezeList([...capabilities.domains, ...extensions]),
     services: freezeList(services),
   });
   const granted = hooks.capabilities?.resolveEnvironment?.(identity, available) ?? available;
 
+  const allowedServices = intersectInOrder(available.services, granted.services);
+  const domains = intersectInOrder(available.domains, granted.domains)
+    .filter((name) => !extensions.includes(name) || allowedServices.includes(name));
   return Object.freeze({
-    capabilities: Object.freeze({
-      domains: freezeList(intersectInOrder(available.domains, granted.domains)),
-    }),
-    services: freezeList(intersectInOrder(available.services, granted.services)),
+    capabilities: Object.freeze({ domains: freezeList(domains) }),
+    services: freezeList(allowedServices),
   });
 }
 

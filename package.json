@@ -16,6 +16,7 @@
     "type-check": "pnpm build && turbo run type-check",
     "test": "pnpm build && pnpm test:unit",
     "test:unit": "vitest run",
+    "test:wasm": "node tests/e2e/harness/wasm/run.mjs",
     "test:e2e": "pnpm test:build && npx playwright test",
     "test:build": "pnpm build",
     "test:serve": "pnpm --filter @test/harness dev",

@@ -344,7 +344,7 @@ export interface UnroutedMessageInfo {
 }
 
 /**
- * Why a NIP-5D napplet binding was revoked.
+ * Why a napplet binding was revoked.
  * - `window-message` — a window-level message other than the one `napplet.hello`.
  * - `second-hello` — a second `napplet.hello` from the same iframe.
  * - `invalid-hello` — a `napplet.hello` without exactly one transferred port.
@@ -353,6 +353,7 @@ export interface UnroutedMessageInfo {
  * - `deferred-overflow` — too many envelopes were waiting on `filterNappletMessage` deferral.
  * - `nested-context` — a napplet held a child browsing context (NIP-5D: evidence of replacement; checked for every napplet).
  * - `host` — the host revoked the binding itself.
+ * - `endpoint-failed` — a private endpoint stopped or failed to deliver.
  * - `runtime-worker-failed` — worker placement only: the runtime worker failed, was terminated, or missed the revoke deadline (kehto/web#568).
  */
 export type NappletRevocationReason =
@@ -364,6 +365,7 @@ export type NappletRevocationReason =
   | 'deferred-overflow'
   | 'nested-context'
   | 'host'
+  | 'endpoint-failed'
   | 'runtime-worker-failed';
 
 /**
@@ -385,7 +387,7 @@ export type NappletMessageDecision = 'dispatch' | 'drop' | 'defer';
  * ```
  */
 export interface NappletRevocation {
-  /** The revoked window. Its identity can never be re-bound to the same iframe. */
+  /** Identifier of the retired session, including isolated endpoints. */
   readonly windowId: string;
   /** What the shell observed. */
   readonly reason: NappletRevocationReason;
@@ -534,7 +536,8 @@ export interface ShellAdapter {
    */
   onUnroutedMessage?: (info: UnroutedMessageInfo) => void;
   /**
-   * Called once when the shell revokes a NIP-5D napplet binding: a second
+   * Called once when a private endpoint or document binding is revoked.
+   * For a document, revocation can follow a second
    * `napplet.hello`, any other window-level message, an invalid hello, a
    * second iframe `load` (see `ShellBridge.observeFrame`), the port closing,
    * or `ShellBridge.revokeNapplet`. The shell has already closed the port and
@@ -544,15 +547,15 @@ export interface ShellAdapter {
    */
   onNappletRevoked?: (revocation: NappletRevocation) => void;
   /**
-   * Observe-only: called with each NAP envelope received on a napplet's bound
-   * NIP-5D port, before the shell dispatches it. NIP-5D moves NAP traffic off
+   * Observe each envelope from a private endpoint or bound document port
+   * before the shell dispatches it. NIP-5D moves NAP traffic off
    * window-level `message` events, so hosts that logged or tracked readiness
    * from those events use this hook instead. It cannot change or drop the
    * message; host hook errors are swallowed.
    */
   onNappletMessage?: (windowId: string, message: NappletMessage) => void;
   /**
-   * Decides what happens to each NAP envelope from a bound port, before the
+   * Decides what happens to each NAP envelope from a bound endpoint, before the
    * runtime sees it. `onNappletMessage` still observes every envelope first. A
    * filter that throws or returns an unknown value drops the envelope.
    *
@@ -568,12 +571,12 @@ export interface ShellAdapter {
    * management) says a runtime "MUST NOT silently drop a channel message", and
    * that a limit closes the channel with a `reason` for both endpoints. A
    * filter that returns `drop` for `inc.channel.emit` or `inc.channel.broadcast`
-   * is such a silent drop, and Kehto does not close the channel for it. To
+   * retires a private endpoint. On document ports the channel remains open. To
    * stop a napplet's channel traffic, `defer` it or end its channels with
    * `ShellBridge.revokeNapplet`.
    *
    * @param windowId - The napplet window that sent the envelope
-   * @param message - The envelope received on the bound port
+   * @param message - The envelope received on the bound endpoint
    * @returns The decision for this envelope
    */
   filterNappletMessage?: (windowId: string, message: NappletMessage) => NappletMessageDecision;

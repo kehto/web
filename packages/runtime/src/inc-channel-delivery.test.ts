@@ -67,6 +67,29 @@ describe('NAP-INC channel delivery failure closes that channel (napplet/naps#162
     }
   });
 
+  it.each<Failure>(['false', 'throw'])('preflights topic recipients before fanout on a %s refusal', (failure) => {
+    for (const windowId of ['a', 'b', 'c']) {
+      runtime.handleMessage(windowId, { type: 'inc.subscribe', topic: 'updates', id: windowId });
+    }
+    const checks: string[] = [];
+    const payload = new Uint8Array([0, 255]);
+    const sender = runtime.getIncEndpointId('a');
+    const events: NappletMessage[] = [];
+    ctx.hooks.canDeliverIncEvent = (id, event) => {
+      events.push(event);
+      checks.push(id);
+      if (id === 'c' && failure === 'throw') throw new Error('incompatible carrier');
+      return id !== 'c';
+    };
+    runtime.handleMessage('a', { type: 'inc.emit', topic: 'updates', payload, sender: 'forged' });
+    expect(checks).toEqual(['b', 'c']);
+    expect(events[1]).toEqual({ type: 'inc.event', topic: 'updates', sender, payload });
+    for (const windowId of ['a', 'b', 'c']) expect(sentTo(ctx, windowId, 'inc.event')).toEqual([]);
+    ctx.hooks.canDeliverIncEvent = () => true;
+    runtime.handleMessage('a', { type: 'inc.emit', topic: 'updates', payload });
+    for (const windowId of ['b', 'c']) expect(sentTo(ctx, windowId, 'inc.event')).toEqual([events[1]]);
+  });
+
   it.each<Failure>(['false', 'throw'])('closes the channel with a reason for both endpoints when the transport reports %s', (failure) => {
     const channelId = open('a', 'b');
     unreachable.set('b', failure);

@@ -427,9 +427,11 @@ export interface SessionEntry {
    * How session identity was established (RENAME-01, v1.8 Phase 42).
    * 'nip-5d' = identity registered at iframe creation via originRegistry (canonical NIP-5D path).
    * 'legacy-auth' = legacy AUTH handshake (pubkey is the derived keypair pubkey).
+   * 'wasm' = verified WebAssembly artifact or explicitly pinned local module.
+   * 'host-peer' = host-bundled INC peer with a private MessagePort.
    * Renamed from `identitySource: 'auth' | 'source'` in v1.8; see .changeset/v1-8-rename-01-session-provenance.md.
    */
-  provenance: 'nip-5d' | 'legacy-auth';
+  provenance: 'nip-5d' | 'legacy-auth' | 'wasm' | 'host-peer';
 }
 
 /** @deprecated Use SessionEntry. Will be removed in v0.9.0. */
@@ -536,6 +538,17 @@ export interface RuntimeAdapter {
   permissions?: PermissionAdapter;
   /** Send a NIP-01 message to a napplet by windowId. */
   sendToNapplet: SendToNapplet;
+  /**
+   * Optional synchronous preflight for an entire `inc.event` including the
+   * runtime-attested sender. Return false if the target carrier cannot deliver
+   * this value intact. A refusal or exception prevents the entire topic send.
+   * Check representation and capacity only, without sending or reserving.
+   *
+   * @param windowId - One live subscriber, excluding the sender.
+   * @param event - The exact outgoing topic envelope.
+   * @returns True when the subscriber's binding accepts the value.
+   */
+  canDeliverIncEvent?: (windowId: string, event: NappletMessage) => boolean;
 
   /**
    * Determines whether a session-established napplet may invoke a NAP domain.

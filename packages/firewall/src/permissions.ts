@@ -57,9 +57,14 @@ export function permissionLimits(options: PermissionPolicyOptions = {}): Permiss
 const HASH = /^[a-f0-9]{64}$/;
 const MANIFEST = /^nip5d:(?:35129:[a-f0-9]{64}:.+|15129:[a-f0-9]{64}|5129:[a-f0-9]{64})$/;
 
+// A WASM file event is an immutable snapshot. The publisher and event ID
+// both belong to the key. Its artifact digest is checked separately.
+const WASM_MANIFEST = /^wasm:1063:[a-f0-9]{64}:[a-f0-9]{64}$/;
+
 function principalSnapshot(principal: PermissionPrincipal): PermissionPrincipal {
   if (!principal || !HASH.test(principal.artifactHash)) throw new TypeError('Invalid permission artifact identity');
-  if (principal.kind === 'verified' && permissionText(principal.manifestKey) && MANIFEST.test(principal.manifestKey)) {
+  if (principal.kind === 'verified' && permissionText(principal.manifestKey)
+    && (MANIFEST.test(principal.manifestKey) || WASM_MANIFEST.test(principal.manifestKey))) {
     return Object.freeze({ kind: 'verified', manifestKey: principal.manifestKey, artifactHash: principal.artifactHash });
   }
   if (principal.kind === 'development' && permissionText(principal.target)) {

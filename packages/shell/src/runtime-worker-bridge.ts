@@ -50,6 +50,12 @@ export function createWorkerShellBridge(hooks: ShellAdapter, options: RuntimeWor
   const { host } = transport;
 
   return {
+    async mountWasm() {
+      throw new Error("[KEHTO_WASM_REQUIRES_MAIN] mountWasm requires runtimePlacement 'main'");
+    },
+    async attachHostPeer() {
+      throw new Error("[KEHTO_WASM_REQUIRES_MAIN] attachHostPeer requires runtimePlacement 'main'");
+    },
     handleMessage: transport.handleMessage,
     injectEvent(topic: string, payload: unknown): void {
       host.post({ t: 'inject', topic, payload });

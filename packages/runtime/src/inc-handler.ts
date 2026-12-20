@@ -200,16 +200,21 @@ function handleEmit(
   // The sender is the emitting endpoint's identifier, never caller data.
   const sender = state.endpoints.idFor(windowId);
   if (!sender) return;
-  for (const subscriberWindowId of subscribers) {
-    if (subscriberWindowId !== windowId) {
-      hooks.sendToNapplet(subscriberWindowId, {
-        type: 'inc.event',
-        topic,
-        sender,
-        ...(m.payload === undefined ? {} : { payload: m.payload }),
-      } as NappletMessage);
+  const event = {
+    type: 'inc.event', topic, sender,
+    ...(m.payload === undefined ? {} : { payload: m.payload }),
+  } as NappletMessage;
+  // NAP-INC topic sends have no delivery acknowledgement. Check the exact
+  // envelope on every carrier before the first recipient sees it.
+  const recipients = [...subscribers].filter((id) => id !== windowId);
+  if (hooks.canDeliverIncEvent) {
+    try {
+      for (const id of recipients) if (hooks.canDeliverIncEvent(id, event) !== true) return;
+    } catch {
+      return;
     }
   }
+  for (const id of recipients) hooks.sendToNapplet(id, event);
 }
 
 function handleSubscribe(

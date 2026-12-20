@@ -1,6 +1,10 @@
 
 // Factory function — main entry point
 export { createShellBridge, MAX_DEFERRED_MESSAGES, NAPPLET_HELLO } from './shell-bridge.js';
+export type {
+  HostPeer, HostPeerOptions, PreparedWasm, WasmEndpoint, WasmEnvelope, WasmHostOptions,
+  WasmManifest, WasmMount, WasmMountOptions, WasmStartOptions, WasmVerification,
+} from './wasm.js';
 export { denyNappletControllerAccess } from './gamepad-policy.js';
 export type { ShellBridge, ShellBridgeOptions, ShellBridgeExperimentalOptions, RuntimeWorkerStats } from './shell-bridge.js';
 export {

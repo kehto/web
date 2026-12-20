@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'">
+  <title>Kehto · WASM projection · Browser binding</title>
+  <style>
+    * { box-sizing: border-box }
+    body { font: 16px/1.5 system-ui, sans-serif; background: #edf2eb; color: #172f28; margin: 0 }
+    main { width: min(1200px, 94vw); margin: 32px auto }
+    header, footer, ul li { display: flex; justify-content: space-between; align-items: center }
+    header { margin-bottom: 22px }
+    h1 { font-size: 30px; letter-spacing: -1.6px; margin: 0 }
+    h1 span { font-size: 20px; font-weight: 450; color: #426155; letter-spacing: -.5px; margin-left: 14px }
+    #status { color: #265647; font-size: 14px; font-weight: 600 }
+    #status::before { content: ''; display: inline-block; width: 9px; height: 9px; background: #458548; border-radius: 50%; margin-right: 7px }
+    article { display: grid; grid-template-columns: minmax(0, 3fr) minmax(270px, 1fr); overflow: hidden; border-radius: 18px; background: #fff }
+    canvas { display: block; width: 100%; height: 100%; aspect-ratio: 3 / 2; background: #101917 }
+    aside { padding: 28px }
+    h2 { font-size: 21px; margin: 0 0 4px; letter-spacing: -.6px }
+    h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 1.4px; font-weight: 650; color: #587369; margin: 24px 0 8px }
+    p { margin: 0; font-size: 14px; color: #546b62 }
+    ul { margin: 0; padding: 0; font-size: 15px }
+    li { padding: 5px 0 }
+    small { color: #687871 }
+    .live { color: #267343; font-weight: 550 }
+    code { display: block; font-size: 13px; overflow-wrap: anywhere }
+    footer { margin-top: 20px; color: #50685f; font-size: 14px }
+    @media (max-width: 860px) {
+      article { display: block }
+      canvas { height: auto }
+      h1 span { display: block; margin: 0 }
+      footer { flex-wrap: wrap }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Kehto <span>WASM projection · Browser binding</span></h1>
+      <div id="status" role="status">Verifying module</div>
+    </header>
+    <article>
+      <canvas width="900" height="600"></canvas>
+      <aside>
+        <h2 id="title"></h2>
+        <p id="identity"></p>
+        <h3>Required contracts</h3>
+        <ul id="required"></ul>
+        <h3>Optional contracts</h3>
+        <ul id="optional"></ul>
+        <h3>Guest requests</h3>
+        <div id="requests"></div>
+        <h3>Artifact SHA-256</h3>
+        <code id="digest"></code>
+      </aside>
+    </article>
+    <footer><span>Dedicated guest worker · RGBA surface</span><span id="size"></span></footer>
+  </main>
+  <script type="module" src="./guest.js"></script>
+</body>
+</html>

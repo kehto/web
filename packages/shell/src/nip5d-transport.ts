@@ -100,7 +100,8 @@ export const REVOCATION_DETAIL: Readonly<Record<NappletRevocationReason, string>
   'invalid-hello': 'napplet.hello did not carry exactly one MessagePort',
   'second-load': 'The frame loaded a second document (navigation or reload)',
   'port-closed': 'The bound NIP-5D port closed or failed',
-  'deferred-overflow': `More than ${MAX_DEFERRED_MESSAGES} deferred messages were waiting for this frame`,
+  'deferred-overflow': 'The endpoint exceeded its deferred envelope budget',
+  'endpoint-failed': 'The isolated endpoint stopped or could no longer deliver messages',
   'nested-context': 'A napplet held a child browsing context',
   host: 'The host revoked the napplet binding',
   'runtime-worker-failed': 'The runtime worker failed, was terminated, or missed the revoke deadline',
@@ -110,7 +111,7 @@ export const REVOCATION_DETAIL: Readonly<Record<NappletRevocationReason, string>
  * Ask the host's filter what to do with an envelope. This is a policy decision,
  * so a filter that throws or returns an unknown value drops the envelope.
  */
-function decideDispatch(hooks: ShellAdapter, windowId: string, envelope: NappletMessage): NappletMessageDecision {
+export function decideDispatch(hooks: ShellAdapter, windowId: string, envelope: NappletMessage): NappletMessageDecision {
   if (!hooks.filterNappletMessage) return 'dispatch';
   try {
     const decision = hooks.filterNappletMessage(windowId, envelope);
