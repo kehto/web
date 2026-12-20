@@ -304,8 +304,18 @@ Use `workerFactory` when the bundler requires an explicit worker entry.
   intent handler.
 - Observation, filtering and ordered release use the same host hooks.
   Private endpoints cap each startup or deferred queue at 1,024 envelopes
-  and an estimated 16 MiB. A dropped channel emit or broadcast retires the
-  private endpoint so the peer receives a terminal record.
+  and an estimated 16 MiB. Startup keeps an extra 32 slots and 64 KiB for
+  channel closures in the same FIFO. A host filter that drops a channel
+  emit or broadcast retires the private endpoint so its peers get a terminal
+  record.
+- Use a toolkit with synchronous `canDeliver` on both `PreparedWasm` and
+  `WasmEndpoint`. The bridge connects on the first guest request or when
+  `start` resolves. Before topic fanout it checks the complete `inc.event`
+  against each WASM recipient's encoding and queue limits. If any recipient
+  refuses, none receive the event. Document-only topics keep structured clone
+  behavior. A refused channel open reports `target unavailable`. A failed
+  channel event closes only that channel with reason `delivery failed`,
+  including when its receiver has yet to connect.
 - `close()`, abort, revoked admission, worker failure and bridge destruction
   release the worker, session, subscriptions and channels. Use
   `onNappletRevoked` for lifecycle notifications and `onFailure` for private

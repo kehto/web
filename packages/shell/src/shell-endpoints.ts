@@ -23,9 +23,11 @@ interface Admission {
   readonly ceiling?: readonly string[];
   readonly signal?: AbortSignal;
   readonly onFailure?: (error: Error) => void;
+  readonly canDeliver?: (message: NappletMessage) => boolean;
 }
 
 interface Connection {
+  canDeliver?(message: NappletMessage): boolean;
   send(message: NappletMessage): void;
   close(): void;
 }
@@ -54,12 +56,26 @@ class EnvelopeQueue {
   private readonly items: NappletMessage[] = [];
   private bytes = 0;
 
+  constructor(private readonly reserveTerminals = false) {}
+
   get length(): number { return this.items.length; }
 
+  private sizeAfter(message: NappletMessage): number | undefined {
+    // At most 32 channels can be live per endpoint. Reserve terminal space
+    // inside the same FIFO, never charging a rejected enqueue to the budget.
+    const terminal = this.reserveTerminals && message.type === 'inc.channel.closed';
+    if (this.items.length >= MAX_DEFERRED_MESSAGES + (terminal ? 32 : 0)) return undefined;
+    const bytes = this.bytes + retainedBytes(message);
+    return bytes <= MAX_QUEUE_BYTES + (terminal ? 65536 : 0) ? bytes : undefined;
+  }
+
+  canPush(message: NappletMessage): boolean { return this.sizeAfter(message) !== undefined; }
+
   push(message: NappletMessage): boolean {
-    this.bytes += retainedBytes(message);
-    if (this.items.length >= MAX_DEFERRED_MESSAGES || this.bytes > MAX_QUEUE_BYTES) return false;
+    const bytes = this.sizeAfter(message);
+    if (bytes === undefined) return false;
     this.items.push(message);
+    this.bytes = bytes;
     return true;
   }
 
@@ -105,7 +121,7 @@ function normalized(message: NappletMessage): boolean {
 export class RoutedEndpoint {
   private readonly controller = new AbortController();
   private readonly deferred = new EnvelopeQueue();
-  private readonly outgoing = new EnvelopeQueue();
+  private readonly outgoing = new EnvelopeQueue(true);
   private readonly registration: SessionEntry;
   private unsubscribe?: () => void;
   private connection?: Connection;
@@ -179,16 +195,27 @@ export class RoutedEndpoint {
     this.signal.throwIfAborted();
   }
 
+  canDeliverIncEvent(event: NappletMessage): boolean {
+    if (this.signal.aborted || !this.registered() || !allowed(event, this.domains)) return false;
+    if (this.request.provenance === 'host-peer') return !!this.connection;
+    if (this.connection) return this.connection.canDeliver?.(event) === true;
+    return this.request.canDeliver?.(event) === true && this.outgoing.canPush(event);
+  }
+
   send(message: unknown): boolean {
     if (this.signal.aborted || !this.registered() || !allowed(message, this.domains)) return false;
+    const channel = message.type === 'inc.channel.event' || message.type === 'inc.channel.opened';
+    // Accept a channel handoff only when the guest binding can report
+    // success or refusal synchronously. A later startup drain would be too late.
+    if (!this.connection && channel) return false;
     try {
       if (this.connection) this.connection.send(message);
       else if (!this.outgoing.push(message)) throw new Error('Napplet startup queue full');
       return true;
     } catch (error) {
-      // INC reports failed handoff to both peers. Other responses have no
-      // transport failure envelope and need an observable endpoint failure.
-      if (!message.type.startsWith('inc.channel.')) this.fail(asError(error));
+      // The runtime retires just the failed channel. Topic preflight rejects
+      // unrepresentable payloads before fanout. Other errors retire the binding.
+      if (!channel && message.type !== 'inc.event') this.fail(asError(error));
       return false;
     }
   }
@@ -310,6 +337,11 @@ export class EndpointRegistry {
   remove(windowId: string): void {
     this.endpoints.delete(windowId);
     this.state.environments.delete(windowId);
+  }
+
+  canDeliverIncEvent(windowId: string, event: NappletMessage): boolean {
+    if (!this.prefix || !windowId.startsWith(this.prefix)) return true;
+    return this.get(windowId)?.canDeliverIncEvent(event) ?? false;
   }
 
   postToNapplet(windowId: string, message: unknown): boolean {

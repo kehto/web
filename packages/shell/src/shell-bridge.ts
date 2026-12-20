@@ -397,6 +397,7 @@ export function createShellBridge(hooks: ShellAdapter, options: ShellBridgeOptio
   const runtime: Runtime = createRuntime({
     ...runtimeHooks,
     isDomainAllowed: shellReadyState.isDomainAllowed,
+    canDeliverIncEvent: (windowId, event) => endpoints.canDeliverIncEvent(windowId, event),
   });
 
   function publishToEligibleNapplets(

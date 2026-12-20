@@ -53,26 +53,44 @@ function approvals(prompt: (p: ApprovalPrompt) => Promise<ApprovalAnswer>): Shel
 }
 
 /** A trusted toolkit double. The browser test exercises the real verifier, worker and guest. */
-function guest(manifest: Partial<WasmManifest> = {}, boot?: (start: WasmStartOptions) => void | Promise<void>) {
+function guest(manifest: Partial<WasmManifest> = {}, boot?: (start: {
+  onMessage(message: WasmEnvelope): void;
+}) => void | Promise<void>) {
   const verified: WasmManifest = {
     hash: HASH, publisher: null, id: null, required: ['storage'], optional: [], surface: 'none', ...manifest,
   };
   const send = vi.fn<(message: WasmEnvelope) => void>();
   const close = vi.fn();
+  const canDeliver = vi.fn<(event: WasmEnvelope) => boolean>(() => true);
+  const preparedCheck = vi.fn<(event: WasmEnvelope) => boolean>(() => true);
+  const endpoint = { send, close, canDeliver };
   const start = vi.fn(async (options: WasmStartOptions) => {
-    await boot?.(options);
-    return { send, close };
+    await boot?.({ onMessage: (message) => options.onMessage(message, endpoint) });
+    return endpoint;
   });
   const prepareWasm = vi.fn(async (options: WasmVerification) => {
     if ('verifyEvent' in options && !(await options.verifyEvent(options.manifest))) throw new Error('Bad signature');
-    return { manifest: verified, start };
+    return { manifest: verified, start, canDeliver: preparedCheck };
   });
   const input: WasmMountOptions = {
     prepareWasm, bytes: new Uint8Array(), manifest: {}, trustedLocalHash: HASH,
     domains: [...verified.required, ...verified.optional],
   };
   const callbacks = () => start.mock.calls[0]![0];
-  return { start, prepareWasm, send, close, input, callbacks, emit: (m: WasmEnvelope) => callbacks().onMessage(m) };
+  return {
+    start, prepareWasm, send, close, input, callbacks, canDeliver, preparedCheck,
+    emit: (m: WasmEnvelope) => callbacks().onMessage(m, endpoint),
+  };
+}
+
+function documentPeer(bridge: ShellBridge, windowId: string) {
+  const postMessage = vi.fn();
+  const frame = { postMessage, length: 0 } as unknown as Window;
+  originRegistry.register(frame, windowId, { dTag: windowId, aggregateHash: HASH });
+  originRegistry.setEnvironment(frame, { capabilities: { domains: ['inc'] }, services: [] });
+  const port = sendHello(bridge, frame);
+  const latest = (): WasmEnvelope => postMessage.mock.calls.at(-1)?.[0];
+  return { postMessage, send: port.deliver, latest };
 }
 
 afterEach(() => {
@@ -398,5 +416,153 @@ describe('WASM endpoint routing', () => {
     expect(bridge.runtime.getIncEndpointId(mount.windowId)).toBeUndefined();
     peer.close();
     expect(bridge.runtime.sessionRegistry.getAllEntries()).toEqual([]);
+  });
+});
+
+describe('mixed INC recipients', () => {
+  it('preflights the exact event for every carrier before the first topic delivery', async () => {
+    const bridge = shell();
+    const source = documentPeer(bridge, 'sender');
+    const html = documentPeer(bridge, 'receiver');
+    const topic = 'mixed';
+    const subscribe = { type: 'inc.subscribe', topic, id: 'subscribe' };
+    html.send(subscribe);
+    const date = new Date('2026-01-01T00:00:00Z');
+    source.send({ type: 'inc.emit', topic, payload: date });
+    expect(html.latest().payload).toEqual(date);
+    const wasm = guest({ required: ['inc'] });
+    const mount = await bridge.mountWasm(wasm.input);
+    wasm.emit(subscribe);
+    html.postMessage.mockClear();
+    wasm.send.mockClear();
+    wasm.canDeliver.mockImplementation(({ payload }) =>
+      !(payload instanceof Date) && !(payload instanceof ArrayBuffer && payload.byteLength >= 8 * 1024 * 1024));
+    for (const payload of [date, new ArrayBuffer(8 * 1024 * 1024)]) {
+      source.send({ type: 'inc.emit', topic, payload });
+      expect(html.postMessage).not.toHaveBeenCalled();
+      expect(wasm.send).not.toHaveBeenCalled();
+    }
+    const sender = bridge.runtime.getIncEndpointId('sender');
+    const payload = { data: new Float32Array([0, -0.5, 0.125]), bytes: new Uint8Array([1, 2, 255]).buffer };
+    const delivery = { type: 'inc.event', topic, sender, payload };
+    source.send({ type: 'inc.emit', topic, payload, sender: 'forged' });
+    expect(wasm.canDeliver).toHaveBeenLastCalledWith(delivery);
+    expect(wasm.send).toHaveBeenCalledExactlyOnceWith(delivery);
+    expect(html.postMessage).toHaveBeenCalledExactlyOnceWith(delivery, '*');
+    expect(wasm.preparedCheck).not.toHaveBeenCalled();
+    expect(wasm.close).not.toHaveBeenCalled();
+    mount.close();
+    source.send({ type: 'inc.emit', topic, payload: date });
+    expect(html.latest().payload).toEqual(date);
+  });
+
+  it('reports a refused open without retiring a guest or its established channels', async () => {
+    const bridge = shell();
+    const source = documentPeer(bridge, 'sender');
+    const wasm = guest({ required: ['inc'] });
+    const mount = await bridge.mountWasm(wasm.input);
+    const target = bridge.runtime.getIncEndpointId(mount.windowId);
+    wasm.send.mockImplementationOnce(() => { throw new Error('queue full'); });
+    source.send({ type: 'inc.channel.open', id: 'first', target });
+    expect(source.latest()).toEqual({ type: 'inc.channel.open.result', id: 'first', error: 'target unavailable' });
+    source.send({ type: 'inc.channel.open', id: 'second', target });
+    expect(source.latest().channelId).toEqual(expect.any(String));
+    expect(wasm.close).not.toHaveBeenCalled();
+  });
+
+  it.each(['unencodable', 'queue full'])('closes only the %s channel and delivers the terminal reason to both sides', async (failure) => {
+    const bridge = shell();
+    const source = documentPeer(bridge, 'sender');
+    const wasm = guest({ required: ['inc'] });
+    const onFailure = vi.fn();
+    const mount = await bridge.mountWasm({ ...wasm.input, onFailure });
+    const target = bridge.runtime.getIncEndpointId(mount.windowId);
+    source.send({ type: 'inc.channel.open', id: 'first', target });
+    const first = source.latest().channelId;
+    source.send({ type: 'inc.channel.open', id: 'second', target });
+    const second = source.latest().channelId;
+    wasm.send.mockImplementation((message) => {
+      if (message.type === 'inc.channel.event' && message.channelId === first) throw new Error(failure);
+    });
+    source.send({ type: 'inc.channel.emit', channelId: first, payload: failure === 'unencodable' ? new Date() : 1 });
+    const closed = { type: 'inc.channel.closed', channelId: first, reason: 'delivery failed' };
+    expect(source.latest()).toEqual(closed);
+    expect(wasm.send).toHaveBeenLastCalledWith(closed);
+    source.send({ type: 'inc.channel.emit', channelId: second, payload: 42 });
+    expect(wasm.send).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'inc.channel.event', channelId: second, payload: 42,
+    }));
+    source.send({ type: 'inc.channel.list', id: 'list' });
+    expect(source.latest().channels).toEqual([{ id: second, peer: target }]);
+    expect(wasm.canDeliver).not.toHaveBeenCalled();
+    expect(onFailure).not.toHaveBeenCalled();
+    expect(wasm.close).not.toHaveBeenCalled();
+  });
+
+  it('connects during the first boot request and closes once on abort before start settles', async () => {
+    const bridge = shell();
+    const source = documentPeer(bridge, 'sender');
+    const controller = new AbortController();
+    let finish!: () => void;
+    const wasm = guest({ required: ['inc'] }, (start) => {
+      start.onMessage({ type: 'inc.subscribe', id: 'first', topic: 'updates' });
+      return new Promise<void>((resolve) => { finish = resolve; });
+    });
+    const pending = bridge.mountWasm({ ...wasm.input, signal: controller.signal });
+    await vi.waitFor(() => expect(wasm.send).toHaveBeenCalledWith({ type: 'inc.subscribe.result', id: 'first' }));
+    source.send({ type: 'inc.emit', topic: 'updates', payload: 1 });
+    expect(wasm.canDeliver).toHaveBeenCalledOnce();
+    expect(wasm.preparedCheck).not.toHaveBeenCalled();
+    controller.abort();
+    finish();
+    await expect(pending).rejects.toThrow();
+    expect(wasm.close).toHaveBeenCalledOnce();
+  });
+
+  it('preflights before connect and preserves a terminal record even at the startup queue limit', async () => {
+    const bridge = shell();
+    const source = documentPeer(bridge, 'sender');
+    const html = documentPeer(bridge, 'receiver');
+    const topic = 'updates';
+    html.send({ type: 'inc.subscribe', id: 'listen', topic });
+    html.postMessage.mockClear();
+    let finish!: () => void;
+    const wasm = guest({ required: ['inc', 'theme'] }, () =>
+      new Promise<void>((resolve) => { finish = resolve; }));
+    const pending = bridge.mountWasm(wasm.input);
+    await vi.waitFor(() => expect(wasm.start).toHaveBeenCalledOnce());
+    const session = bridge.runtime.sessionRegistry.getAllEntries().find((entry) => entry.provenance === 'wasm')!;
+    const target = bridge.runtime.getIncEndpointId(session.windowId);
+    source.send({ type: 'inc.channel.open', id: 'early', target });
+    expect(source.latest()).toMatchObject({ error: 'target unavailable' });
+
+    // Exercise runtime delivery while the guest is registered but still starting.
+    const hostSend = (message: WasmEnvelope) => bridge.runtime.handleMessage(session.windowId, message);
+    hostSend({ type: 'inc.subscribe', id: 's', topic });
+    wasm.preparedCheck.mockReturnValueOnce(false);
+    source.send({ type: 'inc.emit', topic, payload: new Date() });
+    expect(html.postMessage).not.toHaveBeenCalled();
+    source.send({ type: 'inc.emit', topic, payload: 2 });
+    expect(html.latest().payload).toBe(2);
+    expect(wasm.preparedCheck).toHaveBeenCalledTimes(2);
+    const peer = bridge.runtime.getIncEndpointId('sender');
+    hostSend({ type: 'inc.channel.open', id: 'a', target: peer });
+    const first = source.latest().channelId;
+    hostSend({ type: 'inc.channel.open', id: 'b', target: peer });
+    const second = source.latest().channelId;
+    for (let i = 4; i < MAX_DEFERRED_MESSAGES; i++) bridge.publishTheme(THEME);
+    source.send({ type: 'inc.emit', topic, payload: 3 });
+    expect(html.latest().payload).toBe(2);
+    source.send({ type: 'inc.channel.emit', channelId: first, payload: 4 });
+    const closed = { type: 'inc.channel.closed', channelId: first, reason: 'delivery failed' };
+    expect(source.latest()).toEqual(closed);
+    finish();
+    const mount = await pending;
+    expect(wasm.send).toHaveBeenCalledTimes(MAX_DEFERRED_MESSAGES + 1);
+    expect(wasm.send).toHaveBeenLastCalledWith(closed);
+    source.send({ type: 'inc.channel.emit', channelId: second, payload: 5 });
+    expect(wasm.send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'inc.channel.event', payload: 5 }));
+    expect(wasm.close).not.toHaveBeenCalled();
+    mount.close();
   });
 });

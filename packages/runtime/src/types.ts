@@ -538,6 +538,17 @@ export interface RuntimeAdapter {
   permissions?: PermissionAdapter;
   /** Send a NIP-01 message to a napplet by windowId. */
   sendToNapplet: SendToNapplet;
+  /**
+   * Optional synchronous preflight for an entire `inc.event` including the
+   * runtime-attested sender. Return false if the target carrier cannot deliver
+   * this value intact. A refusal or exception prevents the entire topic send.
+   * Check representation and capacity only, without sending or reserving.
+   *
+   * @param windowId - One live subscriber, excluding the sender.
+   * @param event - The exact outgoing topic envelope.
+   * @returns True when the subscriber's binding accepts the value.
+   */
+  canDeliverIncEvent?: (windowId: string, event: NappletMessage) => boolean;
 
   /**
    * Determines whether a session-established napplet may invoke a NAP domain.

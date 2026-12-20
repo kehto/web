@@ -259,7 +259,12 @@ pinned `trustedLocalHash`. Never derive that pin from a downloaded event.
 
 The default main runtime placement supports both `mountWasm` and
 `attachHostPeer`. The latter returns a private, INC-only port for a trusted
-bundled peer. See the [integration guide](../../docs/packages/shell.md#wasm-web-projection-experimental)
+bundled peer. Use a toolkit with synchronous `canDeliver` on the prepared and
+live guest. Kehto checks each WASM subscriber before INC topic fanout. If one
+can't accept the value, no subscriber receives it. A channel handoff failure
+closes just that channel and tells both peers why.
+
+See the [integration guide](../../docs/packages/shell.md#wasm-web-projection-experimental)
 and [real-browser test](../../tests/e2e/harness/wasm/README.md).
 
 ## Public API

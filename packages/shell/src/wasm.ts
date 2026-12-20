@@ -25,6 +25,8 @@ export type WasmEnvelope = { readonly type: string; readonly [key: string]: unkn
 
 /** A single interruptible guest, started by the trusted toolkit. */
 export interface WasmEndpoint {
+  /** Check live exposure, exact encoding and queue room without sending. */
+  canDeliver(message: WasmEnvelope): boolean;
   send(message: WasmEnvelope): void;
   close(): void;
 }
@@ -40,13 +42,15 @@ export interface WasmHostOptions {
 /** The toolkit starts the worker only after the bridge approves the domains. */
 export interface WasmStartOptions extends WasmHostOptions {
   readonly domains: readonly string[];
-  readonly onMessage: (message: WasmEnvelope) => void;
+  readonly onMessage: (message: WasmEnvelope, endpoint: WasmEndpoint) => void;
   readonly onClose: (error?: Error) => void;
 }
 
 /** Verified module waiting for policy admission. */
 export interface PreparedWasm {
   readonly manifest: WasmManifest;
+  /** Check declared domains and exact encoding before the worker connects. */
+  canDeliver(message: WasmEnvelope): boolean;
   start(options: WasmStartOptions): Promise<WasmEndpoint>;
 }
 
@@ -132,18 +136,35 @@ export async function mountWasm(
   const binding = await registry.admit(runtime, {
     provenance: 'wasm', identity: wasmIdentity(verified, trustedLocalHash),
     required: verified.required, optional: verified.optional, ceiling, signal, onFailure,
+    canDeliver: (event) => prepared.canDeliver(event as WasmEnvelope),
   });
+  let connected: WasmEndpoint | undefined;
+  function connect(guest: WasmEndpoint): void {
+    if (connected === guest) return;
+    if (connected) {
+      guest.close();
+      throw new Error('WASM toolkit replaced a live endpoint');
+    }
+    connected = guest;
+    binding.connect({
+      canDeliver: (event) => guest.canDeliver(event as WasmEnvelope),
+      send: (envelope) => guest.send(envelope as WasmEnvelope),
+      close: () => guest.close(),
+    });
+  }
   try {
     binding.signal.throwIfAborted();
     const guest = await prepared.start({
       domains: binding.domains, canvas, workerFactory, timeoutMs, signal: binding.signal,
-      onMessage: binding.receive,
+      onMessage(message, endpoint) {
+        // The toolkit installs its receiver before a guest can send during boot.
+        connect(endpoint);
+        binding.receive(message);
+      },
       onClose: (error) => binding.fail(error ?? new Error('WASM guest closed')),
     });
-    binding.connect({
-      send: (envelope) => guest.send(envelope as WasmEnvelope),
-      close: () => guest.close(),
-    });
+    connect(guest);
+    binding.signal.throwIfAborted();
     return handle(binding);
   } catch (error) {
     binding.close();

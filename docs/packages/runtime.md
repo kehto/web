@@ -2,6 +2,13 @@
 
 The experimental WASM projection uses the same `runtime.handleMessage` path and authorization checks as other endpoints. `SessionEntry.provenance` records `wasm` for a verified or locally pinned guest and `host-peer` for a bundled INC peer. The shell registers a fresh live identifier at admission. Use `getIncEndpointId` to address an INC peer and preserve the complete session identity when applying policy.
 
+Hosts bridging INC between projections can supply `RuntimeAdapter.canDeliverIncEvent`.
+It receives each subscriber's window ID and the complete outgoing `inc.event`,
+including its runtime-assigned sender, before fanout begins. Check whether
+the carrier can represent and accept that envelope without sending it. Returning
+false or throwing cancels the entire emission. Document-only adapters can omit
+this synchronous check.
+
 ## Relay approval boundary
 
 Relay requests create an immutable destination plan before approval. Registered
