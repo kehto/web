@@ -97,6 +97,7 @@ pnpm add @kehto/shell @kehto/runtime @kehto/acl @napplet/core @napplet/nap nostr
 | Area | Exports |
 |------|---------|
 | Factory | `createShellBridge`, `ShellBridge`, `NAPPLET_HELLO` |
+| Experimental WASM and local peers | `WasmMountOptions`, `WasmMount`, `HostPeerOptions`, `HostPeer`, `WasmVerification`, `PreparedWasm`, `WasmHostOptions`, `WasmStartOptions`, `WasmEndpoint`, `WasmManifest`, `WasmEnvelope` |
 | Hooks | `adaptHooks`, `randomUUID`, `BrowserDeps`, `ShellAdapter`, `ShellCapabilities`, `UploadHooks`, `IntentHooks`, `LinkHooks`, `CommonHooks`, `ListsHooks`, `SerialHooks`, `BleHooks`, `WebrtcHooks`, `DmHooks`, `UnroutedMessageInfo`, `NappletRevocation`, `NappletRevocationReason`, `NappletMessageDecision`, `MAX_DEFERRED_MESSAGES`, `NappletMessageTarget` |
 | Protocol and capability types | `NostrEvent`, `NostrFilter`, `NappletMessage`, `Capability`, `ALL_CAPABILITIES` |
 | Shell init and bootstrap | `buildShellCapabilities`, `injectNappletNamespacePrelude`, `renderNappletNamespacePrelude`, `NappletNamespacePreludeOptions` |
@@ -224,6 +225,113 @@ Legacy object-form `invoke(request)` and `open(archetype, payload?, opts?)`
 remain bounded compatibility adapters and warn once per iframe with
 `KEHTO_COMPAT_INTENT_OBJECT_INVOKE`. Their removal conditions are tracked in
 [compatibility](https://github.com/kehto/web/blob/main/docs/compatibility.md).
+
+## WASM Web projection (experimental)
+
+The [WASM Web draft](https://github.com/napplet/naps/blob/6ca494ce66a7ad51e124ff3519d4414d078cbd57/projections/wasm-web.md)
+describes a standalone module, a signed kind 1063 file event and a worker
+binding. A host selects this projection explicitly. Kehto never infers it
+from the URL and does not create a document, iframe or shim for the guest.
+
+### Mount a signed guest
+
+Install a trusted revision of [`@napplet/wasm`](https://github.com/napplet/wasm)
+in the embedding application. Supplying `prepareWasm` keeps the toolkit and
+worker out of applications that only host documents. The host resolves the
+manifest and downloads the exact module bytes under its own network policy.
+
+```ts
+import { createShellBridge } from '@kehto/shell';
+import { prepareWasm } from '@napplet/wasm';
+import { verifyEvent } from 'nostr-tools/pure';
+
+const bridge = createShellBridge({
+  ...hooks,
+  crypto: { ...hooks.crypto, verifyEvent: async event => verifyEvent(event) },
+});
+const guest = await bridge.mountWasm({
+  prepareWasm, bytes, manifest, canvas,
+  domains: ['storage', 'theme'],
+  signal: viewLifetime.signal,
+  onFailure: error => showLaunchError(error.message),
+});
+showAvailableContracts(guest.domains);
+// On view disposal
+guest.close();
+```
+
+The toolkit checks the event ID and signature using the host verifier, then
+the byte count, SHA-256, ABI and module. Supply the trusted toolkit and worker
+factory from the application bundle. Never import code from guest metadata.
+For a local installation the trusted package supplies both the unsigned
+manifest template and a separate lowercase SHA-256 pin in `trustedLocalHash`.
+A failed signed launch never falls back to local trust. Signed snapshots use
+the publisher, event ID and artifact digest for policy. Local pins and bundled
+peers have distinct development identities and cannot persist grants.
+
+For `rgba8`, provide a dedicated canvas with CSS width and height independent
+of its backing store. The guest draws its own pixels and consumes surface
+events. The toolkit owns input, resize, accessibility, watchdog and cleanup.
+A `none` surface needs no canvas. The page CSP needs permission to compile
+WebAssembly and load the trusted module worker. For a same-origin build,
+allow `'wasm-unsafe-eval'` in `script-src` and `'self'` in `worker-src`.
+Use `workerFactory` when the bundler requires an explicit worker entry.
+`timeoutMs` sets the guest startup and individual delivery deadline.
+
+### Admission, dispatch and cleanup
+
+- Kehto intersects the manifest's bare `R` and `O` domains with live
+  capabilities, the host's `capabilities.resolveEnvironment` policy and any
+  explicit `domains` ceiling. Without that ceiling, a per-identity policy or
+  scoped approvals, the effective set is empty. Expose a contract only when
+  its backing service and dependencies are available for this identity.
+- To offer a custom contract, list it in `domains` and register a live
+  service on the adapter with an explicit inbound `messageCapabilities`
+  map. The identity policy must retain both the service and its domain.
+  Attachment-only services and disabled backends stay unavailable. The
+  ordinary runtime checks each operation's ACL mapping before dispatch.
+- With `permissions`, interface approvals complete before execution. A
+  refused or unavailable required domain rejects the mount. Optional domains
+  can be omitted. An exposed `shell` describes this instance and has no
+  separate interface grant. The binding sends its one `shell.ready` after
+  receiver installation. Other domains work independently of the exchange.
+- Each instance gets a fresh opaque `windowId`. Dispatch goes through the
+  existing runtime, ACL, approval and service checks. Available domains are
+  frozen for that instance. Remount to change them. Intent handling requires
+  a host-verified catalog mapping. A kind 1063 `i` tag does not advertise an
+  intent handler.
+- Observation, filtering and ordered release use the same host hooks.
+  Private endpoints cap each startup or deferred queue at 1,024 envelopes
+  and an estimated 16 MiB. A dropped channel emit or broadcast retires the
+  private endpoint so the peer receives a terminal record.
+- `close()`, abort, revoked admission, worker failure and bridge destruction
+  release the worker, session, subscriptions and channels. Use
+  `onNappletRevoked` for lifecycle notifications and `onFailure` for private
+  binding errors. Handle a rejected mount promise separately.
+
+### Connect a trusted local peer
+
+A controller bundled with the host can use INC without a synthetic document.
+Supply a stable application-owned name and the trusted controller digest.
+The port accepts INC envelopes only. The runtime generates both endpoint IDs
+and checks channel policy at open.
+
+```ts
+const peer = await bridge.attachHostPeer({ dTag: 'controller', aggregateHash });
+peer.port.onmessage = ({ data }) => receiveInc(data);
+const target = bridge.runtime.getIncEndpointId(guest.windowId);
+if (target) peer.port.postMessage({ type: 'inc.channel.open', id: 'connect', target });
+// Dispose the controller and its channels
+peer.close();
+```
+
+Both methods require the default main runtime placement and reject early
+with `KEHTO_WASM_REQUIRES_MAIN` under worker placement. The guest itself
+always runs in a separate worker. The opt-in
+[browser test](https://github.com/kehto/web/tree/main/tests/e2e/harness/wasm)
+runs with `pnpm test:wasm /path/to/wasm` after building both projects. It
+signs the local Snake Scoreboard fixture with a disposable key and checks
+rejections, rendered pixels, guest input, theme changes and teardown.
 
 ## Runtime placement (experimental)
 
