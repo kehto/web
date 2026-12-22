@@ -83,6 +83,8 @@ pnpm add @kehto/runtime @kehto/acl @napplet/core @napplet/nap
   [NAP-INC at `005a70fd3e3f80f8221219c298c3a74170735b82`](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INC.md#schemas).
   `runtime.getIncEndpointId(windowId)` is the host's peer-selection lookup. A `d` tag target is rejected
   (`KEHTO_INC_DTAG_TARGET_RETIRED` in the [compatibility register](https://github.com/kehto/web/blob/main/docs/compatibility.md)).
+  Channel broadcasts exclude the sender. A channel back to the same endpoint still carries direct
+  emits and has no surviving peer to notify when the endpoint goes away.
 - NAP-INC channel limits (napplet/naps#162): established channel traffic is never budgeted or dropped silently.
   `RuntimeAdapter.sendToNapplet` may return `false` (or throw) when it could not hand a message over; an
   undeliverable `inc.channel.event` closes that one channel with `reason: "delivery failed"` for both endpoints,

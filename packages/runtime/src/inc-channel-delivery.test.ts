@@ -1,5 +1,5 @@
 /**
- * NAP-INC channel delivery limits (napplet/naps#162).
+ * NAP-INC channel delivery and limits (napplet/naps#162).
  *
  * Authority: napplet/naps master `005a70fd3e3f80f8221219c298c3a74170735b82`,
  * `naps/NAP-INC.md`, Channel management: "When a limit prevents delivery on a
@@ -25,7 +25,7 @@ function sentTo(ctx: MockRuntimeContext, windowId: string, type: string): Wire[]
     .map((sent) => sent.message as Wire);
 }
 
-describe('NAP-INC channel delivery failure closes that channel (napplet/naps#162 @ 005a70f)', () => {
+describe('NAP-INC channel delivery (napplet/naps#162 @ 005a70f)', () => {
   let ctx: MockRuntimeContext;
   let runtime: Runtime;
   /** Windows whose transport cannot carry `inc.channel.event`. */
@@ -65,6 +65,41 @@ describe('NAP-INC channel delivery failure closes that channel (napplet/naps#162
     for (const [windowId, hash] of [['a', 'a'], ['b', 'b'], ['c', 'c']] as const) {
       runtime.sessionRegistry.register(windowId, createNip5dSessionEntry(windowId, `${windowId}-dtag`, hash.repeat(64)));
     }
+  });
+
+  it('excludes the broadcasting endpoint but still delivers direct emits to its own channel', () => {
+    // Two instances of the same manifest and artifact are still distinct endpoints.
+    runtime.sessionRegistry.register('b', createNip5dSessionEntry('b', 'a-dtag', 'a'.repeat(64)));
+    const self = open('a', 'a');
+    const other = open('a', 'b');
+    const sender = runtime.getIncEndpointId('a');
+    expect(sender).not.toBe(runtime.getIncEndpointId('b'));
+    ctx.sent.length = 0;
+
+    runtime.handleMessage('a', { type: 'inc.channel.broadcast', payload: 'group' });
+    expect(ctx.sent).toEqual([{
+      windowId: 'b', message: { type: 'inc.channel.event', channelId: other, sender, payload: 'group' },
+    }]);
+
+    runtime.handleMessage('a', { type: 'inc.channel.emit', channelId: self, payload: 'direct' });
+    expect(sentTo(ctx, 'a', 'inc.channel.event')).toEqual([
+      { type: 'inc.channel.event', channelId: self, sender, payload: 'direct' },
+    ]);
+  });
+
+  it.each(['destroyed', 'replaced'])('only notifies surviving peers when an endpoint is %s', (lifecycle) => {
+    open('a', 'a');
+    const channelId = open('b', 'a');
+    ctx.sent.length = 0;
+
+    if (lifecycle === 'destroyed') runtime.destroyWindow('a');
+    else runtime.sessionRegistry.register('a', createNip5dSessionEntry('a', 'a-dtag', 'a'.repeat(64)));
+
+    expect(ctx.sent).toEqual([{
+      windowId: 'b', message: { type: 'inc.channel.closed', channelId, reason: 'peer destroyed' },
+    }]);
+    expect(listed('a')).toEqual([]);
+    expect(listed('b')).toEqual([]);
   });
 
   it.each<Failure>(['false', 'throw'])('closes the channel with a reason for both endpoints when the transport reports %s', (failure) => {

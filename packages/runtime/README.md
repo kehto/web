@@ -246,7 +246,10 @@ service-over-INC prefix dispatch, or runtime payload-kind inference. Arbitrary
 opaque topic strings, including `?` and `#`, are routed by their complete exact
 text. The runtime derives the
 **runtime-attested endpoint identifier** from the registered source; callers never supply a
-sender, topic delivery excludes its source, and IDs/payloads are opaque.
+sender, and IDs and payloads are opaque. Topic delivery and channel broadcasts
+exclude the source endpoint. If you open a channel to your own endpoint,
+`inc.channel.emit` still reaches it. Destroying or replacing the endpoint
+sends `peer destroyed` only to surviving peers.
 
 Channel limits follow napplet/naps#162: after open the runtime does not
 re-authorize or budget individual channel messages, and it never drops one
