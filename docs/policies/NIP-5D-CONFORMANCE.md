@@ -267,6 +267,29 @@ is deprecated and ignored (`KEHTO_OBSERVE_FRAME_LOCK_IGNORED`). Detection,
 not prevention: a child created and removed between two of those events goes
 unseen, and one that is seen has already run once.
 
+**Worker placement cadence** (experimental `runtimePlacement: 'worker'`,
+kehto/web#568; NIP-5D checked at nostr-protocol/nips#2303 head `c56ab13d`).
+The port lives in the runtime worker, so the main thread no longer sees each
+envelope. The frame host keeps the checks on hello, frame load and release of
+deferred envelopes, and checks `length` for every window the worker reports in
+an `activity` batch, at most once per `activityIntervalMs` (default 16 ms,
+ceiling 1000 ms). In-thread placement keeps the per-envelope check. NIP-5D's
+MUST is to treat a child it sees as replacement; a check on every port message
+is a "can", so the batch cadence still conforms, with a longer unseen window.
+
+Teardown in worker placement: the frame host sends `revoke`, the worker calls
+`port.close()`, ends INC channels (`peer destroyed` to surviving peers),
+destroys the window and confirms with `revoked`; only then does the host get
+`onNappletRevoked` and the frame is removed. If `revoked` misses
+`revokeDeadlineMs` (default 2000 ms, ceiling 30000 ms), the frame host
+terminates the worker and revokes every napplet bound to it
+(`runtime-worker-failed`), and so does a worker `error` or fatal report.
+**Known window:** envelopes the worker had already queued when the main thread
+decided to revoke can still be handled before `revoke` arrives. The in-thread
+synchronous close has no such window. Whether terminating the worker surfaces
+as the port closing on the napplet side is engine behaviour and is not yet
+measured per engine.
+
 A napplet's own *static* `<iframe>` is instantiated by the HTML parser, which is
 not a Trusted Types sink, so the shell scans the verified bytes and refuses any
 that declare a frame element (`nappletMarkupHasFrame` / `assertNappletHasNoFrame`

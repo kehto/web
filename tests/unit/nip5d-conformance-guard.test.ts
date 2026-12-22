@@ -37,6 +37,19 @@ const relaySubscribeRoutingSurfaces = [
     markers: ['relay hints require RuntimeAdapter.permissions', 'new URL(value)', 'snapshotRelayPlan'],
   },
   {
+    // kehto/web#568 phase 2: a relay service in its own worker plans there, so the hint bypass holds.
+    file: 'packages/shell/src/service-worker-core.ts',
+    markers: ['service.planRelayOperation(message.windowId, message.message)', 'executeRelayOperation'],
+  },
+  {
+    file: 'packages/shell/src/runtime-service-forward.ts',
+    markers: ['planRelayOperationAsync', "t: 'plan'", "t: 'exec'"],
+  },
+  {
+    file: 'packages/shell/src/service-placement.test.ts',
+    markers: ["relay: 'wss://explicit.test'", 'expect(pool.selectRelayTier).not.toHaveBeenCalled()'],
+  },
+  {
     file: 'tests/unit/relay-hint-authority.test.ts',
     markers: ["'fallback', 'pool', 'coordinated'", 'origin revocation', 'replacement source'],
   },
@@ -272,6 +285,24 @@ describe('NIP-5D conformance static guards', () => {
     // Development targets run under the same default as resolved napplets.
     expect(paja).toContain('assertNappletHasNoFrame(fetched.html);');
     expect(policy).toContain('### Nested browsing contexts');
+  });
+
+  it('keeps the nested-context checks and explicit close in worker placement (kehto/web#568)', () => {
+    const transport = readRepoFile('packages/shell/src/runtime-worker-transport.ts');
+    const worker = readRepoFile('packages/shell/src/runtime-worker-core.ts');
+    const policy = readRepoFile('docs/policies/NIP-5D-CONFORMANCE.md');
+    // Hello and load reuse the in-thread checks; each activity batch and deferred release re-checks the frame.
+    expect(transport).toContain("else if (hasNestedContext(sourceWindow)) {");
+    expect(transport).toContain('createFrameObserver(observed, revokeNapplet)');
+    expect(transport).toContain("for (const windowId of message.windowIds) if (checkFrame(windowId)) pushFocus(windowId);");
+    expect(transport).toContain("case 'release-check': host.post({ t: 'release-ok', windowId: message.windowId, ok: checkFrame(message.windowId) });");
+    // The port moves before start(), and the main thread never posts NAP messages on it.
+    expect(transport).toContain("host.post({ t: 'bind', windowId, port, registration }, [port]);");
+    expect(transport).not.toMatch(/port\.(postMessage|start)\(/);
+    // NIP-5D: close() is explicit on every teardown path in the worker.
+    expect(worker).toMatch(/function revoke\(state: WorkerState, windowId: string\): void \{[\s\S]*?binding\.port\.close\(\);/);
+    expect(policy).toContain('**Worker placement cadence**');
+    expect(policy).toContain('**Known window:**');
   });
 
   it('locks CSP-exempt resource hints by default, with a host byte scan', () => {
@@ -632,6 +663,14 @@ describe('NIP-5D conformance static guards', () => {
     }
   });
 
+  it('keeps relay selection out of the worker-placed relay forwarder (NAP-RELAY napplet/naps#2 @ 9f30b35, kehto/web#568)', () => {
+    // The forwarder must ask the worker's own relay service for a plan, so an explicit
+    // `relay` hint bypasses selection exactly as in createRelayPoolService / createCoordinatedRelay.
+    const forward = readRepoFile('packages/shell/src/runtime-service-forward.ts');
+    expect(forward).not.toMatch(/selectRelayTier|selectPublishRelayTier/);
+    expect(forward).toContain("post({ t: 'plan', id, windowId, message })");
+  });
+
   it('keeps canonical NAP-RESOURCE URL/base64 transport wired through shell, services, Paja, and tests', () => {
     for (const { file, markers } of resourceCanonicalWireSurfaces) {
       const source = readRepoFile(file);
@@ -668,7 +707,8 @@ describe('NIP-5D conformance static guards', () => {
   });
 
   it('keeps handleRelayQuery wired to RelayEventResult query results', () => {
-    const relayHandlerSrc = readRepoFile('packages/runtime/src/relay-handler.ts');
+    // relay-query.ts holds the query collection split out of relay-handler.ts (kehto/web#568 phase 2).
+    const relayHandlerSrc = readRepoFile('packages/runtime/src/relay-handler.ts') + readRepoFile('packages/runtime/src/relay-query.ts');
     const relayTypes = readRepoFile(`${installedNapDist}/relay/types.d.ts`);
     const outboxTypes = readRepoFile(`${installedNapDist}/outbox/types.d.ts`);
     const coreTypes = readRepoFile(installedCoreDist);

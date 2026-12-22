@@ -8,6 +8,16 @@ services use `RelayPlanningServiceHandler`; direct adapters use
 delivery, encryption, signing, and transport. See [compatibility](/compatibility)
 for the retained legacy diagnostics.
 
+A relay service that runs in another thread (a worker-placed service,
+[kehto/web#568](https://github.com/kehto/web/issues/568)) can't plan
+synchronously. It implements the optional `planRelayOperationAsync`, which the
+runtime awaits instead of `planRelayOperation`; services without it keep the
+synchronous path and its ordering. While a subscribe's plan is pending, a
+`relay.close`, a newer subscribe with the same `subId`, or a replaced source
+cancels it. A planner that rejects or goes away is reported as
+`relay service unavailable` (`RELAY_SERVICE_UNAVAILABLE`), never as a denial;
+only `invalid relay destination` and `too many relays` pass through.
+
 Network relay hints require `RuntimeAdapter.permissions`. The runtime validates
 WebSocket URLs and presents canonical origins to `relay.network` approval before
 any transport. Hint URLs, filters and mutable host plans cannot change while a
@@ -39,7 +49,7 @@ pnpm add @kehto/runtime @kehto/acl @napplet/core @napplet/nap
 | Field | Value |
 |-------|-------|
 | Source | `packages/runtime/package.json`, `packages/runtime/src/index.ts` |
-| Version | `0.32.0` |
+| Version | `0.33.0` |
 | Runtime entry | `./dist/index.js` |
 | Types entry | `./dist/index.d.ts` |
 | Dependencies | `@kehto/acl`, `@noble/hashes`, `@noble/curves` |

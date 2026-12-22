@@ -3,7 +3,8 @@ import { HARNESS_PORT, HARNESS_URL } from '../helpers/harness-url.js';
 import { prepareNappletSrcdoc } from '@kehto/shell';
 import path from 'node:path';
 import fs from 'node:fs';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import { attachRelay } from './relay-server.js';
 
 const nappletFixturesDir = path.resolve(__dirname, '../../fixtures/napplets');
 
@@ -115,9 +116,22 @@ function resourceCorsFixture(): Plugin {
   };
 }
 
+/** Local NIP-01 relay on `/relay` (kehto/web#568 phase 2 e2e and benchmark). */
+function localRelay(): Plugin {
+  return {
+    name: 'local-relay',
+    configureServer(server) {
+      if (server.httpServer) server.middlewares.use(attachRelay(server.httpServer as Server));
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(attachRelay(server.httpServer as Server));
+    },
+  };
+}
+
 export default defineConfig({
   root: __dirname,
-  plugins: [resourceCorsFixture(), serveNapplets()],
+  plugins: [resourceCorsFixture(), serveNapplets(), localRelay()],
   resolve: {
     alias: {
       '@test/helpers': path.resolve(__dirname, '../../helpers'),
@@ -146,6 +160,13 @@ export default defineConfig({
       input: {
         main: path.resolve(__dirname, 'index.html'),
         gamepad: path.resolve(__dirname, 'gamepad.html'),
+        placement: path.resolve(__dirname, 'placement.html'),
+        'relay-setup': path.resolve(__dirname, 'relay-setup.ts'),
+      },
+      // The runtime worker imports the setup module by URL, so it keeps its exports and a fixed name.
+      preserveEntrySignatures: 'exports-only',
+      output: {
+        entryFileNames: (chunk) => (chunk.name === 'relay-setup' ? 'relay-setup.js' : 'assets/[name]-[hash].js'),
       },
     },
   },

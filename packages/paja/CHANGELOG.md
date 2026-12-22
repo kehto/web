@@ -1,5 +1,15 @@
 # @kehto/paja
 
+## 0.42.2
+
+### Patch Changes
+
+- Updated dependencies [5d9dc7e]
+- Updated dependencies [ffec463]
+  - @kehto/shell@0.40.0
+  - @kehto/runtime@0.33.0
+  - @kehto/services@0.36.2
+
 ## 0.42.1
 
 ### Patch Changes

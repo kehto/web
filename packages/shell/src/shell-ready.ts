@@ -120,7 +120,7 @@ function registerNip5dSessionIfNeeded({
   state.sessionRegistration.set(windowId, sourceRegistrationId);
 }
 
-function resolveNip5dIdentity(
+export function resolveNip5dIdentity(
   hooks: ShellAdapter,
   windowId: string,
   sourceWindow: Window,

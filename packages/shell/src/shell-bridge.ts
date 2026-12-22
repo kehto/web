@@ -12,8 +12,49 @@ import type { Theme } from '@napplet/nap/theme/types';
 import { createShellReadyState } from './shell-ready.js';
 import { bindShellServiceRouting } from './shell-init.js';
 import { createNip5dTransport, type NappletFrameObservation } from './nip5d-transport.js';
+import type { RuntimePlacement, ServicePlacement } from './runtime-link.js';
+import { workerPlacedServices, type ServiceWorkerOptions, type ServiceWorkerStats } from './runtime-service-host.js';
+import type { RuntimeWorkerOptions } from './runtime-worker-host.js';
+import { createWorkerShellBridge } from './runtime-worker-bridge.js';
 
 export { MAX_DEFERRED_MESSAGES, NAPPLET_HELLO } from './nip5d-transport.js';
+
+/** Time a runtime worker spent handling messages, from `getRuntimeWorkerStats`. */
+export interface RuntimeWorkerStats {
+  readonly busyMs: number;
+  readonly messages: number;
+  readonly uptimeMs: number;
+}
+
+/**
+ * Opinionated, unstable host policies (docs/policies/EXPERIMENTAL.md). Off by default.
+ */
+export interface ShellBridgeExperimentalOptions {
+  /**
+   * Where the runtime runs (kehto/web#568). `'main'` (default) is the in-thread
+   * path. `'worker'` keeps frames, `napplet.hello` and the NIP-5D frame checks on
+   * the main thread and moves napplet ports, routing, ACL, INC and worker-capable
+   * services into a dedicated worker.
+   */
+  readonly runtimePlacement?: RuntimePlacement;
+  /** Worker placement settings. Ignored in main placement. */
+  readonly runtimeWorker?: RuntimeWorkerOptions;
+  /**
+   * Where each service runs (kehto/web#568, phase 2). `'runtime'` (default)
+   * keeps phase 1 behaviour. `'worker'` runs the service in its own dedicated
+   * worker, reached from the runtime worker over an ordered link; it needs
+   * `runtimePlacement: 'worker'` and a `serviceWorkers` entry.
+   */
+  readonly servicePlacement?: Readonly<Record<string, ServicePlacement>>;
+  /** How to start each service that `servicePlacement` puts in `'worker'`. */
+  readonly serviceWorkers?: Readonly<Record<string, ServiceWorkerOptions>>;
+}
+
+/** Options for {@link createShellBridge}. */
+export interface ShellBridgeOptions {
+  /** Opinionated host policies, off by default. */
+  readonly experimental?: ShellBridgeExperimentalOptions;
+}
 
 /**
  * Shell-side message bridge that handles NIP-5D communication with napplet iframes.
@@ -208,8 +249,70 @@ export interface ShellBridge {
    * Access the underlying runtime instance for advanced use cases.
    * Provides direct access to the runtime's sessionRegistry, aclState,
    * and manifestCache.
+   *
+   * In worker placement the runtime lives in another thread, so reading this
+   * throws `[KEHTO_RUNTIME_IN_WORKER]`.
    */
   readonly runtime: Runtime;
+
+  /** Where this bridge's runtime runs. */
+  readonly runtimePlacement: RuntimePlacement;
+
+  /**
+   * Worker placement: push the host values the worker reads synchronously
+   * (user pubkey, signer presence, relay config, update behaviour, config
+   * overrides, availability) after the host changed them. `publishIdentityChanged`
+   * does this on its own. No-op in main placement.
+   *
+   * @example
+   * ```ts
+   * signer.connect().then(() => bridge.syncHostState());
+   * ```
+   */
+  syncHostState(): void;
+
+  /**
+   * Worker placement: time the runtime worker spent handling napplet and link
+   * messages since it started. Resolves `null` in main placement.
+   *
+   * @returns Busy time, message count and uptime in milliseconds
+   * @example
+   * ```ts
+   * const stats = await bridge.getRuntimeWorkerStats();
+   * ```
+   */
+  getRuntimeWorkerStats(): Promise<RuntimeWorkerStats | null>;
+
+  /**
+   * Time each worker-placed service spent handling its link. Resolves `{}`
+   * without worker-placed services.
+   *
+   * @returns Stats by service name
+   * @example
+   * ```ts
+   * const { relay } = await bridge.getServiceWorkerStats();
+   * ```
+   */
+  getServiceWorkerStats(): Promise<Record<string, ServiceWorkerStats>>;
+
+  /**
+   * Hand a port, such as an `AudioWorkletNode.port`, to the runtime worker
+   * (`'runtime'`) or to a worker-placed service, so media blocks go napplet →
+   * worker → port without touching the main thread. The port is transferred.
+   * The setup module or service module reads it with `context.mediaPort(name)`
+   * or `context.onMediaPort(listener)`. Worker placement only: main placement
+   * throws `[KEHTO_MEDIA_PORT_REQUIRES_WORKER]`.
+   *
+   * @param target - `'runtime'` or a service name `servicePlacement` puts in `'worker'`
+   * @param name - The name the worker side looks the port up by
+   * @param port - The port to transfer
+   * @example
+   * ```ts
+   * const node = new AudioWorkletNode(audioContext, 'pcm-sink');
+   * bridge.attachMediaPort('runtime', 'pcm', node.port);
+   * ```
+   */
+  attachMediaPort(target: string, name: string, port: MessagePort): void;
 
 }
 
@@ -220,6 +323,7 @@ export interface ShellBridge {
  * browser-oriented ShellAdapter into environment-agnostic RuntimeAdapter.
  *
  * @param hooks - Host application provides relay pool, auth, config, etc.
+ * @param options - Optional settings; `experimental.runtimePlacement: 'worker'` runs the runtime in a worker
  * @returns A ShellBridge instance ready to handle napplet messages
  * @example
  * ```ts
@@ -238,7 +342,16 @@ export interface ShellBridge {
  * const bridge = createShellBridge(hooks);
  * ```
  */
-export function createShellBridge(hooks: ShellAdapter): ShellBridge {
+export function createShellBridge(hooks: ShellAdapter, options: ShellBridgeOptions = {}): ShellBridge {
+  const experimental = options.experimental;
+  const runtimeInWorker = experimental?.runtimePlacement === 'worker';
+  const placedNames = workerPlacedServices(hooks, experimental?.servicePlacement, experimental?.serviceWorkers, runtimeInWorker);
+  if (runtimeInWorker) {
+    return createWorkerShellBridge(hooks, experimental.runtimeWorker ?? {}, {
+      names: placedNames,
+      ...(experimental.serviceWorkers ? { workers: experimental.serviceWorkers } : {}),
+    });
+  }
   const shellReadyState = createShellReadyState();
   const runtimeHooks = adaptHooks(hooks, {
     originRegistry,
@@ -310,6 +423,14 @@ export function createShellBridge(hooks: ShellAdapter): ShellBridge {
 
     get runtime() {
       return runtime;
+    },
+
+    runtimePlacement: 'main',
+    syncHostState(): void { /* main placement reads the host directly */ },
+    getRuntimeWorkerStats: () => Promise.resolve(null),
+    getServiceWorkerStats: () => Promise.resolve({}),
+    attachMediaPort(): void {
+      throw new Error('[KEHTO_MEDIA_PORT_REQUIRES_WORKER] attachMediaPort needs runtimePlacement \'worker\': in main placement the media path already runs on the main thread.');
     },
   };
 }

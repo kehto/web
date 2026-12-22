@@ -1,6 +1,6 @@
 {
   "name": "@kehto/shell",
-  "version": "0.39.0",
+  "version": "0.40.0",
   "description": "Shell runtime — relay bridge, ACL enforcement, signer proxy, storage proxy for hosting napplet iframe applications",
   "type": "module",
   "main": "./dist/index.js",
@@ -10,12 +10,21 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./runtime-worker.js": {
+      "import": "./dist/runtime-worker.js"
+    },
+    "./service-worker.js": {
+      "import": "./dist/service-worker.js"
     }
   },
   "files": [
     "dist"
   ],
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/runtime-worker.js",
+    "./dist/service-worker.js"
+  ],
   "publishConfig": {
     "access": "public"
   },

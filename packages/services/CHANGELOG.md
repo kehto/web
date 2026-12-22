@@ -1,5 +1,12 @@
 # @kehto/services
 
+## 0.36.2
+
+### Patch Changes
+
+- Updated dependencies [ffec463]
+  - @kehto/runtime@0.33.0
+
 ## 0.36.1
 
 ### Patch Changes

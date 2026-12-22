@@ -1,11 +1,15 @@
 {
   "name": "@kehto/shell",
-  "version": "0.39.0",
+  "version": "0.40.0",
   "license": "MIT",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./runtime-worker.js": "./src/runtime-worker.ts",
+    "./service-worker.js": "./src/service-worker.ts"
+  },
   "imports": {
     "@kehto/acl": "jsr:@kehto/acl@^0.20.8",
-    "@kehto/runtime": "jsr:@kehto/runtime@^0.32.0",
+    "@kehto/runtime": "jsr:@kehto/runtime@^0.33.0",
     "@napplet/core": "jsr:@napplet/core@^0.46.0",
     "@napplet/nap": "jsr:@napplet/nap@^0.45.1",
     "nostr-tools": "npm:nostr-tools@^2.23.3"

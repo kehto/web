@@ -78,7 +78,7 @@ pnpm add @kehto/shell @kehto/runtime @kehto/acl @napplet/core @napplet/nap nostr
 | Field | Value |
 |-------|-------|
 | Source | `packages/shell/package.json`, `packages/shell/src/index.ts` |
-| Version | `0.39.0` |
+| Version | `0.40.0` |
 | Runtime entry | `./dist/index.js` |
 | Types entry | `./dist/index.d.ts` |
 | Dependencies | `@kehto/acl`, `@kehto/runtime` |
@@ -224,6 +224,205 @@ Legacy object-form `invoke(request)` and `open(archetype, payload?, opts?)`
 remain bounded compatibility adapters and warn once per iframe with
 `KEHTO_COMPAT_INTENT_OBJECT_INVOKE`. Their removal conditions are tracked in
 [compatibility](https://github.com/kehto/web/blob/main/docs/compatibility.md).
+
+## Runtime placement (experimental)
+
+`createShellBridge` can run the runtime off the shell's main thread
+([kehto/web#568](https://github.com/kehto/web/issues/568), phase 1). Placement is
+opt-in and `'main'` stays the default, unchanged code path.
+
+```ts
+import { createShellBridge } from '@kehto/shell';
+
+const bridge = createShellBridge(adapter, {
+  experimental: {
+    runtimePlacement: 'worker',
+    runtimeWorker: {
+      setupModule: new URL('/runtime-setup.js', location.href).href, // optional
+      hostFunctions: { notifyUser: (text) => showToast(String(text)) },
+      policy: { rpcTimeoutMs: 30_000, revokeDeadlineMs: 2_000, activityIntervalMs: 16 },
+      onPersistError: (failure) => console.error(failure),
+    },
+  },
+});
+```
+
+| Concern | `'main'` | `'worker'` |
+|---|---|---|
+| iframe creation, `srcdoc`, CSP | main | main |
+| `napplet.hello` acceptance, identity binding | main | main binds, then transfers the port |
+| napplet port, `sendToNapplet`, ACL, sessions, INC | main | runtime worker |
+| host services | main | proxied back to main, or worker-native from the setup module |
+| second-load and nested-context checks | main, per envelope | main, per `activity` batch |
+| signer, relay pool, cache, DM, hotkeys, focus | main | main, called from the worker over the link |
+
+- **Handoff.** After the hello checks the frame host transfers the port in a
+  `bind` message before starting it, so messages already queued move with it.
+  The main thread keeps no usable port and never posts NAP messages.
+- **Synchronous host hooks** (`getUserPubkey`, signer presence, relay config,
+  `getNappUpdateBehavior`, `getConfigOverrides`, the default relay tier) read a
+  copy pushed at start. Call `bridge.syncHostState()` after changing them;
+  `publishIdentityChanged` does it for you. Filter-specific `selectRelayTier`
+  needs a worker-native relay pool.
+- **Storage.** ACL, state, manifest, secret and GUID persistence use an
+  in-memory copy of the `napplet*` / `napp-state:` keys. Writes apply at once in
+  the worker and are saved to `localStorage` in write order on the main thread.
+  A failed save goes to `onPersistError` (or warns
+  `[KEHTO_RUNTIME_WORKER_PERSIST_FAILED]` once).
+- **Link calls** to main-thread APIs carry the window id, are cancelled when
+  that window is revoked, time out after `rpcTimeoutMs`, and report the host's
+  failure as the domain's own error, never as a policy denial.
+- **Fail closed.** `permissions`, `legacyFirewall` and `filterNappletMessage`
+  can't run on the main thread for a worker runtime. Without a setup module the
+  bridge throws `[KEHTO_RUNTIME_WORKER_UNSUPPORTED_HOOK]`; a setup module that
+  doesn't return them makes the worker refuse to start. `onNappletMessage` only
+  warns (`KEHTO_RUNTIME_WORKER_OBSERVER_IGNORED`): export it from the setup
+  module instead. Without a setup module, worker placement runs with no filter.
+- **Setup module.** An ES module exporting
+  `setupRuntimeWorker(context): RuntimeWorkerSetup`. It can return worker-native
+  `services`, `permissions`, `legacyFirewall`, `filterNappletMessage`,
+  `onNappletMessage` and `onSendToNapplet`, and can call `context.callHost(name, ...args)`.
+- **Proxied host services** get a runtime context whose `resolveDTag` and
+  `listWindowIds` read the bound windows, `sendToEligibleNapplet` is checked in
+  the worker, and `hasCapability` reports only that the window is bound: the
+  ACL lives in the worker.
+- **Teardown.** `revoke` → the worker closes the port, ends INC channels,
+  destroys the window → `revoked` → `onNappletRevoked` and frame removal. A
+  missed `revokeDeadlineMs`, a worker `error`, or a fatal setup failure
+  terminates the worker and revokes every bound napplet with
+  `runtime-worker-failed`. See [NIP-5D conformance](https://github.com/kehto/web/blob/main/docs/policies/NIP-5D-CONFORMANCE.md).
+- **Not available in worker placement:** `bridge.runtime` (throws
+  `[KEHTO_RUNTIME_IN_WORKER]`), services registered after construction, and
+  `bridge.releaseDeferred` (deferral lives with the filter; release it with
+  `context.releaseDeferred` in the setup module).
+- **Packaging and CSP.** The worker ships as `@kehto/shell/runtime-worker.js`,
+  started with `new Worker(new URL('./runtime-worker.js', import.meta.url), { type: 'module' })`
+  (Vite and other bundlers pick this up). Pass `runtimeWorker.url` or
+  `createWorker` for a custom bundle. The host page CSP needs `worker-src` (or
+  `script-src`) to allow that URL.
+- **Benchmark.** `pnpm build && pnpm bench:runtime-placement` runs a
+  full-Chromium sweep of synthetic NAP-INC echo pairs in both placements and
+  writes `test-results/runtime-placement-bench.md`. It also runs a relay-heavy
+  scenario that compares a relay service on the main thread, in the runtime
+  worker, and in its own worker (`test-results/runtime-placement-relay-bench.md`).
+
+### Service placement (experimental)
+
+With the runtime in a worker, a service can run in its own dedicated worker
+([kehto/web#568](https://github.com/kehto/web/issues/568), phase 2). This is a
+plain `Worker`, not a browser `ServiceWorker`.
+
+```ts
+const bridge = createShellBridge(adapter, {
+  experimental: {
+    runtimePlacement: 'worker',
+    servicePlacement: { relay: 'worker' }, // default: 'runtime'
+    serviceWorkers: { relay: { module: new URL('/relay-service.js', location.href).href } },
+    runtimeWorker: {
+      policy: { serviceStartTimeoutMs: 10_000, servicePlanTimeoutMs: 10_000, maxPendingServiceRequests: 4_096 },
+      onServiceWorkerFailed: ({ name, detail }) => console.warn(name, detail),
+    },
+  },
+});
+```
+
+```mermaid
+flowchart LR
+  subgraph Main["Main thread: frame host"]
+    FH[frames, hello, NIP-5D checks]
+    SH[service worker control<br/>start, host calls, media ports, stats]
+  end
+  subgraph RW["Runtime worker"]
+    P[napplet ports]
+    R[createRuntime: routing, ACL,<br/>relay authorization, signing]
+    F[forwarding service 'relay']
+  end
+  subgraph SW["Service worker 'relay'"]
+    S[relay service<br/>plan + execute]
+    WS[(WebSockets)]
+  end
+  N[napplet] <-- NAP over its port --> P
+  P --> R --> F
+  F <-- "dedicated ordered link<br/>(MessageChannel)" --> S
+  S <--> WS
+  SH -- "init + link end" --> S
+  SH -- "link end in init" --> RW
+```
+
+- **`'runtime'`** (default) keeps phase 1 behaviour: a `ShellAdapter.services`
+  entry is proxied back to the main thread; a setup-module service runs in the
+  runtime worker.
+- **`'worker'`** needs `runtimePlacement: 'worker'` and a `serviceWorkers[name]`
+  entry: a `module` that the default `@kehto/shell/service-worker.js` imports
+  (it exports `setupServiceWorker(context)` returning `{ service }`), or your own
+  bundled worker (`url` / `createWorker`) that calls
+  `startServiceWorker(dedicatedWorkerScope(), setup)`.
+- **Fail closed.** An unknown placement value, `'worker'` without a worker
+  runtime, a missing module, or a name that is also in `ShellAdapter.services`
+  throws (`KEHTO_SERVICE_PLACEMENT_INVALID`, `KEHTO_SERVICE_PLACEMENT_REQUIRES_WORKER`,
+  `KEHTO_SERVICE_WORKER_MODULE_MISSING`, `KEHTO_SERVICE_PLACEMENT_CONFLICT`).
+  A service worker that doesn't start within `serviceStartTimeoutMs` stops the
+  runtime worker from starting (`KEHTO_SERVICE_WORKER_FAILED`).
+- **Forwarding.** The main thread starts each service worker and hands one end
+  of a dedicated `MessageChannel` to it and the other to the runtime worker. The
+  runtime worker's forwarding service passes `(windowId, message)` with a
+  correlation id per request, and replies leave through the runtime worker,
+  which owns the napplet ports. `onPermissionDenied`, `onPermissionRevoked`,
+  `onCapabilityRevoked` and window destroy travel in order on the same link, so
+  a revoke reaches the service after the requests sent before it, and a reply
+  that arrives after the window is destroyed is dropped.
+- **Relay.** The relay service plans and executes in its own worker, next to
+  the pool that owns the WebSockets, so filter-specific `selectRelayTier` and the
+  explicit `relay` hint bypass work there. The runtime worker awaits the plan
+  (`planRelayOperationAsync`, at most `servicePlanTimeoutMs`) and keeps relay
+  authorization and signing.
+- **Failure is not denial.** If a service worker fails, open relay
+  subscriptions get `relay.closed` with `relay service unavailable`, pending
+  publishes and queries fail with the same error, and napplets stay bound.
+  `onServiceWorkerFailed` (or a `KEHTO_SERVICE_WORKER_FAILED` warning) reports it.
+- **Service context in a service worker.** `resolveDTag` and `listWindowIds`
+  read windows the runtime worker reported; `sendToEligibleNapplet` is checked
+  again in the runtime worker. `hasCapability` returns `false` and warns
+  `KEHTO_SERVICE_WORKER_CAPABILITY_UNAVAILABLE` once, because the ACL lives in
+  the runtime worker. `authorizeOperation` is not offered.
+- **Reply routes** are bounded by `maxPendingServiceRequests`; past it the
+  oldest route replies through its window's latest route
+  (`KEHTO_SERVICE_WORKER_ROUTES_EVICTED`, warned once).
+- **Media ports.** `bridge.attachMediaPort(target, name, port)` transfers a port,
+  such as an `AudioWorkletNode.port`, to the runtime worker (`'runtime'`) or a
+  worker-placed service. The setup or service module reads it with
+  `context.mediaPort(name)` or `context.onMediaPort(listener)`, so audio blocks
+  go napplet → worker → AudioWorklet without touching the main thread. No wire
+  message is involved.
+- **Stats.** `bridge.getServiceWorkerStats()` reports each service worker's busy
+  time.
+- **Packaging and CSP.** The service worker ships as
+  `@kehto/shell/service-worker.js`; the host page CSP needs `worker-src` for it.
+
+```mermaid
+sequenceDiagram
+  participant N as napplet
+  participant RW as runtime worker
+  participant SW as relay service worker
+  participant R as relay (WebSocket)
+  N->>RW: relay.subscribe {subId, filters}
+  RW->>SW: plan {id, windowId, message}
+  SW->>SW: selectRelayTier(filters) or relay hint
+  SW-->>RW: plan-result {relayUrls}
+  RW->>RW: authorize relay.subscribe (firewall)
+  RW->>SW: exec {id, windowId, message, plan}
+  SW->>R: REQ
+  R-->>SW: EVENT, EOSE
+  SW-->>RW: reply {id, relay.event / relay.eose}
+  RW->>N: relay.event, relay.eose (via its port)
+  N->>RW: relay.close
+  RW->>SW: message relay.close (same link, in order)
+  SW->>R: CLOSE
+  Note over RW,SW: revoke: revoked / destroyed follow in order;<br/>late replies for the window are dropped
+  alt service worker fails
+    RW->>N: relay.closed {reason: "relay service unavailable"}
+  end
+```
 
 ## Embedding URL and realm locks
 
