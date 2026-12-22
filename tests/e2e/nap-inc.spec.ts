@@ -146,7 +146,9 @@ test('nap-inc: a shell host endpoint is a channel peer of a real iframe napplet 
 
   // The napplet's injected binding materializes the inbound handle; it answers
   // over the real port and listens for the host's reply.
-  const frame = page.frames().find((f) => f.url().includes('/nap-inc/'))!;
+  // The harness hosts it through srcdoc, so find the frame by element, not URL.
+  const handle = await page.locator(`#${windowId}`).elementHandle();
+  const frame = (await handle!.contentFrame())!;
   const peer = await frame.evaluate(() => new Promise<string>((resolve) => {
     const inc = (window as unknown as { napplet: { inc: { channel: { onOpened(cb: (handle: {
       peer: string; emit(payload: unknown): void; on(cb: (event: { payload?: unknown }) => void): void;
