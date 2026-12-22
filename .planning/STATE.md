@@ -165,6 +165,7 @@ Authoritative: `nostr-protocol/nips` PR #2303 (`5D.md`) + `napplet/naps` registr
 
 | # | Description | Date | Commit | Status | Directory |
 |---|-------------|------|--------|--------|-----------|
+| 261222-t7h | Exclude the sender from INC channel broadcasts and notify surviving peers on teardown (#574) | 2026-12-22 | 375c9709 | 4,730 unit and 216 browser tests passed, 1 opt-in skip. Build, types, docs, CSP and quality passed. | [261222-t7h](./quick/261222-t7h-exclude-the-sending-inc-endpoint-from-ch/) |
 | 261213-hg5 | Enforce the NIP-5D host policy and WebRTC isolation at c56ab13d | 2026-12-13 | fix/nip5d-host-policy | 4,678 unit and 201 browser tests passed, 1 opt-in skip. Build, types, docs, maps and quality passed. | [261213-hg5](./quick/261213-hg5-enforce-nip5d-host-policy-and-realm-isol/) |
 | 261209-fra | Realm locks (iframe security policy) on by default in shell + Paja; warned opt-out; NIP-5D tripwire always on | 2026-12-09 | feat/realm-locks-default-on | passed; 4667 unit tests; docs:check; aislop 100; e2e 195 passed, 1 skipped | [261209-fra](./quick/261209-fra-realm-locks-default-on-with-opt-out-warn/) |
 | 261207-kq0 | Realm locks tolerate napplet-registered Trusted Types policies (pinned createPolicy stand-in; Svelte 5 mounts) | 2026-12-07 | fix/nested-lock-napplet-tt-policies | passed; 4651 unit tests; docs:check; aislop 100; e2e 190 passed (2 Paja WebRTC fail on main too) | [261207-kq0](./quick/261207-kq0-nested-lock-napplet-trusted-types-polici/) |
