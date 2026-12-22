@@ -193,6 +193,12 @@ The following elements of `@kehto/acl` are **not changed** by the NIP-5D migrati
 
 ### INC Capability Note
 
+> **Superseded by [kehto/web#548](https://github.com/kehto/web/issues/548):** INC now has
+> its own `inc:emit`, `inc:subscribe` and `inc:channel` capabilities, because NAP-INC
+> declares no dependency and peer messaging must not imply relay access. Persisted
+> grants migrate once; see `KEHTO_ACL_INC_CAPS_MIGRATED` in
+> [the compatibility register](../compatibility.md). The text below is historical.
+
 The `inc` NAP (inter-napplet communication) reuses `relay:write` for sending and `relay:read` for receiving rather than introducing new capability bits. This is intentional and matches the behavior of the old RUNTIME-SPEC: IPC_PEER messages (kind `29003`) that were not state operations required `relay:write` (sender) and `relay:read` (recipient).
 
 **Rationale:** INC traffic is inter-napplet relay traffic routed through the shell's internal bus. From an access-control perspective, it is semantically equivalent to relay publish/subscribe: one napplet emits an event that another napplet subscribes to. Granting a napplet `relay:write` implicitly allows it to emit INC messages; granting `relay:read` allows it to receive them. Introducing separate `inc:write` / `inc:read` bits would require changes to every existing ACL entry and would duplicate the semantics of `relay:write`/`relay:read` without adding additional security granularity.

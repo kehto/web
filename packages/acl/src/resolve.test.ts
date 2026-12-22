@@ -198,10 +198,12 @@ describe('resolveCapabilitiesNap', () => {
 
   describe('inc domain', () => {
     const incCapabilityCases: ReadonlyArray<readonly [string, CapabilityResolution]> = [
-      ['inc.emit', { senderCap: 'relay:write', recipientCap: 'relay:read' }],
-      ['inc.subscribe', { senderCap: 'relay:read', recipientCap: null }],
-      ['inc.unsubscribe', { senderCap: 'relay:read', recipientCap: null }],
-      ['inc.channel.open', { senderCap: 'relay:read', recipientCap: null }],
+      ['inc.emit', { senderCap: 'inc:emit', recipientCap: 'inc:subscribe' }],
+      ['inc.subscribe', { senderCap: 'inc:subscribe', recipientCap: null }],
+      ['inc.unsubscribe', { senderCap: 'inc:subscribe', recipientCap: null }],
+      ['inc.event', { senderCap: 'inc:subscribe', recipientCap: null }],
+      ['inc.channel.open', { senderCap: 'inc:channel', recipientCap: null }],
+      ['inc.channel.opened', { senderCap: 'inc:channel', recipientCap: null }],
       ['inc.channel.emit', { senderCap: null, recipientCap: null }],
       ['inc.channel.broadcast', { senderCap: null, recipientCap: null }],
       ['inc.channel.list', { senderCap: null, recipientCap: null }],

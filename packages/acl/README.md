@@ -65,7 +65,7 @@ check(state, id, CAP_RELAY_WRITE); // true (restored)
 ## Public API
 
 ### Types
-- `AclState` — immutable ACL state container
+- `AclState` — immutable ACL state container; its optional `revision` is a host-owned capability-layout marker that `serialize`/`deserialize`, every mutation and `migrateAclState` carry unchanged
 - `AclEntry` — per-identity entry (`caps`, `blocked`, `quota`)
 - `Identity` — `{ dTag, hash }` pair (NIP-5D 2-segment identity)
 - `Capability` — union of every canonical capability string
@@ -84,6 +84,9 @@ check(state, id, CAP_RELAY_WRITE); // true (restored)
 - `CAP_MEDIA_CONTROL`, `CAP_NOTIFY_SEND`, `CAP_NOTIFY_CHANNEL`, `CAP_THEME_READ`
 - `CAP_DM_READ`, `CAP_DM_WRITE`
 - `CAP_FS_READ`, `CAP_FS_WRITE`
+- `CAP_INC_EMIT`, `CAP_INC_SUBSCRIBE`, `CAP_INC_CHANNEL` — NAP-INC topic emit,
+  topic subscribe/receipt, and channel open/target. INC never needs relay access;
+  traffic on an open channel needs no further grant.
 
 ### State mutations
 - `createState` — create an empty AclState
