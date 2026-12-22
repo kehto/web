@@ -340,7 +340,7 @@ function handleChannelBroadcast(
   // close mutates the set, so iterate a snapshot.
   for (const channelId of Array.from(channels)) {
     const peer = peerOf(state, channelId, windowId);
-    if (peer) deliverChannelEvent(state, hooks, channelId, peer, sender, m);
+    if (peer && peer !== windowId) deliverChannelEvent(state, hooks, channelId, peer, sender, m);
   }
 }
 
@@ -386,7 +386,7 @@ function teardownChannel(
   try {
     if (destroyedWindowId) {
       const survivor = peerOf(state, channelId, destroyedWindowId);
-      if (survivor) {
+      if (survivor && survivor !== destroyedWindowId) {
         try {
           hooks.sendToNapplet(survivor, { type: 'inc.channel.closed', channelId, reason: 'peer destroyed' } as NappletMessage);
         } catch { /* channel teardown must still complete */ }

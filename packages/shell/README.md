@@ -105,8 +105,10 @@ including `?` and `#`. The binding never creates a normalized query-bearing
 wire/discovery identity,
 does not do prefix/wildcard/query-aware matching or service-over-INC prefix
 dispatch, and does not infer payload kinds. Runtime delivery supplies the
-**runtime-attested endpoint identifier**; no caller sender is accepted, topic source exclusion
-is runtime-owned, and IDs and payloads are opaque. `channel.open(target)` takes that identifier (an event
+**runtime-attested endpoint identifier** and ignores caller-supplied senders.
+The runtime excludes the source from topic delivery and channel broadcasts,
+even with a channel to itself. IDs and payloads are opaque.
+`channel.open(target)` takes that identifier (an event
 `sender`, a channel `peer`, or one the host selected with `bridge.runtime.getIncEndpointId(windowId)`); a manifest
 `d` tag is not a target and fails as `target not found`.
 

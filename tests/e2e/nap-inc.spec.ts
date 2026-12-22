@@ -116,6 +116,24 @@ test('nap-inc: same-d-tag instances get opaque endpoint identifiers usable as ch
   expect(outcome.opened.peer).toMatch(/^[0-9a-f]{32}$/);
   expect(outcome.opened.peer).not.toBe(event.sender);
 
+  // NAP-INC 005a70f excludes the broadcasting instance even with a channel to itself.
+  const broadcast = await page.evaluate(({ from, to, target }) => {
+    const open = { type: 'inc.channel.open', id: 'self', target };
+    const message = { type: 'inc.channel.broadcast', payload: 'group' };
+    window.__injectEnvelope__(from, open);
+    window.__injectEnvelope__(from, message);
+    return {
+      self: window.__getNapMessage__(from, 'inc.channel.open.result'),
+      local: window.__getNapMessage__(from, 'inc.channel.event'),
+      remote: window.__getNapMessage__(to, 'inc.channel.event'),
+    };
+  }, { from: emitter, to: receiver, target: event.sender });
+  expect(broadcast.self).toMatchObject({ id: 'self', channelId: expect.any(String), peer: event.sender });
+  expect(broadcast.local).toBeNull();
+  expect(broadcast.remote).toEqual({
+    type: 'inc.channel.event', channelId: outcome.byEndpoint.channelId, sender: event.sender, payload: 'group',
+  });
+
   // The endpoint going away closes the channel for the survivor.
   await page.evaluate((wid) => window.__unloadNapplet__(wid), emitter);
   await page.waitForFunction((wid) => window.__getNapMessage__(wid, 'inc.channel.closed') !== null, receiver, { timeout: 8_000 });

@@ -58,7 +58,10 @@ features live in their own NAP domains.
 
 The runtime attests identity from the registered endpoint: delivered topic and
 channel events contain a **runtime-attested endpoint identifier**, never a caller-supplied
-`sender`; IDs and payloads remain opaque. Topic delivery excludes its source.
+`sender`. IDs and payloads remain opaque. Topic delivery and channel broadcasts
+exclude the sending endpoint. A channel to the same endpoint still carries
+direct `inc.channel.emit` messages. Only surviving peers receive `peer destroyed`
+when an endpoint is destroyed or replaced.
 `target`, `sender`, and `peer` are runtime-assigned endpoint identifiers: opaque text, one per live registered
 endpoint, taken from the injected `crypto.randomUUID`, and carrying no manifest `d` tag, artifact hash, window ID,
 instance ID, or ordering. An identifier is assigned on first use, lasts until that registration is replaced or

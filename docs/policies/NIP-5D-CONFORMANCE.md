@@ -506,7 +506,10 @@ query-aware matching, service-over-INC prefix dispatch, synthetic senderless
 events, or runtime payload-kind inference. The runtime attaches a
 **runtime-attested endpoint identifier** to
 delivered events, does not accept caller `sender`, keeps payloads and IDs
-opaque, and excludes the source endpoint from topic fan-out.
+opaque, and excludes the source endpoint from topic fan-out and channel
+broadcasts. A second instance of the same artifact remains a distinct peer.
+When the source has a channel to itself, direct emits still reach it and
+there is no surviving peer on that channel to receive `peer destroyed`.
 
 Channel limits follow napplet/naps#162: after open the runtime does not
 re-authorize or budget individual channel messages, and it never drops one
