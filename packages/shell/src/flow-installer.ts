@@ -6,7 +6,7 @@ type Post = (message: object, transfer?: ArrayBuffer[]) => void;
 type CreateFlow = (post: Post, schedule: Schedule) => {
   readonly api: object;
   receive(value: unknown): void;
-  dispose(): void;
+  dispose(reason?: 'failed' | 'revoked'): void;
 };
 export type FlowInstaller = (target: Window, port: MessagePort) => object;
 
@@ -31,9 +31,9 @@ export function installFlow(create: CreateFlow): FlowInstaller {
     const data = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data')!.get!;
     const read = Function.prototype.call.bind(data);
     port.addEventListener('message', event => binding.receive(read(event)));
-    const revoke = () => schedule(binding.dispose);
-    port.addEventListener('messageerror', revoke, { once: true });
-    port.addEventListener('close', revoke, { once: true });
+    const dispose = (reason: 'failed' | 'revoked') => () => schedule(() => binding.dispose(reason));
+    port.addEventListener('messageerror', dispose('failed'), { once: true });
+    port.addEventListener('close', dispose('revoked'), { once: true });
     return binding.api;
   };
 }

@@ -83,7 +83,7 @@ describe('authorized prelude', () => {
     expect(post.mock.calls[1]).toEqual([{ done: true }]);
     port1.dispatchEvent(new MessageEvent('messageerror'));
     expect(dispose).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(dispose).toHaveBeenCalledWith('failed'));
     if (mode === 'scheduler') expect(postTask).toHaveBeenCalledWith(expect.any(Function), { priority: 'user-blocking' });
   });
 
@@ -214,5 +214,30 @@ describe('authorized prelude', () => {
     expect(fresh?.flowId).toBe('fresh');
     expect(fresh?.signal('ready')).toBe(true);
     await vi.waitFor(() => expect(received).toContainEqual({ type: 'flow.signal', flowId: 'fresh', payload: 'ready' }));
+  });
+
+  it('keeps an explicit terminal ahead of private delivery failure', () => {
+    const tasks: Array<() => void> = [];
+    const { port1, port2 } = new MessageChannel();
+    ports.push(port1, port2);
+    const install = new Function(`return ${renderFlowInstaller()}`)() as FlowInstaller;
+    const target = { setTimeout(callback: () => void) { tasks.push(callback); return 0; } } as Window;
+    const active: Handle[] = [];
+    const flow = install(target, port1) as Guest['flow'];
+    flow.onOpened(handle => active.push(handle));
+    const deliver = (message: object) => port1.dispatchEvent(new MessageEvent('message', { data: message }));
+    deliver({ ...opened, flowId: 'explicit' });
+    deliver({ ...opened, flowId: 'delivery-failed' });
+    tasks.shift()?.();
+    const terminals = active.map(() => vi.fn());
+    active.forEach((handle, index) => handle.onClosed(terminals[index]));
+    deliver({ type: 'flow.closed', flowId: 'explicit', reason: 'closed' });
+    port1.dispatchEvent(new MessageEvent('messageerror'));
+    while (tasks.length) tasks.shift()?.();
+    expect(terminals[0].mock.calls).toEqual([['closed']]);
+    expect(terminals[1].mock.calls).toEqual([['failed']]);
+    const late = vi.fn();
+    active[0].onClosed(late);
+    expect(late.mock.calls).toEqual([['closed']]);
   });
 });

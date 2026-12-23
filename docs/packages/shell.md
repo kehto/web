@@ -338,6 +338,10 @@ final argument names an existing local Git checkout. The command builds the
 exact detached revision using its lockfile in a temporary directory and
 checks the SHA-256 of every imported file before replacing it. The generated
 types append one host-only export, `Signal as FlowSignal`, for the API reference.
+An ordinary capability withdrawal or private-port close ends a FLOW processor
+as `revoked`; a private-port `messageerror` ends it as `failed`. If an explicit
+`flow.closed` was already queued, that terminal reason remains authoritative,
+and the installer drops later work without exposing carrier events to guest code.
 
 ## Runtime placement (experimental)
 
