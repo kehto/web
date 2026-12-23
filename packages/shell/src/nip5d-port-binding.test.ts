@@ -65,9 +65,15 @@ function nextMessage(port: MessagePort): Promise<unknown> {
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
 
-function setup(windowId = 'port-window') {
+function setup(
+  windowId = 'port-window',
+  configure?: (hooks: ShellAdapter) => void,
+  capabilities?: ShellAdapter['capabilities'],
+) {
   const revocations: NappletRevocation[] = [];
-  const bridge = createShellBridge(makeHooks((revocation) => revocations.push(revocation)));
+  const hooks = { ...makeHooks((revocation) => revocations.push(revocation)), ...(capabilities ? { capabilities } : {}) };
+  configure?.(hooks);
+  const bridge = createShellBridge(hooks);
   const win = makeFrameWindow();
   originRegistry.register(win, windowId, identity);
   const channel = new MessageChannel();
@@ -77,7 +83,7 @@ function setup(windowId = 'port-window') {
   const windowLevel = (data: unknown) => {
     bridge.handleMessage({ source: win, origin: 'null', data, ports: [] } as unknown as MessageEvent);
   };
-  return { bridge, win, windowId, napplet: channel.port1, hello, windowLevel, revocations };
+  return { bridge, hooks, win, windowId, napplet: channel.port1, hello, windowLevel, revocations };
 }
 
 describe('NIP-5D port-bound identity', () => {
@@ -247,6 +253,70 @@ describe('NIP-5D port-bound identity', () => {
     expect(revocations).toEqual([]);
     napplet.close();
     bridge.destroy();
+  });
+
+  it('drops port traffic when observation withdraws the source before session setup', async () => {
+    const { bridge, hooks, napplet, hello, win, windowId } = setup();
+    hello();
+    const inbox = vi.fn();
+    napplet.addEventListener('message', inbox);
+    napplet.start();
+    hooks.onNappletMessage = () => originRegistry.unregister(windowId);
+    napplet.postMessage({ type: 'shell.ready' });
+    await flush();
+
+    expect(originRegistry.getWindowId(win)).toBeUndefined();
+    expect(originRegistry.getPort(windowId)).toBeUndefined();
+    expect(inbox).not.toHaveBeenCalled();
+    bridge.destroy();
+    napplet.close();
+  });
+
+  it('does not create a session when environment resolution withdraws the source', () => {
+    const windowId = 'port-window';
+    const { bridge, hello, win } = setup(windowId, undefined, {
+      resolveEnvironment: () => {
+      originRegistry.unregister(windowId);
+      return { domains: ['shell'], services: [] };
+      },
+    });
+    hello();
+
+    expect(originRegistry.getWindowId(win)).toBeUndefined();
+    expect(bridge.runtime.sessionRegistry.getEntryByWindowId(windowId)).toBeUndefined();
+    bridge.destroy();
+  });
+
+  it('drops stale delivery after a filter replaces the source and admits the replacement', async () => {
+    let replace = true;
+    const { bridge, hooks, napplet, hello, windowId } = setup();
+    const replacement = makeFrameWindow();
+    const replacementChannel = new MessageChannel();
+    const handled = vi.spyOn(bridge.runtime, 'handleMessage');
+    hooks.filterNappletMessage = () => {
+      if (replace) {
+        replace = false;
+        originRegistry.register(replacement, windowId, identity);
+        bridge.handleMessage({ source: replacement, origin: 'null', data: { type: NAPPLET_HELLO }, ports: [replacementChannel.port2] } as unknown as MessageEvent);
+        return 'defer';
+      }
+      return 'dispatch';
+    };
+    hello();
+    napplet.postMessage({ type: 'relay.subscribe', subId: 'stale', filters: [] });
+    await flush();
+
+    expect(bridge.releaseDeferred(windowId)).toBe(0);
+    expect(handled).not.toHaveBeenCalled();
+    expect(originRegistry.getIframeWindow(windowId)).toBe(replacement);
+
+    replacementChannel.port1.postMessage({ type: 'relay.subscribe', subId: 'fresh', filters: [] });
+    await flush();
+    expect(handled).toHaveBeenCalledWith(windowId, expect.objectContaining({ subId: 'fresh' }));
+    handled.mockRestore();
+    bridge.destroy();
+    napplet.close();
+    replacementChannel.port1.close();
   });
 
   it('drops window-level messages from sources the shell did not create', () => {
