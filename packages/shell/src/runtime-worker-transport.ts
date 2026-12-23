@@ -42,7 +42,7 @@ interface FrameBinding {
   readonly sourceWindow: Window;
   readonly registration: BindRegistration;
   flowGranted: boolean;
-  flowFaults?: Map<string, (reason: FlowCloseReason) => void>;
+  flowFaults?: Map<string, (reason: FlowCloseReason, pullId?: string) => void>;
   bound: boolean;
   revoking?: { reason: NappletRevocationReason; frame: HTMLIFrameElement | undefined; timer: ReturnType<typeof setTimeout> };
 }
@@ -251,7 +251,9 @@ export function createWorkerTransport(hooks: ShellAdapter, options: RuntimeWorke
       case 'revoked': onRevoked(message.windowId); return;
       case 'flow-fault': {
         const binding = frames.get(message.windowId);
-        if (binding?.registration.registrationId === message.registrationId) binding.flowFaults?.get(message.flowId)?.(message.reason);
+        if (binding?.registration.registrationId === message.registrationId) {
+          binding.flowFaults?.get(message.flowId)?.(message.reason, message.pullId);
+        }
         return;
       }
       case 'revoke-request': revokeNapplet(message.windowId, message.reason); return;

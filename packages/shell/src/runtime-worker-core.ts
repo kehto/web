@@ -177,8 +177,8 @@ function bind(state: WorkerState, windowId: string, port: MessagePort, registrat
   notifyBound(state.setup, windowId, registration.environment);
   const flow = state.sends.contexts.get('flow')?.bindFlowTarget?.(windowId);
   if (flow?.isCurrent() && flow.isAllowed()) {
-    binding.flow = new FlowWorker(flow, (flowId, reason) => {
-      state.post({ t: 'flow-fault', windowId, registrationId: registration.registrationId, flowId, reason });
+    binding.flow = new FlowWorker(flow, (flowId, reason, pullId) => {
+      state.post({ t: 'flow-fault', windowId, registrationId: registration.registrationId, flowId, reason, pullId });
     });
   }
   state.post({ t: 'bound', windowId, ...(binding.flow ? { flowRegistration: registration.registrationId } : {}) });

@@ -2,7 +2,7 @@ import { inspectFlowPayload, type FlowCloseReason, type FlowInboundMessage, type
 import type { NappletMessage } from '@napplet/core';
 
 type Forward = (envelope: NappletMessage, transfer?: ArrayBuffer[]) => void;
-type Fault = (flowId: string, reason: FlowCloseReason) => void;
+type Fault = (flowId: string, reason: FlowCloseReason, pullId?: string) => void;
 
 /**
  * Only used when the retained host controller and the private port are on
@@ -15,16 +15,21 @@ export class FlowWorker {
 
   constructor(private readonly target: FlowTarget, private readonly fault: Fault) {}
 
-  private end(flowId: string, reason: FlowCloseReason): void {
-    this.pending.delete(flowId);
-    this.fault(flowId, reason);
+  private end(flowId: string, reason: FlowCloseReason, pullId?: string): void {
+    // The host controller decides whether a reply raced with cancellation.
+    // Keep siblings routable until the host actually closes the flow.
+    if (pullId !== undefined) this.fault(flowId, reason, pullId);
+    else {
+      this.pending.delete(flowId);
+      this.fault(flowId, reason);
+    }
   }
 
-  private move(flowId: string, payload: unknown, send: (buffers?: ArrayBuffer[]) => void): void {
+  private move(flowId: string, payload: unknown, send: (buffers?: ArrayBuffer[]) => void, pullId?: string): void {
     const verdict = inspectFlowPayload(payload, undefined, (_size, buffers) => {
       send(buffers ? Array.from(buffers) : undefined);
     });
-    if (verdict !== 'ok') this.end(flowId, verdict);
+    if (verdict !== 'ok') this.end(flowId, verdict, pullId);
   }
 
   toProcessor(message: FlowInboundMessage): void {
@@ -71,8 +76,8 @@ export class FlowWorker {
         if (typeof id !== 'string' || !id) return this.end(flowId, 'invalid');
         if (!pending.delete(id)) return;
         if (Object.hasOwn(message, 'error')) {
-          if (Object.hasOwn(message, 'payload') || typeof message.error !== 'string') return this.end(flowId, 'invalid');
-          if (message.error.length > 65_536) return this.end(flowId, 'overloaded');
+          if (Object.hasOwn(message, 'payload') || typeof message.error !== 'string') return this.end(flowId, 'invalid', id);
+          if (message.error.length > 65_536) return this.end(flowId, 'overloaded', id);
           send({ type, flowId, id, error: message.error } as NappletMessage);
           return;
         }
@@ -84,7 +89,8 @@ export class FlowWorker {
       }
       const payload = message.payload;
       const data = type === 'flow.signal' ? { type, flowId, payload } : { type, flowId, id, payload };
-      this.move(flowId, payload, stores => send(data as NappletMessage, stores));
+      this.move(flowId, payload, stores => send(data as NappletMessage, stores),
+        type === 'flow.pull.result' ? id as string : undefined);
     } catch {
       this.end(flowId, 'failed');
     }

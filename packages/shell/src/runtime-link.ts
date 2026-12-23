@@ -176,7 +176,7 @@ export type HostToWorker =
 export type WorkerToHost =
   | { t: 'ready' }
   | { t: 'bound'; windowId: string; flowRegistration?: number }
-  | { t: 'flow-fault'; windowId: string; registrationId: number; flowId: string; reason: FlowCloseReason }
+  | { t: 'flow-fault'; windowId: string; registrationId: number; flowId: string; reason: FlowCloseReason; pullId?: string }
   | { t: 'revoked'; windowId: string }
   | { t: 'revoke-request'; windowId: string; reason: NappletRevocationReason }
   | { t: 'activity'; windowIds: string[] }

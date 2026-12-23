@@ -75,5 +75,5 @@ export interface FlowTarget extends FlowTransport {
   /** Check that the selected registration still has its grant. */
   isAllowed(): boolean;
   /** A worker bridge can report failed handoff after local acceptance. */
-  onFault?(flowId: string, close: (reason: FlowCloseReason) => void): () => void;
+  onFault?(flowId: string, close: (reason: FlowCloseReason, pullId?: string) => void): () => void;
 }

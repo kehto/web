@@ -57,9 +57,18 @@ export class Processor {
 
   private live(): boolean {
     if (this.ended) return false;
-    if (this.target.isCurrent() && this.target.isAllowed()) return true;
-    this.close('revoked');
+    try {
+      if (this.target.isCurrent() && this.target.isAllowed()) return true;
+      this.close('revoked');
+    } catch {
+      this.close('failed');
+    }
     return false;
+  }
+
+  /** A cancelled pull can cross a worker's rejection of the same reply. */
+  fault(reason: FlowCloseReason, pullId?: string): void {
+    if (pullId === undefined || this.pending.has(pullId)) this.close(reason);
   }
 
   private post(message: FlowInboundMessage, transfer?: readonly ArrayBuffer[]): boolean {

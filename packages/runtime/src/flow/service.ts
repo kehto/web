@@ -1,7 +1,7 @@
 import type { ServiceRuntimeContext } from '../service-types.js';
 import { FlowBudget, MAX_CREDITS, MAX_FLOWS } from './budget.js';
 import { Processor } from './processor.js';
-import type { FlowObserver, FlowOpenOptions, FlowService, FlowServiceOptions, HostFlowHandle } from './types.js';
+import type { FlowObserver, FlowOpenOptions, FlowService, FlowServiceOptions, FlowTarget, HostFlowHandle } from './types.js';
 
 interface Session {
   readonly active: Map<string, Processor>;
@@ -51,15 +51,16 @@ export function createFlowService(options: FlowServiceOptions = {}): FlowService
     const { format, ticksPerSecond, capacity } = offer;
     const spec = Object.freeze({ format, ticksPerSecond, capacity });
     if (!valid(spec)) return null;
-    const target = context.bindFlowTarget?.(windowId);
-    if (!target || !target.isAllowed()) return null;
+    let target: FlowTarget | null | undefined;
     try {
+      target = context.bindFlowTarget?.(windowId);
+      if (!target || !target.isAllowed()) return null;
       if (options.authorize && options.authorize(windowId, spec) !== true) return null;
+      // A host policy callback may synchronously replace a grant or a frame.
+      if (!target.isCurrent() || !target.isAllowed()) return null;
     } catch {
       return null;
     }
-    // A host policy callback may synchronously replace a grant or a frame.
-    if (!target.isCurrent() || !target.isAllowed()) return null;
     const session = sessions.get(windowId) ?? { active: new Map<string, Processor>(), budget: new FlowBudget() };
     if (session.active.size >= MAX_FLOWS) return null;
     const flowId = (++nextFlow).toString(36);
@@ -72,7 +73,7 @@ export function createFlowService(options: FlowServiceOptions = {}): FlowService
     const processor = new Processor({ ...spec, flowId }, observer, target, session.budget, release);
     sessions.set(windowId, session);
     session.active.set(flowId, processor);
-    disconnect = target.onFault?.(flowId, reason => processor.close(reason));
+    disconnect = target.onFault?.(flowId, (reason, pullId) => processor.fault(reason, pullId));
     if (processor.open()) return processor.handle;
     release();
     return null;

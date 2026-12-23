@@ -128,6 +128,43 @@ afterEach(() => {
 
 describe('NAP-FLOW on authenticated Web ports (napplet/naps #170 6a8139c)', () => {
   const offer = { format: 'example.luminance', ticksPerSecond: 25, capacity: 2 };
+  it('lets cancellation beat a malformed worker reply already in transit', async () => {
+    const { handle } = inProcessWorker();
+    const flow = createFlowService();
+    const sink = { onResult: vi.fn(), onClosed: vi.fn() };
+    const active: HostFlowHandle[] = [];
+    const retired = vi.fn();
+    // The test listener runs just before the bridge consumes the same event.
+    // This orders cancellation after worker validation but before host delivery.
+    handle.addEventListener('message', event => {
+      if (event.data.t === 'flow-fault') retired(active[0].cancel(event.data.pullId));
+    });
+    const hooks = makeHooks({
+      services: { flow },
+      capabilities: { resolveEnvironment: () => ({ domains: ['flow'], services: [] }) },
+      onNappletBound: id => { active.push(flow.open(id, offer, sink)!); },
+      onNappletRevoked: vi.fn(),
+    });
+    const bridge = createShellBridge(hooks, {
+      experimental: { runtimePlacement: 'worker', runtimeWorker: { createWorker: () => handle } },
+    });
+    bridges.push(bridge);
+    const guest = loadNapplet(bridge, 'processor');
+    await guest.next('flow.opened');
+    const [processor] = active;
+    const stale = processor.pull(0, 1, null);
+    const live = processor.pull(1, 1, null);
+    await guest.next('flow.pull');
+    guest.send({ type: 'flow.pull.result', flowId: processor.flowId, id: stale, payload: new DataView(new ArrayBuffer(4)) });
+    await guest.next('flow.cancel');
+    expect(retired).toHaveBeenCalledWith(true);
+    guest.send({ type: 'flow.pull.result', flowId: processor.flowId, id: live, payload: 0.125 });
+    await vi.waitFor(() => expect(sink.onResult.mock.calls).toEqual([[{ id: live, payload: 0.125 }]]));
+    expect(sink.onClosed).not.toHaveBeenCalled();
+    expect(processor.outstanding).toBe(0);
+    expect(processor.close()).toBe(true);
+  });
+
   it('keeps an invalid transfer on its bound flow without failing a sibling in worker placement', async () => {
     const flow = createFlowService();
     const sink = { onResult: vi.fn(), onClosed: vi.fn() };

@@ -65,8 +65,8 @@ describe('FLOW on the internal worker hop', () => {
     const { worker, receive, fault, send } = intermediate();
     worker.toProcessor(pull);
     receive({ ...envelope, flowId: 'v' });
-    receive({ type: 'flow.close', flowId: 'v' });
-    expect(fault.mock.calls).toEqual([['v', 'invalid']]);
+    const correlated = 'id' in envelope && envelope.id === 'a';
+    expect(fault.mock.calls).toEqual([correlated ? ['v', 'invalid', 'a'] : ['v', 'invalid']]);
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -74,7 +74,7 @@ describe('FLOW on the internal worker hop', () => {
     const { worker, fault, receive, send, post } = intermediate();
     worker.toProcessor(pull);
     receive({ type: 'flow.pull.result', flowId: 'v', id: 'a', error: 'x'.repeat(65_537) });
-    expect(fault).toHaveBeenLastCalledWith('v', 'overloaded');
+    expect(fault).toHaveBeenLastCalledWith('v', 'overloaded', 'a');
     worker.toProcessor(opened);
     send.mockImplementationOnce(() => { throw new Error('host gone'); });
     receive({ type: 'flow.signal', flowId: 'v', payload: true });
@@ -83,7 +83,7 @@ describe('FLOW on the internal worker hop', () => {
     worker.toProcessor(opened);
     post.mockImplementationOnce(() => { throw new Error('port lost'); });
     worker.toProcessor(opened);
-    expect(fault.mock.calls).toEqual([['v', 'overloaded'], ['v', 'failed'], ['v', 'failed'], ['v', 'failed']]);
+    expect(fault.mock.calls).toEqual([['v', 'overloaded', 'a'], ['v', 'failed'], ['v', 'failed'], ['v', 'failed']]);
   });
 
   it('revokes both directions on permission loss and never posts to a successor', () => {
