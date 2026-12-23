@@ -29,7 +29,7 @@ import {
   warnWithoutRevocationHook,
   type Nip5dTransport,
 } from './nip5d-transport.js';
-import { isClaimedPort, originRegistry } from './origin-registry.js';
+import { isClaimedPort, originRegistry, watchPortRetirement } from './origin-registry.js';
 import type { BindRegistration, WorkerToHost } from './runtime-link.js';
 import { createRuntimeWorkerHost, type PlacedServices, type RuntimeWorkerHost, type RuntimeWorkerOptions } from './runtime-worker-host.js';
 import { resolveShellEnvironment } from './shell-init.js';
@@ -40,7 +40,11 @@ interface FrameBinding {
   readonly sourceWindow: Window;
   readonly dTag: string;
   bound: boolean;
-  revoking?: { reason: NappletRevocationReason; frame: HTMLIFrameElement | undefined; timer: ReturnType<typeof setTimeout> };
+  revoking?: {
+    reason?: NappletRevocationReason;
+    timer: ReturnType<typeof setTimeout>;
+    replacement?: { port: MessagePort; bind: () => void };
+  };
 }
 
 /** The worker-placement transport, plus the link host behind it. */
@@ -67,6 +71,31 @@ function registrationFor(hooks: ShellAdapter, windowId: string, sourceWindow: Wi
   };
 }
 
+/** Tell the host and remove the frame. Runs once the worker confirmed, or gave up. */
+function finish(hooks: ShellAdapter, windowId: string, reason: NappletRevocationReason, frame: HTMLIFrameElement | undefined): void {
+  warnWithoutRevocationHook(hooks);
+  try {
+    // An id-only callback must never withdraw a replacement registration.
+    if (!originRegistry.getIframeWindow(windowId)) {
+      hooks.onNappletRevoked?.({ windowId, reason, detail: REVOCATION_DETAIL[reason] });
+    }
+  } catch {
+    // A misbehaving host hook must not keep a revoked binding alive.
+  } finally {
+    if (reason !== 'host' && frame?.isConnected) frame.remove();
+  }
+}
+
+function closeFramePorts(frames: Map<string, FrameBinding>): void {
+  for (const [windowId, binding] of frames) {
+    frames.delete(windowId);
+    if (binding.revoking) clearTimeout(binding.revoking.timer);
+    const next = binding.revoking?.replacement;
+    if (originRegistry.getIframeWindow(windowId) === binding.sourceWindow ||
+      (next && originRegistry.getPort(windowId) === next.port)) originRegistry.unregister(windowId);
+  }
+}
+
 /**
  * Create the frame host for a worker-placed runtime.
  *
@@ -84,59 +113,52 @@ export function createWorkerTransport(hooks: ShellAdapter, options: RuntimeWorke
   const observed = new WeakMap<Window, HTMLIFrameElement>();
   let failed = false;
 
-  /** Tell the host and remove the frame. Runs once the worker confirmed, or gave up. */
-  function finish(windowId: string, reason: NappletRevocationReason, frame: HTMLIFrameElement | undefined): void {
-    warnWithoutRevocationHook(hooks);
-    try {
-      hooks.onNappletRevoked?.({ windowId, reason, detail: REVOCATION_DETAIL[reason] });
-    } catch {
-      // A misbehaving host hook must not keep a revoked binding alive.
-    } finally {
-      if (reason !== 'host' && frame?.isConnected) frame.remove();
-    }
-  }
-
   function failWorker(): void {
     if (failed) return;
     failed = true;
     host.terminate();
     for (const [windowId, binding] of Array.from(frames)) {
-      frames.delete(windowId);
       if (binding.revoking) {
-        clearTimeout(binding.revoking.timer);
-        finish(windowId, binding.revoking.reason, binding.revoking.frame);
+        onRevoked(windowId);
         continue;
       }
+      frames.delete(windowId);
       const frame = observed.get(binding.sourceWindow);
-      originRegistry.unregister(windowId);
-      finish(windowId, 'runtime-worker-failed', frame);
+      if (originRegistry.getIframeWindow(windowId) === binding.sourceWindow) originRegistry.unregister(windowId);
+      finish(hooks, windowId, 'runtime-worker-failed', frame);
     }
   }
 
+  function retire(windowId: string, binding: FrameBinding, reason?: NappletRevocationReason): void {
+    if (binding.revoking || failed || frames.get(windowId) !== binding) return;
+    binding.revoking = { reason, timer: setTimeout(failWorker, host.policy.revokeDeadlineMs) };
+    host.post({ t: 'revoke', windowId, reason: reason ?? 'host' });
+  }
+
   function revokeNapplet(windowId: string, reason: NappletRevocationReason = 'host'): void {
+    const source = originRegistry.getIframeWindow(windowId);
+    if (!source) return;
     const binding = frames.get(windowId);
-    const registered = originRegistry.getIframeWindow(windowId);
-    if (binding?.revoking) return;
-    if (!binding && !registered) return;
-    const frame = (registered && observed.get(registered)) || (binding && observed.get(binding.sourceWindow)) || undefined;
-    // Marks the Window spent so it can never be re-bound.
-    originRegistry.unregister(windowId);
-    if (!binding || failed) {
-      frames.delete(windowId);
-      finish(windowId, reason, frame);
-      return;
+    const transferred = binding?.sourceWindow === source && !failed;
+    try {
+      if (transferred) retire(windowId, binding, reason);
+    } finally {
+      originRegistry.unregister(windowId);
     }
-    const timer = setTimeout(failWorker, host.policy.revokeDeadlineMs);
-    binding.revoking = { reason, frame, timer };
-    host.post({ t: 'revoke', windowId, reason });
+    if (!transferred) finish(hooks, windowId, reason, observed.get(source));
   }
 
   function onRevoked(windowId: string): void {
     const binding = frames.get(windowId);
     if (!binding?.revoking) return;
-    clearTimeout(binding.revoking.timer);
+    const { reason, timer, replacement } = binding.revoking;
+    clearTimeout(timer);
     frames.delete(windowId);
-    finish(windowId, binding.revoking.reason, binding.revoking.frame);
+    if (reason) finish(hooks, windowId, reason, observed.get(binding.sourceWindow));
+    if (replacement && originRegistry.getPort(windowId) === replacement.port) {
+      if (failed) revokeNapplet(windowId, 'runtime-worker-failed');
+      else replacement.bind();
+    }
   }
 
   /** NIP-5D: a child browsing context is evidence the verified document was replaced. */
@@ -161,11 +183,13 @@ export function createWorkerTransport(hooks: ShellAdapter, options: RuntimeWorke
     switch (message.t) {
       case 'bound': {
         const binding = frames.get(message.windowId);
-        if (binding) binding.bound = true;
+        if (binding && !binding.revoking) binding.bound = true;
         return;
       }
       case 'revoked': onRevoked(message.windowId); return;
-      case 'revoke-request': revokeNapplet(message.windowId, message.reason); return;
+      case 'revoke-request':
+        if (!frames.get(message.windowId)?.revoking) revokeNapplet(message.windowId, message.reason);
+        return;
       case 'activity':
         for (const windowId of message.windowIds) if (checkFrame(windowId)) pushFocus(windowId);
         return;
@@ -192,10 +216,18 @@ export function createWorkerTransport(hooks: ShellAdapter, options: RuntimeWorke
     const registration = registrationFor(hooks, windowId, sourceWindow, origin);
     // Without a verified identity nothing is dispatched, as in main placement: the port stays unstarted.
     if (!registration) return;
-    frames.set(windowId, { sourceWindow, dTag: registration.dTag, bound: false });
-    // Transfer before start() or onmessage, so queued messages move with the port.
-    host.post({ t: 'bind', windowId, port, registration }, [port]);
-    pushFocus(windowId);
+    const bind = () => {
+      const binding = { sourceWindow, dTag: registration.dTag, bound: false };
+      frames.set(windowId, binding);
+      watchPortRetirement(port, () => retire(windowId, binding));
+      host.post({ t: 'bind', windowId, port, registration }, [port]);
+      pushFocus(windowId);
+    };
+    // The old worker session owns the id until its revoke acknowledgement.
+    // Leave the fresh port unstarted so its queued messages transfer in order.
+    const retiring = frames.get(windowId)?.revoking;
+    if (retiring) retiring.replacement = { port, bind };
+    else bind();
   }
 
   function handleMessage(event: MessageEvent): void {
@@ -209,7 +241,7 @@ export function createWorkerTransport(hooks: ShellAdapter, options: RuntimeWorke
       reportUnrouted(hooks, event, 'unregistered-window');
       return;
     }
-    const bound = Boolean(frames.has(windowId) || originRegistry.getPort(windowId));
+    const bound = Boolean(originRegistry.getPort(windowId));
     const failure = rejectWindowMessage(event, bound);
     if (failure) revokeNapplet(windowId, failure);
     else if (hasNestedContext(sourceWindow)) {
@@ -229,12 +261,7 @@ export function createWorkerTransport(hooks: ShellAdapter, options: RuntimeWorke
     observeFrame: frameObserver,
     boundWindowIds: () => Array.from(frames).filter(([, b]) => b.bound).map(([id]) => id),
     destroy() {
-      for (const windowId of Array.from(frames.keys())) {
-        const binding = frames.get(windowId);
-        if (binding?.revoking) clearTimeout(binding.revoking.timer);
-        if (binding) originRegistry.unregister(windowId);
-      }
-      frames.clear();
+      closeFramePorts(frames);
       host.destroy();
     },
   };

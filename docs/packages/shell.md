@@ -288,6 +288,10 @@ const bridge = createShellBridge(adapter, {
   ACL lives in the worker.
 - **Teardown.** `revoke` → the worker closes the port, ends INC channels,
   destroys the window → `revoked` → `onNappletRevoked` and frame removal. A
+  direct `originRegistry.unregister()` or replacement registration also retires
+  the worker's port. A fresh iframe can send its hello immediately. The host
+  holds that port until the worker confirms teardown of the old session.
+  An old frame's events and revocation callback cannot target the replacement. A
   missed `revokeDeadlineMs`, a worker `error`, or a fatal setup failure
   terminates the worker and revokes every bound napplet with
   `runtime-worker-failed`. See [NIP-5D conformance](https://github.com/kehto/web/blob/main/docs/policies/NIP-5D-CONFORMANCE.md).
