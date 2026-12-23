@@ -17,12 +17,11 @@
  */
 
 import { assertNappletFramePolicy } from './frame-policy.js';
-import { watchFlowPort } from './flow-port.js';
 import { hasNappletReferrerPolicy, hasNappletReferrerPolicyMeta, NAPPLET_REFERRER_POLICY } from './napplet-url-privacy.js';
 import type { Runtime } from '@kehto/runtime';
 import type { NappletMessage } from '@napplet/core';
 import { hasNestedContext } from './nested-context-tripwire.js';
-import { isClaimedPort, originRegistry } from './origin-registry.js';
+import { isClaimedPort, originRegistry, watchPortRetirement } from './origin-registry.js';
 import { handleShellReady, registerSourceSession, type ShellReadyState } from './shell-ready.js';
 import type { NappletMessageDecision, NappletRevocationReason, ShellAdapter, UnroutedMessageInfo } from './types.js';
 
@@ -235,7 +234,9 @@ export function createFrameObserver(
     }
     const win = originRegistry.getIframeWindow(windowId);
     if (win) observed.set(win, frame);
-    return observeNappletFrame(frame, windowId, observation, (reason) => revokeNapplet(windowId, reason));
+    return observeNappletFrame(frame, windowId, observation, (reason) => {
+      if (!win || originRegistry.getIframeWindow(windowId) === win) revokeNapplet(windowId, reason);
+    });
   };
 }
 
@@ -430,7 +431,7 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
       deferred: [],
     };
     bindings.set(windowId, binding);
-    watchFlowPort(port, () => runtime.revokeFlows(windowId));
+    watchPortRetirement(port, () => runtime.revokeFlows(windowId));
     const isCurrent = (): boolean => currentBinding(windowId) === binding;
     port.onmessage = (portEvent: MessageEvent) => {
       retireFlowAttachments(portEvent);

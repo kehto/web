@@ -467,6 +467,124 @@ describe('worker placement: port handoff', () => {
 });
 
 describe('worker placement: teardown', () => {
+  it.each(['before', 'after'])('retires a transferred port on direct withdrawal %s the worker confirms it', async when => {
+    const { bridge } = workerBridge(makeHooks());
+    const old = loadNapplet(bridge, 'processor');
+    if (when === 'after') await bridge.getRuntimeWorkerStats();
+    originRegistry.unregister('processor');
+    bridge.publishTheme({ colors: { background: '#abc' } } as never);
+    await expect(Promise.race([old.closed.then(() => 'closed'), old.next('theme.changed')])).resolves.toBe('closed');
+  });
+
+  it.each(['register', 'revoke'])('keeps the replacement hello while the old worker port retires via %s', async via => {
+    const onNappletRevoked = vi.fn();
+    const { bridge } = workerBridge(makeHooks({ onNappletRevoked }));
+    const old = loadNapplet(bridge, 'processor', 'first');
+    const frame: EventTarget = Object.assign(new EventTarget(), {
+      ownerDocument: { querySelectorAll: () => [{ content: "frame-src 'none'" }] },
+    });
+    const stop = bridge.observeFrame(frame as HTMLIFrameElement, 'processor');
+    await bridge.getRuntimeWorkerStats();
+    if (via === 'revoke') bridge.revokeNapplet('processor');
+    const fresh = loadNapplet(bridge, 'processor', 'second', ['shell', 'theme']);
+    fresh.send({ type: 'shell.ready' });
+    frame.dispatchEvent(new Event('load'));
+    frame.dispatchEvent(new Event('load'));
+    stop();
+    expect(originRegistry.getIframeWindow('processor')).toBe(fresh.win);
+    await old.closed;
+    expect(await fresh.next('shell.init')).toMatchObject({ capabilities: { domains: ['shell', 'theme'] } });
+    bridge.publishTheme({ colors: { background: '#abc' } } as never);
+    await fresh.next('theme.changed');
+    expect(old.inbox).toEqual([]);
+    expect(onNappletRevoked).not.toHaveBeenCalled();
+    bridge.revokeNapplet('processor');
+    await fresh.closed;
+    await bridge.getRuntimeWorkerStats();
+    expect(onNappletRevoked).toHaveBeenCalledOnce();
+  });
+
+  it('only binds the last replacement after consecutive withdrawals', async () => {
+    const { bridge } = workerBridge(makeHooks());
+    const first = loadNapplet(bridge, 'processor', 'first');
+    const second = loadNapplet(bridge, 'processor', 'second');
+    const last = loadNapplet(bridge, 'processor', 'last', ['shell']);
+    last.send({ type: 'shell.ready' });
+    await Promise.all([first.closed, second.closed]);
+    expect(await last.next('shell.init')).toMatchObject({ capabilities: { domains: ['shell'] } });
+    expect(originRegistry.getIframeWindow('processor')).toBe(last.win);
+  });
+
+  it('ignores a stale revoke request but fails the waiting replacement if its worker is lost', async () => {
+    const onNappletRevoked = vi.fn();
+    const { bridge, handle } = workerBridge(makeHooks({ onNappletRevoked }));
+    if (!(handle instanceof MessagePort)) throw new Error('test worker port unavailable');
+    const previous = loadNapplet(bridge, 'processor');
+    await bridge.getRuntimeWorkerStats();
+    const fresh = loadNapplet(bridge, 'processor', 'next');
+    handle.dispatchEvent(new MessageEvent('message', {
+      data: { t: 'revoke-request', windowId: 'processor', reason: 'port-closed' } satisfies WorkerToHost,
+    }));
+    expect(originRegistry.getIframeWindow('processor')).toBe(fresh.win);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      handle.dispatchEvent(new Event('error'));
+      await fresh.closed;
+      expect(onNappletRevoked.mock.calls).toEqual([[expect.objectContaining({ reason: 'runtime-worker-failed' })]]);
+      expect(originRegistry.getIframeWindow('processor')).toBeNull();
+    } finally {
+      previous.port.close();
+      warn.mockRestore();
+    }
+  });
+
+  it('leaves a fresh unclaimed registration alone when the previous bridge is destroyed', async () => {
+    const { bridge } = workerBridge(makeHooks());
+    const first = loadNapplet(bridge, 'processor');
+    const fresh = { length: 0 } as Window;
+    originRegistry.register(fresh, 'processor', { dTag: 'new', aggregateHash: HASH });
+    bridge.destroy();
+    await first.closed;
+    expect(originRegistry.getIframeWindow('processor')).toBe(fresh);
+  });
+
+  it('closes both the retiring endpoint and its waiting replacement when the bridge is destroyed', async () => {
+    const { bridge } = workerBridge(makeHooks());
+    const first = loadNapplet(bridge, 'processor');
+    const last = loadNapplet(bridge, 'processor', 'last');
+    bridge.destroy();
+    await Promise.all([first.closed, last.closed]);
+    expect(originRegistry.getIframeWindow('processor')).toBeNull();
+  });
+
+  it('removes only the failed frame if service shutdown registers a fresh window', async () => {
+    const fresh = { length: 0 } as Window;
+    const onNappletRevoked = vi.fn();
+    const { bridge, handle } = workerBridge(makeHooks({ onNappletRevoked, services: {
+      echo: { descriptor: { name: 'echo', version: '1' }, handleMessage: vi.fn(),
+        onUnregistered: () => originRegistry.register(fresh, 'processor', { dTag: 'new', aggregateHash: HASH }) },
+    } }));
+    if (!(handle instanceof MessagePort)) throw new Error('test worker port unavailable');
+    const old = loadNapplet(bridge, 'processor');
+    const remove = vi.fn();
+    const frame: EventTarget = Object.assign(new EventTarget(), {
+      ownerDocument: { querySelectorAll: () => [{ content: "frame-src 'none'" }] }, isConnected: true, remove,
+    });
+    const stop = bridge.observeFrame(frame as HTMLIFrameElement, 'processor');
+    await bridge.getRuntimeWorkerStats();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      handle.dispatchEvent(new Event('error'));
+      expect(remove).toHaveBeenCalledOnce();
+      expect(onNappletRevoked).not.toHaveBeenCalled();
+      expect(originRegistry.getIframeWindow('processor')).toBe(fresh);
+    } finally {
+      stop();
+      old.port.close();
+      warn.mockRestore();
+    }
+  });
+
   it('closes the port in the worker before the host removes the frame', async () => {
     const revocations: NappletRevocation[] = [];
     const { bridge } = workerBridge(makeHooks({ onNappletRevoked: (r) => revocations.push(r) }));

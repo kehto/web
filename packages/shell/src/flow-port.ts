@@ -1,22 +1,6 @@
 import type { FlowTransport } from '@kehto/runtime';
 import type { ShellAdapter, ShellEnvironment } from './types.js';
 
-// Notify before closing even when the host directly replaces an origin entry.
-const closing = new WeakMap<MessagePort, () => void>();
-
-export function watchFlowPort(port: MessagePort, revoke: () => void): void {
-  closing.set(port, revoke);
-}
-
-export function retireFlowPort(port: MessagePort): void {
-  const close = closing.get(port);
-  closing.delete(port);
-  try { close?.(); }
-  catch {
-    // A third-party service's teardown cannot keep a retiring private port alive.
-  }
-}
-
 /** Capture once. No global port lookup or payload conversion on each interval. */
 export function flowPort(port: MessagePort, isCurrent: () => boolean): FlowTransport {
   return {
