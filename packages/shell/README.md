@@ -210,8 +210,18 @@ survives same-frame navigation, but the port lives only in the verified document
   The shell can still offer the mediated `webrtc` domain.
 - `originRegistry.register()` throws for a `Window` that already handed over (or
   lost) its port. Create a fresh iframe for every reload or navigation.
+- Registration snapshots host-provided identity metadata before changing registry
+  ownership, so one logical window ID has one source owner even when host accessors
+  re-enter registration. Port traffic is authenticated internally against that exact
+  source `Window`, registration generation, and `MessagePort` before and after host
+  callbacks; stale traffic cannot establish a session, send `shell.init`, defer, or
+  dispatch. This internal predicate adds no public API or wire message and leaves
+  deferred ordering and optional `shell.ready` behavior unchanged.
 - `ShellAdapter.onNappletMessage(windowId, message)` observes each port envelope
   before dispatch, for logging or readiness tracking.
+
+This source-lifetime rule follows [NAP-SHELL at `napplet/naps` commit
+`005a70fd3e3f80f8221219c298c3a74170735b82`](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-SHELL.md): an endpoint is bound to verified identity before any domain is serviced, while `shell.ready` neither establishes nor replaces that identity.
 
 Napplets hosted with this prelude must not also import `@napplet/shim`, because
 the shim sends a second hello. The retired window-level transport is recorded as
