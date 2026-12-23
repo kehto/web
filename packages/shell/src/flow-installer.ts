@@ -1,7 +1,8 @@
 import { FLOW_BINDING_SOURCE } from './flow-binding.js';
 
 type Schedule = (drain: () => void) => void;
-type Post = (message: object, transfer?: readonly ArrayBuffer[]) => void;
+// The pinned factory passes a private, validated copy of the caller's list.
+type Post = (message: object, transfer?: ArrayBuffer[]) => void;
 type CreateFlow = (post: Post, schedule: Schedule) => {
   readonly api: object;
   receive(value: unknown): void;
@@ -24,7 +25,7 @@ export function installFlow(create: CreateFlow): FlowInstaller {
     const schedule: Schedule = task ? callback => { void task(callback, priority); }
       : callback => { timer(callback, 0); };
     const binding = create((message, transfer) => {
-      if (transfer?.length) post(message, [...transfer]);
+      if (transfer?.length) post(message, transfer);
       else post(message);
     }, schedule);
     const data = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data')!.get!;

@@ -53,13 +53,13 @@ describe('authorized prelude', () => {
     const read = vi.fn();
     const dispose = vi.fn();
     const api = Object.freeze({});
+    const snapshot = [new ArrayBuffer(8)];
     const install = installFlow((send, schedule) => ({
       api, dispose,
       receive(value) {
         schedule(() => {
           read(value);
-          const bytes = new ArrayBuffer(8);
-          send({ bytes }, [bytes]);
+          send({ bytes: snapshot[0] }, snapshot);
           send({ done: true });
         });
       },
@@ -78,7 +78,8 @@ describe('authorized prelude', () => {
     await vi.waitFor(() => expect(read).toHaveBeenCalledWith(opened));
     expect(port1.postMessage).not.toHaveBeenCalled();
     expect(post).toHaveBeenCalledTimes(2);
-    expect(post.mock.calls[0][1]).toHaveLength(1);
+    expect(post.mock.calls[0][1]).toBe(snapshot);
+    expect(snapshot[0].byteLength).toBe(0);
     expect(post.mock.calls[1]).toEqual([{ done: true }]);
     port1.dispatchEvent(new MessageEvent('messageerror'));
     expect(dispose).not.toHaveBeenCalled();
@@ -123,7 +124,9 @@ describe('authorized prelude', () => {
     handle.onPull(({ id, payload }) => {
       work.push(id);
       expect(payload).toEqual(new Uint8Array([5, 6]));
-      expect(handle.reply(id, payload, { transfer: [payload.buffer as ArrayBuffer] })).toBe(true);
+      const transfer = [payload.buffer as ArrayBuffer];
+      Object.defineProperty(transfer, Symbol.iterator, { value: () => { throw new Error('caller iterator'); } });
+      expect(handle.reply(id, payload, { transfer })).toBe(true);
       expect(payload.byteLength).toBe(0);
       expect(handle.reply(id, null)).toBe(false);
     });

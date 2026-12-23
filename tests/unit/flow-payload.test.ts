@@ -28,6 +28,26 @@ describe('FLOW host payload validation', () => {
     expect(() => new Uint8Array(empty)).not.toThrow();
   });
 
+  it('distinguishes an aliased single store from a second buffer and bounds malformed lists', () => {
+    const a = new ArrayBuffer(4);
+    const b = new ArrayBuffer(4);
+    const views = [new Uint8Array(a), new Float32Array(a)];
+    expect(inspectFlowPayload(views, [a])).toBe('ok');
+    expect(inspectFlowPayload(views, [a, a])).toBe('invalid');
+    expect(inspectFlowPayload(views, [b])).toBe('invalid');
+    expect(inspectFlowPayload([a, b, b], [b])).toBe('ok');
+    expect(inspectFlowPayload([a, b], [a, b, a])).toBe('invalid');
+    expect(inspectFlowPayload([a, b], [a, new ArrayBuffer(1)])).toBe('invalid');
+    expect(Reflect.apply(inspectFlowPayload, undefined, [views, { 0: a, length: 1 }])).toBe('invalid');
+    for (const length of [-1, 0.5]) {
+      const transfer = new Proxy([a], {
+        get: (target, key) => key === 'length' ? length : Reflect.get(target, key),
+      });
+      expect(inspectFlowPayload([a, b], transfer)).toBe('invalid');
+    }
+    expect([a.byteLength, b.byteLength]).toEqual([4, 4]);
+  });
+
   it('rejects shared, resizable and detached bytes, non-data fields and cycles without executing getters', () => {
     const detached = new ArrayBuffer(4);
     structuredClone(detached, { transfer: [detached] });
@@ -37,7 +57,7 @@ describe('FLOW host payload validation', () => {
     const cycle: object[] = [];
     cycle.push(cycle);
     const invalid = [
-      detached, new ArrayBuffer(0, { maxByteLength: 4 }), new Uint8Array(new SharedArrayBuffer(2)),
+      detached, new ArrayBuffer(0, { maxByteLength: 4 }), new Uint8Array(new SharedArrayBuffer(2)), { nested: cycle },
       new DataView(new ArrayBuffer(4)), record, access, cycle, new Array(1),
       Object.assign([1], { name: 'side channel' }), { [Symbol('field')]: 2 }, undefined, NaN,
       Object.create(Object.create(null)), Object.create(Object.assign(Object.create(null), { constructor: Date })),
