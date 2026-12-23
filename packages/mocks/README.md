@@ -85,6 +85,7 @@ each `Mock<Domain>Service`.
 | `cvm` | NAP-CVM | draft | PR #31 @ `28cf1bdb` | service | 7 routes |
 | `display` | NAP-DISPLAY | draft | PR #97 @ `2c2e1b5c` | extension | 2 routes |
 | `dm` | NAP-DM | draft | PR #74 @ `2c4e4423` | service | 6 routes |
+| `flow` | NAP-FLOW | draft | PR #170 @ `6a8139cd` | runtime-owned | Opt in with createFlowService() on an authenticated session. MOCK_FLOW_OFFER supplies the example clock and credits. |
 | `fs` | NAP-FS | draft | PR #88 @ `bd1b9e91` | service | 14 routes |
 | `gamepad` | NAP-GAMEPAD | draft | PR #130 @ `0b28f77e` | service | 2 routes |
 | `git` | NAP-GIT | draft | PR #137 @ `a73bf8de` | extension | 10 routes |
