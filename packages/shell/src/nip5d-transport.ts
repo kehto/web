@@ -21,7 +21,7 @@ import { hasNappletReferrerPolicy, hasNappletReferrerPolicyMeta, NAPPLET_REFERRE
 import type { Runtime } from '@kehto/runtime';
 import type { NappletMessage } from '@napplet/core';
 import { hasNestedContext } from './nested-context-tripwire.js';
-import { isClaimedPort, originRegistry } from './origin-registry.js';
+import { isClaimedPort, matchesPortBinding, originRegistry } from './origin-registry.js';
 import { handleShellReady, registerSourceSession, type ShellReadyState } from './shell-ready.js';
 import type { NappletMessageDecision, NappletRevocationReason, ShellAdapter, UnroutedMessageInfo } from './types.js';
 
@@ -264,6 +264,7 @@ function sessionContext(
     sourceRegistrationId: binding.registrationId,
     sourceWindow: binding.sourceWindow,
     windowId,
+    isCurrent: () => matchesPortBinding(binding.sourceWindow, windowId, binding.registrationId, binding.port),
   };
 }
 
@@ -314,7 +315,7 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
   /** The live binding for a window; drops bindings whose port the host already unregistered. */
   function currentBinding(windowId: string): PortBinding | undefined {
     const binding = bindings.get(windowId);
-    if (binding && originRegistry.getPort(windowId) !== binding.port) {
+    if (binding && !matchesPortBinding(binding.sourceWindow, windowId, binding.registrationId, binding.port)) {
       binding.port.onmessage = null;
       bindings.delete(windowId);
       return undefined;
@@ -356,6 +357,7 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     } catch {
       // Observability must never break routing — swallow host hook errors.
     }
+    if (currentBinding(windowId) !== binding) return;
     const context = sessionContext(options, windowId, binding);
 
     // Bind a known iframe to its verified creation identity before domain dispatch.

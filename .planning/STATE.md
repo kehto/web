@@ -48,7 +48,7 @@ See: .planning/PROJECT.md (updated 2026-07-28)
 Phase: 115 — Firewall final audit complete
 Plan: PR review follow-up
 Status: PR #336 review fixes verified; CONFIG denial/backpressure spec gap explicitly retained.
-Last activity: 2026-12-13 - Completed quick task 261213-hg5 for NIP-5D browser isolation.
+Last activity: 2026-12-23 - Completed quick task 261223-6n4 to keep frame ownership unique during registration and validate incoming ports by source.
 
 ## Performance Metrics
 
@@ -165,6 +165,7 @@ Authoritative: `nostr-protocol/nips` PR #2303 (`5D.md`) + `napplet/naps` registr
 
 | # | Description | Date | Commit | Status | Directory |
 |---|-------------|------|--------|--------|-----------|
+| 261223-6n4 | Keep frame ownership unique during registration and validate incoming ports by source | 2026-12-23 | e67e96c9 | Completed | [261223-6n4-keep-frame-ownership-unique-during-regis](./quick/261223-6n4-keep-frame-ownership-unique-during-regis/) |
 | 261213-hg5 | Enforce the NIP-5D host policy and WebRTC isolation at c56ab13d | 2026-12-13 | fix/nip5d-host-policy | 4,678 unit and 201 browser tests passed, 1 opt-in skip. Build, types, docs, maps and quality passed. | [261213-hg5](./quick/261213-hg5-enforce-nip5d-host-policy-and-realm-isol/) |
 | 261209-fra | Realm locks (iframe security policy) on by default in shell + Paja; warned opt-out; NIP-5D tripwire always on | 2026-12-09 | feat/realm-locks-default-on | passed; 4667 unit tests; docs:check; aislop 100; e2e 195 passed, 1 skipped | [261209-fra](./quick/261209-fra-realm-locks-default-on-with-opt-out-warn/) |
 | 261207-kq0 | Realm locks tolerate napplet-registered Trusted Types policies (pinned createPolicy stand-in; Svelte 5 mounts) | 2026-12-07 | fix/nested-lock-napplet-tt-policies | passed; 4651 unit tests; docs:check; aislop 100; e2e 190 passed (2 Paja WebRTC fail on main too) | [261207-kq0](./quick/261207-kq0-nested-lock-napplet-trusted-types-polici/) |

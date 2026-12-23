@@ -12,6 +12,7 @@ interface ShellReadyOptions {
   sourceRegistrationId: number;
   sourceWindow: Window;
   windowId: string;
+  isCurrent?: () => boolean;
 }
 
 /** State owned by one ShellBridge instance for its NAP-SHELL lifecycles. */
@@ -50,26 +51,29 @@ export function handleShellReady({
   sourceRegistrationId,
   sourceWindow,
   windowId,
+  isCurrent,
 }: ShellReadyOptions): void {
   // SHELL-01: exactly-once shell.init per registered Window lifecycle.
   if (state.initSent.get(sourceWindow) === sourceRegistrationId) {
     return;
   }
 
-  const environment = registerSourceSession({ hooks, origin, runtime, state, sourceRegistrationId, sourceWindow, windowId });
-  if (!environment?.capabilities.domains.includes('shell')) return;
+  const environment = registerSourceSession({ hooks, origin, runtime, state, sourceRegistrationId, sourceWindow, windowId, isCurrent });
+  if (!environment?.capabilities.domains.includes('shell') || (isCurrent && !isCurrent())) return;
   postShellInit(windowId, environment);
   state.initSent.set(sourceWindow, sourceRegistrationId);
 }
 
 /** Register trusted iframe identity and frozen grants without requiring shell.ready. */
 export function registerSourceSession(options: ShellReadyOptions): ShellEnvironment | null {
-  const { hooks, origin, runtime, state, sourceRegistrationId, sourceWindow, windowId } = options;
+  const { hooks, origin, runtime, state, sourceRegistrationId, sourceWindow, windowId, isCurrent } = options;
   const identity = resolveNip5dIdentity(hooks, windowId, sourceWindow, runtime.sessionRegistry.getEntryByWindowId(windowId));
-  if (!identity) return null;
-  registerNip5dSessionIfNeeded({ origin, runtime, state, sourceRegistrationId, windowId, identity });
+  if (!identity || (isCurrent && !isCurrent())) return null;
+  if (state.sessionRegistration.get(windowId) !== sourceRegistrationId) state.environments.delete(windowId);
   const existing = state.environments.get(windowId);
   const environment = originRegistry.getEnvironment(sourceWindow) ?? existing ?? resolveShellEnvironment(hooks, identity);
+  if (isCurrent && !isCurrent()) return null;
+  registerNip5dSessionIfNeeded({ origin, runtime, state, sourceRegistrationId, windowId, identity });
   state.environments.set(windowId, environment);
   return environment;
 }
