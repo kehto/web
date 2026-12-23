@@ -536,6 +536,9 @@ export interface RuntimeAdapter {
   permissions?: PermissionAdapter;
   /** Send a NIP-01 message to a napplet by windowId. */
   sendToNapplet: SendToNapplet;
+  /** Capture the current single-recipient data transport for FLOW. Raw adapters
+   * without this hook must snapshot messages in sendToNapplet and cannot move buffers. */
+  captureFlowTransport?: (windowId: string) => import('./flow/types.js').FlowTransport | null;
 
   /**
    * Determines whether a session-established napplet may invoke a NAP domain.

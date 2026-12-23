@@ -51,6 +51,8 @@ export function isRelayPlanningServiceHandler(value: ServiceHandler | undefined)
  * hooks, or raw transport.
  */
 export interface ServiceRuntimeContext {
+  /** Offered only to the registered flow controller. Captures one verified session. */
+  bindFlowTarget?(windowId: string): import('./flow/types.js').FlowTarget | null;
   /**
    * Execute a validated operation under composed interface/resource/network grants.
    * The callback must capture immutable payloads and observe cancellation before

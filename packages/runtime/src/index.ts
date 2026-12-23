@@ -40,6 +40,12 @@ export type {
   NappletMessage,
 } from './types.js';
 export { isRelayPlanningServiceHandler } from './service-types.js';
+export { createFlowService } from './flow/service.js';
+export { inspectFlowPayload } from './flow/upstream/payload.js';
+export type {
+  FlowCancelReason, FlowCloseReason, FlowDescriptor, FlowInboundMessage, FlowObserver, FlowOpenOptions, FlowResult,
+  FlowService, FlowServiceOptions, FlowTarget, FlowTransferOptions, FlowTransport, FlowValue, HostFlowHandle,
+} from './flow/types.js';
 export type { RelayOperationPlan, RelayPlanningServiceHandler } from './service-types.js';
 export { RELAY_SERVICE_UNAVAILABLE, relayPlanFailureReason } from './relay-failure.js';
 
