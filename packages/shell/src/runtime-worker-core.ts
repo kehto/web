@@ -36,6 +36,7 @@ import type { ShellAdapter, ShellEnvironment } from './types.js';
 
 interface WorkerBinding {
   flow?: FlowWorker;
+  awaitingConfirmation?: boolean;
   readonly port: MessagePort;
   readonly registration: BindRegistration;
   readonly deferred: NappletMessage[];
@@ -174,14 +175,19 @@ function bind(state: WorkerState, windowId: string, port: MessagePort, registrat
   port.addEventListener('close', onFailure);
   port.addEventListener('messageerror', onFailure);
   port.start();
-  notifyBound(state.setup, windowId, registration.environment);
   const flow = state.sends.contexts.get('flow')?.bindFlowTarget?.(windowId);
   if (flow?.isCurrent() && flow.isAllowed()) {
     binding.flow = new FlowWorker(flow, (flowId, reason, pullId) => {
       state.post({ t: 'flow-fault', windowId, registrationId: registration.registrationId, flowId, reason, pullId });
     });
   }
-  state.post({ t: 'bound', windowId, ...(binding.flow ? { flowRegistration: registration.registrationId } : {}) });
+  // Only the frame host can tell whether a registration was withdrawn in flight.
+  // A native ready callback can open work, so it waits for that host's decision.
+  binding.awaitingConfirmation = Boolean(state.setup.onNappletBound);
+  state.post({
+    t: 'bound', windowId, registrationId: registration.registrationId,
+    flowGranted: Boolean(binding.flow), confirm: binding.awaitingConfirmation,
+  });
 }
 
 /** NIP-5D teardown: close the port explicitly, end INC channels, destroy the window, confirm. */
@@ -259,6 +265,14 @@ function handleControl(state: WorkerState, message: HostToWorker): void {
       }
       return;
     case 'revoke': revoke(state, message.windowId); return;
+    case 'confirm-bind': {
+      const binding = state.bindings.get(message.windowId);
+      if (binding?.awaitingConfirmation && binding.registration.registrationId === message.registrationId) {
+        binding.awaitingConfirmation = false;
+        notifyBound(state.setup, message.windowId, binding.registration.environment);
+      }
+      return;
+    }
     case 'state': state.mirror.snapshot = { ...state.mirror.snapshot, ...message.patch }; return;
     case 'focus': state.mirror.focus.set(message.windowId, message.focus); return;
     case 'post': sendToNapplet(state, message.windowId, message.message); return;

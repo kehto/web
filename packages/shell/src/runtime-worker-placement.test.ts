@@ -15,7 +15,7 @@ import type { RuntimeWorkerSetupFunction } from './runtime-worker-setup.js';
 import type { NappletMessage } from '@napplet/core';
 import { createShellBridge, NAPPLET_HELLO, type ShellBridge } from './shell-bridge.js';
 import { originRegistry } from './origin-registry.js';
-import { resolveRuntimeWorkerPolicy, RUNTIME_WORKER_POLICY_CEILINGS, type LinkEndpoint, type WorkerToHost } from './runtime-link.js';
+import { resolveRuntimeWorkerPolicy, RUNTIME_WORKER_POLICY_CEILINGS, type HostToWorker, type LinkEndpoint, type WorkerToHost } from './runtime-link.js';
 import { startRuntimeWorker } from './runtime-worker-core.js';
 import { createMirroredStorage } from './runtime-worker-adapter.js';
 import { createWorkerRpc } from './runtime-worker-rpc.js';
@@ -251,6 +251,115 @@ describe('FLOW rejects unauthenticated frame bootstrap', () => {
 
 describe('NAP-FLOW on authenticated Web ports (napplet/naps #170 6a8139c)', () => {
   const offer = { format: 'example.luminance', ticksPerSecond: 25, capacity: 2 };
+
+  function processorWorker(placement: string, onHostBound?: (id: string) => void) {
+    const flow = createFlowService();
+    const active: HostFlowHandle[] = [];
+    const sink = { onResult: vi.fn(), onClosed: vi.fn() };
+    const open = vi.fn((id: string) => {
+      const handle = flow.open(id, offer, sink);
+      if (handle) active.push(handle);
+    });
+    const native = placement === 'native';
+    const hooks = makeHooks({
+      services: { flow: native ? createFlowService() : flow },
+      capabilities: { resolveEnvironment: () => ({ domains: ['flow'], services: [] }) },
+      onNappletBound: native ? onHostBound : open,
+      onNappletRevoked: vi.fn(),
+    });
+    const setup = native ? () => ({ services: { flow }, onNappletBound: open }) : undefined;
+    return { ...workerBridge(hooks, {}, setup), hooks, active, flow, open, sink };
+  }
+
+  it('lets the host withdraw an accepted registration before a native worker starts work', async () => {
+    const { bridge, open } = processorWorker('native', id => originRegistry.unregister(id));
+    const old = loadNapplet(bridge, 'processor');
+    await old.closed;
+    expect(open).not.toHaveBeenCalled();
+    expect(old.inbox).toEqual([]);
+  });
+
+  it.each(['proxy', 'native'])('never opens the withdrawn registration before %s bind confirmation', async placement => {
+    const { bridge, handle, open, sink } = processorWorker(placement);
+    const old = loadNapplet(bridge, 'processor', 'first');
+    const fresh = loadNapplet(bridge, 'processor', 'second');
+    await Promise.all([old.closed, fresh.next('flow.opened')]);
+    handle.postMessage({ t: 'confirm-bind', windowId: 'processor', registrationId: originRegistry.getRegistrationId(fresh.win) });
+    await bridge.getRuntimeWorkerStats();
+    expect(old.inbox).toEqual([]);
+    expect(open).toHaveBeenCalledOnce();
+    expect(sink.onClosed).not.toHaveBeenCalled();
+    bridge.revokeNapplet('processor');
+    await fresh.closed;
+    expect(sink.onClosed.mock.calls).toEqual([['revoked']]);
+  });
+
+  it.each(['unregister', 'revoke'])('keeps a fresh registration mounted in a terminal callback on %s', async via => {
+    const { bridge, sink } = processorWorker('proxy');
+    const old = loadNapplet(bridge, 'processor');
+    await old.next('flow.opened');
+    const replacements: FakeNapplet[] = [];
+    sink.onClosed.mockImplementationOnce(() => replacements.push(loadNapplet(bridge, 'processor', 'next')));
+    if (via === 'unregister') originRegistry.unregister('processor');
+    else bridge.revokeNapplet('processor');
+    expect(originRegistry.getIframeWindow('processor')).toBe(replacements[0].win);
+    await Promise.all([old.closed, replacements[0].next('flow.opened')]);
+    expect(sink.onClosed.mock.calls).toEqual([['revoked']]);
+  });
+
+  it.each(['proxy', 'native'])('retires all %s credits before the replacement can accept work', async placement => {
+    const { bridge, active, sink } = processorWorker(placement);
+    const old = loadNapplet(bridge, 'processor', 'first');
+    await old.next('flow.opened');
+    const [handle] = active;
+    const pending = handle.pull(0, 1, null);
+    expect(handle.pull(1, 1, null)).toBeTruthy();
+    await old.next('flow.pull');
+    const fresh = loadNapplet(bridge, 'processor', 'second');
+    await Promise.all([old.closed, fresh.next('flow.opened')]);
+    expect(handle.outstanding).toBe(0);
+    expect(handle.signal(null)).toBe(false);
+    expect(active).toHaveLength(2);
+    expect(old.inbox.at(-1)).toMatchObject({ type: 'flow.closed', reason: 'revoked' });
+    expect(sink.onClosed.mock.calls).toEqual([['revoked']]);
+    const current = active[1];
+    const id = current.pull(1, 1, null);
+    await fresh.next('flow.pull');
+    fresh.send({ type: 'flow.pull.result', flowId: handle.flowId, id: pending, payload: 'stale' });
+    fresh.send({ type: 'flow.pull.result', flowId: current.flowId, id, payload: 'current' });
+    await vi.waitFor(() => expect(sink.onResult.mock.calls).toEqual([[{ id, payload: 'current' }]]));
+    expect(current.outstanding).toBe(0);
+  });
+
+  it.each(['main', 'worker'])('allows immediate %s fallback after destroying a worker with live work', async placement => {
+    const { bridge, handle, active, hooks, sink } = processorWorker('proxy');
+    if (!(handle instanceof MessagePort)) throw new Error('test worker port unavailable');
+    const old = loadNapplet(bridge, 'processor');
+    await old.next('flow.opened');
+    expect(active[0].pull(0, 1, null)).toBeTruthy();
+    bridge.destroy();
+    expect(sink.onClosed.mock.calls).toEqual([['revoked']]);
+    expect(active[0].outstanding).toBe(0);
+    const next = placement === 'worker' ? workerBridge(hooks).bridge : createShellBridge(hooks);
+    if (placement === 'main') bridges.push(next);
+    const fresh = loadNapplet(next, 'processor');
+    await Promise.all([old.closed, fresh.next('flow.opened')]);
+    expect(old.inbox.at(-1)).toMatchObject({ type: 'flow.closed', reason: 'revoked' });
+    // Both messages may already have crossed the link when the old bridge shut down.
+    for (const data of [
+      { t: 'svc', name: 'flow', op: 'destroyed', windowId: 'processor' },
+      { t: 'revoke-request', windowId: 'processor', reason: 'port-closed' },
+    ] satisfies WorkerToHost[]) handle.dispatchEvent(new MessageEvent('message', { data }));
+    const late: Pick<MessageEvent, 'source' | 'ports' | 'origin' | 'data'> = {
+      source: fresh.win, origin: 'null', ports: [], data: { type: NAPPLET_HELLO },
+    };
+    bridge.handleMessage(late as MessageEvent);
+    expect(originRegistry.getIframeWindow('processor')).toBe(fresh.win);
+    expect(active[1].signal('current')).toBe(true);
+    expect(await fresh.next('flow.signal')).toMatchObject({ payload: 'current' });
+    expect(sink.onClosed).toHaveBeenCalledOnce();
+  });
+
   it('lets cancellation beat a malformed worker reply already in transit', async () => {
     const { handle } = inProcessWorker();
     const flow = createFlowService();
@@ -620,8 +729,10 @@ describe('worker placement: teardown', () => {
     const link = new MessageChannel();
     // A worker that binds but never confirms a revoke.
     link.port2.addEventListener('message', (event) => {
-      const message = event.data as { t: string; windowId: string };
-      if (message.t === 'bind') link.port2.postMessage({ t: 'bound', windowId: message.windowId } satisfies WorkerToHost);
+      const message = event.data as HostToWorker;
+      if (message.t === 'bind') link.port2.postMessage({
+        t: 'bound', windowId: message.windowId, registrationId: message.registration.registrationId,
+      } satisfies WorkerToHost);
     });
     link.port2.start();
     const terminate = vi.fn();

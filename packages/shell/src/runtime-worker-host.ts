@@ -329,7 +329,7 @@ export function createRuntimeWorkerHost(
     }
   }
 
-  const services = hooks.services ?? {};
+  const services = { ...hooks.services };
   function serviceContext(name: string): ServiceRuntimeContext {
     return {
       ...(name === 'flow' ? { bindFlowTarget: events.captureFlow } : {}),
@@ -449,6 +449,15 @@ export function createRuntimeWorkerHost(
       statsWaiters.clear();
     },
     destroy() {
+      if (!alive) return;
+      // Relinquish this runtime's controller before returning. Queued service
+      // events and the later terminate fallback must leave its next owner alone.
+      const flow = services.flow;
+      delete services.flow;
+      try { flow?.onUnregistered?.(); }
+      catch {
+        // A service hook cannot prevent worker and port teardown.
+      }
       // The worker closes every port it owns; terminating it is the backstop.
       post({ t: 'destroy' });
       setTimeout(() => this.terminate(), policy.revokeDeadlineMs);

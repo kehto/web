@@ -196,6 +196,7 @@ export function createWorkerTransport(hooks: ShellAdapter, options: RuntimeWorke
   const frames = new Map<string, FrameBinding>();
   const observed = new WeakMap<Window, HTMLIFrameElement>();
   let failed = false;
+  let destroyed = false;
 
   function failWorker(): void {
     if (failed) return;
@@ -226,6 +227,7 @@ export function createWorkerTransport(hooks: ShellAdapter, options: RuntimeWorke
   }
 
   function revokeNapplet(windowId: string, reason: NappletRevocationReason = 'host'): void {
+    if (destroyed) return;
     const source = originRegistry.getIframeWindow(windowId);
     if (!source) return;
     const binding = frames.get(windowId);
@@ -273,10 +275,13 @@ export function createWorkerTransport(hooks: ShellAdapter, options: RuntimeWorke
     switch (message.t) {
       case 'bound': {
         const binding = frames.get(message.windowId);
-        if (binding && !binding.revoking && !binding.bound) {
+        if (binding && !binding.revoking && !binding.bound && binding.registration.registrationId === message.registrationId) {
           binding.bound = true;
-          binding.flowGranted = message.flowRegistration === binding.registration.registrationId;
+          binding.flowGranted = message.flowGranted === true;
           notifyBound(hooks, message.windowId, binding.registration.environment);
+          if (message.confirm && !binding.revoking && frames.get(message.windowId) === binding) {
+            host.post({ t: 'confirm-bind', windowId: message.windowId, registrationId: message.registrationId });
+          }
         }
         return;
       }
@@ -317,15 +322,19 @@ export function createWorkerTransport(hooks: ShellAdapter, options: RuntimeWorke
 
   return {
     host,
-    handleMessage: ports.handleMessage,
+    handleMessage(event) {
+      if (!destroyed) ports.handleMessage(event);
+    },
     revokeNapplet,
     // Deferral lives with the filter in the worker; the setup module releases it there.
     releaseDeferred: () => 0,
     observeFrame: frameObserver,
     boundWindowIds: () => Array.from(frames).filter(([, b]) => b.bound).map(([id]) => id),
     destroy() {
-      closeFramePorts(frames);
-      host.destroy();
+      if (destroyed) return;
+      destroyed = true;
+      try { host.destroy(); }
+      finally { closeFramePorts(frames); }
     },
   };
 }

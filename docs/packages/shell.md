@@ -307,6 +307,12 @@ worker setup module, or pass its implementation directly to
 `startRuntimeWorker(link, setup)` in a bundled worker. The supplied setup
 function takes precedence over a module URL.
 
+The frame host confirms the registration once before a worker-native
+`onNappletBound` callback can start work. A withdrawn or replaced hello
+cannot open a flow. Steady-state processing stays inside the worker.
+Destroying the bridge detaches its main-thread controller synchronously.
+A new bridge can reuse that controller while the previous worker shuts down.
+
 ```ts
 import { createFlowService, startRuntimeWorker } from '@kehto/shell'
 

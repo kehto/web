@@ -152,6 +152,7 @@ export type HostToWorker =
     services: readonly ServiceProxyDescriptor[]; mainOnly: MainOnlyHooks; persisted: ReadonlyArray<readonly [string, string]>;
     placed: readonly PlacedServiceLink[] }
   | { t: 'bind'; windowId: string; port: MessagePort; registration: BindRegistration }
+  | { t: 'confirm-bind'; windowId: string; registrationId: number }
   | { t: 'revoke'; windowId: string; reason: NappletRevocationReason }
   | { t: 'state'; patch: Partial<HostSnapshot> }
   | { t: 'focus'; windowId: string; focus: { focused: boolean; msSinceFocusGain?: number } }
@@ -175,7 +176,7 @@ export type HostToWorker =
 /** Messages from the runtime worker to the frame host. */
 export type WorkerToHost =
   | { t: 'ready' }
-  | { t: 'bound'; windowId: string; flowRegistration?: number }
+  | { t: 'bound'; windowId: string; registrationId: number; flowGranted?: boolean; confirm?: boolean }
   | { t: 'flow-fault'; windowId: string; registrationId: number; flowId: string; reason: FlowCloseReason; pullId?: string }
   | { t: 'revoked'; windowId: string }
   | { t: 'revoke-request'; windowId: string; reason: NappletRevocationReason }
