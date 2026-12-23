@@ -10,7 +10,7 @@ type CreateFlow = (post: Post, schedule: Schedule) => {
 export type FlowInstaller = (target: Window, port: MessagePort) => object;
 
 /** Serialized without module dependencies into the existing private-port bootstrap. */
-function installFlow(create: CreateFlow): FlowInstaller {
+export function installFlow(create: CreateFlow): FlowInstaller {
   return (target, port) => {
     const post = port.postMessage.bind(port);
     const timer = target.setTimeout.bind(target);

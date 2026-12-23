@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRuntime } from './runtime.js';
 import { createMockRuntimeAdapter, createNip5dSessionEntry } from './test-utils.js';
 import { createFlowService } from './flow/service.js';
+import { FlowBudget } from './flow/budget.js';
 import type { FlowInboundMessage, FlowObserver, FlowService, FlowTransport, FlowValue } from './flow/types.js';
 
 // Runtime sources compile without the DOM library. Node supplies this Web primitive in tests.
@@ -313,6 +314,22 @@ describe('NAP-FLOW data and errors', () => {
     expect(sink.onClosed).toHaveBeenCalledWith('overloaded');
   });
 
+  it('releases pending bytes separately from each direction of control traffic', () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(2000);
+    const budget = new FlowBudget();
+    const maximum = 256 * 1024 * 1024;
+    expect(budget.reserve(maximum)).toBe(true);
+    expect(budget.reserve(1)).toBe(false);
+    budget.release(1);
+    expect(budget.reserve(1)).toBe(true);
+    expect(budget.outgoing.take(maximum)).toBe(true);
+    expect(budget.outgoing.take(1)).toBe(false);
+    expect(budget.incoming.take(maximum)).toBe(true);
+    now.mockReturnValue(1000);
+    expect(budget.incoming.take(1)).toBe(true);
+    expect(budget.reserve(1)).toBe(false);
+  });
+
   it('moves only verified buffers, including when the supplied array has a custom iterator', () => {
     const { open } = fixture();
     const handle = open();
@@ -337,6 +354,36 @@ describe('NAP-FLOW data and errors', () => {
     expect(handle.signal(42)).toBe(false);
     expect(handle.outstanding).toBe(0);
     expect(sink.onClosed.mock.calls).toEqual([['failed']]);
+  });
+
+  it('discards unaddressed messages and keeps independent capability revocations local', () => {
+    const { open, flow, receive, sink } = fixture();
+    const handle = open();
+    const id = handle.pull(0, 1, null);
+    receive({ type: 'flow.close' });
+    receive({ type: 'flow.pull.result', flowId: 1, id, payload: 0 });
+    flow.onCapabilityRevoked?.('a', 'relay:read');
+    expect(handle.outstanding).toBe(1);
+    expect(sink.onClosed).not.toHaveBeenCalled();
+    expect(sink.onResult).not.toHaveBeenCalled();
+    flow.onCapabilityRevoked?.('a', null);
+    expect(handle.outstanding).toBe(0);
+    expect(sink.onClosed.mock.calls).toEqual([['revoked']]);
+  });
+
+  it('fails closed on a broken transport or a policy exception while receiving work', () => {
+    const { open, post, current, sink, receive } = fixture();
+    const sending = open();
+    post.mockReturnValueOnce(false);
+    expect(sending.pull(1, 1, null)).toBeNull();
+    expect(sending.outstanding).toBe(0);
+    const waiting = open();
+    const id = waiting.pull(1, 1, null);
+    current.mockImplementationOnce(() => { throw new Error('registration lookup lost'); });
+    receive({ type: 'flow.pull.result', flowId: waiting.flowId, id, payload: 3 });
+    expect(waiting.outstanding).toBe(0);
+    expect(sink.onResult).not.toHaveBeenCalled();
+    expect(sink.onClosed.mock.calls).toEqual([['failed'], ['failed']]);
   });
 
   it('ends a flow when listeners fail without interrupting sibling teardown', () => {

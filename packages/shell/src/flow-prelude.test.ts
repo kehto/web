@@ -2,6 +2,7 @@
 // expression through a real private port and its serialized Web bootstrap.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FLOW_BINDING_SOURCE } from './flow-binding.js';
+import { installFlow } from './flow-installer.js';
 import { renderNappletNamespacePrelude } from './napplet-namespace.js';
 
 interface Handle {
@@ -45,6 +46,46 @@ function load(scheduler?: { postTask(callback: () => void): void }) {
 const opened = { type: 'flow.opened', flowId: 'v', format: 'example.thumbnail', ticksPerSecond: 25, capacity: 2 };
 
 describe('authorized prelude', () => {
+  it.each(['timer', 'scheduler'])('captures data and replies across a %s task, even with shadowed port methods', async mode => {
+    const { port1, port2 } = new MessageChannel();
+    ports.push(port1, port2);
+    const post = vi.spyOn(port1, 'postMessage');
+    const read = vi.fn();
+    const dispose = vi.fn();
+    const api = Object.freeze({});
+    const install = installFlow((send, schedule) => ({
+      api, dispose,
+      receive(value) {
+        schedule(() => {
+          read(value);
+          const bytes = new ArrayBuffer(8);
+          send({ bytes }, [bytes]);
+          send({ done: true });
+        });
+      },
+    }));
+    const target = { setTimeout } as Window;
+    const postTask = vi.fn(async (callback: () => void) => { setTimeout(callback, 0); });
+    if (mode === 'scheduler') Object.assign(target, { scheduler: { postTask } });
+    expect(install(target, port1)).toBe(api);
+    port1.postMessage = vi.fn();
+    const event = new MessageEvent('message', { data: opened });
+    const shadow = vi.fn();
+    Object.defineProperty(event, 'data', { get: shadow });
+    port1.dispatchEvent(event);
+    expect(read).not.toHaveBeenCalled();
+    expect(shadow).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith(opened));
+    expect(port1.postMessage).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[0][1]).toHaveLength(1);
+    expect(post.mock.calls[1]).toEqual([{ done: true }]);
+    port1.dispatchEvent(new MessageEvent('messageerror'));
+    expect(dispose).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+    if (mode === 'scheduler') expect(postTask).toHaveBeenCalledWith(expect.any(Function), { priority: 'user-blocking' });
+  });
+
   it('only injects the pinned bytes for a granted processor and protects its API', () => {
     expect(renderNappletNamespacePrelude({ domains: ['inc', 'shell'] })).not.toContain(FLOW_BINDING_SOURCE);
     expect(renderNappletNamespacePrelude({ domains: ['flow'] })).toContain(FLOW_BINDING_SOURCE);
