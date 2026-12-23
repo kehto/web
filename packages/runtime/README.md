@@ -244,7 +244,7 @@ expires. Without a transfer-capable transport or an explicit domain grant,
 The [NAP-FLOW draft](https://github.com/napplet/naps/blob/6a8139cd79629c8c0c44ac62d8e10f3d4ffd9de8/naps/NAP-FLOW.md)
 depends on [Web payload and transfer support](https://github.com/napplet/naps/pull/166).
 The validator and types are pinned to
-[napplet/web](https://github.com/napplet/web/commit/a13fa53547e782bab995919bf5b6b8508c148dc9).
+[napplet/web](https://github.com/napplet/web/commit/08cd0ade620126edac8a1ea089c4583a261d2100).
 Keep this service per runtime. A second runtime cannot attach it while it owns a
 live registration. [Host policy and limits](../../docs/packages/runtime.md#flow-integration)
 apply independently of the processor's clock.

@@ -2,7 +2,7 @@
 // expression through a real private port and its serialized Web bootstrap.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FLOW_BINDING_SOURCE } from './flow-binding.js';
-import { installFlow } from './flow-installer.js';
+import { installFlow, renderFlowInstaller, type FlowInstaller } from './flow-installer.js';
 import { renderNappletNamespacePrelude } from './napplet-namespace.js';
 
 interface Handle {
@@ -25,9 +25,9 @@ afterEach(() => {
   for (const port of ports.splice(0)) port.close();
 });
 
-function load(scheduler?: { postTask(callback: () => void): void }) {
+function load(scheduler?: { postTask(callback: () => void): void }, timer: (callback: () => void) => unknown = setTimeout) {
   const postMessage = vi.fn((_message: object, _origin: string, _ports: MessagePort[]) => undefined);
-  const target = { parent: { postMessage }, MessageChannel, setTimeout, scheduler, napplet: {} as Guest };
+  const target = { parent: { postMessage }, MessageChannel, setTimeout: timer, scheduler, napplet: {} as Guest };
   const script = renderNappletNamespacePrelude({ domains: ['flow', 'flow'] });
   const body = script.match(/<script[^>]*>([\s\S]*)<\/script>/)?.[1];
   if (!body) throw new Error('injection missing');
@@ -169,5 +169,50 @@ describe('authorized prelude', () => {
     expect(active[0].signal(null)).toBe(false);
     expect(postTask).toHaveBeenCalled();
     expect(scheduler.postTask).not.toHaveBeenCalled();
+  });
+
+  it('keeps explicit queued terminals, drops retired work, and admits a fresh flow', async () => {
+    const tasks: Array<() => void> = [];
+    const { port1, port2 } = new MessageChannel();
+    ports.push(port1, port2);
+    const received: object[] = [];
+    port2.onmessage = event => received.push(event.data);
+    const install = new Function(`return ${renderFlowInstaller()}`)() as FlowInstaller;
+    const target = { setTimeout(callback: () => void) { tasks.push(callback); return 0; } } as Window;
+    const active: Handle[] = [];
+    const flow = install(target, port1) as Guest['flow'];
+    flow.onOpened(handle => active.push(handle));
+    const deliver = (message: object) => port1.dispatchEvent(new MessageEvent('message', { data: message }));
+    for (let index = 0; index < 256; index++) deliver({ ...opened, flowId: `v${index}` });
+    expect(tasks).toHaveLength(1);
+    tasks.shift()?.();
+    expect(active).toHaveLength(256);
+    const closed = active.map(() => vi.fn());
+    active.forEach((handle, index) => handle.onClosed(closed[index]));
+    const signal = vi.fn();
+    active[0].onSignal(signal);
+    for (let index = 0; index < 1024; index++) {
+      deliver({ type: 'flow.signal', flowId: `v${index % 256}`, payload: index });
+    }
+    expect(tasks).toHaveLength(1);
+    deliver({ ...opened, flowId: 'overloaded' });
+    for (let index = 0; index < 256; index++) {
+      deliver({ type: 'flow.closed', flowId: `v${index}`, reason: index === 0 ? 'failed' : 'revoked' });
+    }
+    tasks.shift()?.();
+    await vi.waitFor(() => expect(received).toContainEqual({ type: 'flow.close', flowId: 'overloaded' }));
+    expect(signal).not.toHaveBeenCalled();
+    expect(closed[0].mock.calls).toEqual([['failed']]);
+    expect(closed.slice(1).every(listener => listener.mock.calls.length === 1 && listener.mock.calls[0][0] === 'revoked')).toBe(true);
+    const late = vi.fn();
+    active[0].onClosed(late);
+    expect(late.mock.calls).toEqual([['failed']]);
+    deliver({ ...opened, flowId: 'fresh' });
+    expect(tasks).toHaveLength(1);
+    tasks.shift()?.();
+    const fresh = active.at(-1);
+    expect(fresh?.flowId).toBe('fresh');
+    expect(fresh?.signal('ready')).toBe(true);
+    await vi.waitFor(() => expect(received).toContainEqual({ type: 'flow.signal', flowId: 'fresh', payload: 'ready' }));
   });
 });

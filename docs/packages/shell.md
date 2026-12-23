@@ -328,7 +328,7 @@ startRuntimeWorker(self, () => ({
 ### Pinned FLOW binding
 
 The guest implementation and host value inspector come from
-[napplet/web at `a13fa53547e7`](https://github.com/napplet/web/commit/a13fa53547e782bab995919bf5b6b8508c148dc9).
+[napplet/web at `08cd0ade6201`](https://github.com/napplet/web/commit/08cd0ade620126edac8a1ea089c4583a261d2100).
 The shell embeds the standalone factory only for FLOW recipients. It opens
 no second port and installs no separate global. The captured task scheduler
 keeps private carrier events out of guest callbacks. Both builds and

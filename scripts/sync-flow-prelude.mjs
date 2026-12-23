@@ -8,12 +8,12 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repository = 'https://github.com/napplet/web.git';
-const revision = 'a13fa53547e782bab995919bf5b6b8508c148dc9';
+const revision = '08cd0ade620126edac8a1ea089c4583a261d2100';
 const expected = new Map([
-  ['types.ts', 'cff41d00483936e2823ebbb50e8db2d93ecce06019d15a758d9ad09f2cfeb29e'],
+  ['types.ts', 'f6ab8075c785d6f4b34da2bb26c0d2bdca4c1613635eb2ed17ad59df13f9ee07'],
   ['payload.ts', 'cd06ec99f0c4a190e576709220664aa52d4a19a7a9fcbba3c307296098b7d354'],
   ['LICENSE', 'e265646fbf221d880f97c342bd648c50e431d42162a370d155616b6c7114f97c'],
-  ['binding', 'bc20d8f12d56207ecc776de78ae8b592e1be97d14baba4f1fd9fcaf7c6b5881e'],
+  ['binding', '9e186902951bcb6d8dc6728116c61c1846f17d5b763627c20930233200519eda'],
 ]);
 const root = fileURLToPath(new URL('../packages/', import.meta.url));
 const binding = join(root, 'shell/src/flow-binding.ts');

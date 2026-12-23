@@ -240,6 +240,23 @@ describe('NAP-FLOW host clock and lifecycle', () => {
     expect(handle.close()).toBe(true);
     expect(open()).toBeTruthy();
   });
+
+  it('releases every withdrawn flow and its pulls before admitting a fresh processor', () => {
+    const { open, receive, runtime, sink } = fixture();
+    const processors = Array.from({ length: 256 }, () => open());
+    for (const processor of processors) expect(processor.pull(0, 1, null)).toBeTruthy();
+    expect(open()).toBeNull();
+    runtime.sessionRegistry.unregister('a');
+    for (const processor of processors) expect(processor.outstanding).toBe(0);
+    expect(sink.onClosed).toHaveBeenCalledTimes(256);
+    expect(sink.onClosed).toHaveBeenLastCalledWith('revoked');
+    runtime.sessionRegistry.register('a', entry('a'));
+    const fresh = open();
+    const pullId = fresh.pull(1, 1, null);
+    expect(pullId).toBeTruthy();
+    receive({ type: 'flow.pull.result', flowId: fresh.flowId, id: pullId, payload: 'fresh' });
+    expect(sink.onResult).toHaveBeenLastCalledWith({ id: pullId, payload: 'fresh' });
+  });
 });
 
 describe('NAP-FLOW data and errors', () => {
