@@ -18,6 +18,11 @@ export type { PlacedServices, RuntimeWorkerHandle, RuntimeWorkerOptions, Runtime
 export type { RuntimeWorkerSetup, RuntimeWorkerSetupContext, RuntimeWorkerSetupFunction } from './runtime-worker-setup.js';
 export { RUNTIME_WORKER_OBSERVER_WARNING_ID } from './runtime-worker-bridge.js';
 export { startRuntimeWorker } from './runtime-worker-core.js';
+export { createFlowService } from '@kehto/runtime';
+export type {
+  FlowCancelReason, FlowCloseReason, FlowDescriptor, FlowObserver, FlowOpenOptions, FlowResult,
+  FlowService, FlowServiceOptions, FlowTransferOptions, FlowValue, HostFlowHandle,
+} from '@kehto/runtime';
 export type { NappletFrameObservation } from './nip5d-transport.js';
 export {
   injectNappletNamespacePrelude,

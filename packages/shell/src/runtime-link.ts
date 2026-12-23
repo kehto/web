@@ -12,7 +12,7 @@
  */
 
 import type { NappletMessage } from '@napplet/core';
-import type { Capability, RuntimeConfigOverrides, ServiceDescriptor } from '@kehto/runtime';
+import type { Capability, FlowCloseReason, FlowInboundMessage, RuntimeConfigOverrides, ServiceDescriptor } from '@kehto/runtime';
 import type { NappletRevocationReason, ShellEnvironment } from './types.js';
 
 /** Where the runtime runs. `'main'` is the in-thread default. */
@@ -161,6 +161,7 @@ export type HostToWorker =
   | { t: 'post'; windowId: string; message: unknown }
   | { t: 'svc-send'; windowId: string; name: string; message: NappletMessage }
   | { t: 'svc-push'; name: string; windowId: string; message: NappletMessage }
+  | { t: 'flow'; windowId: string; registrationId: number; message: FlowInboundMessage }
   | { t: 'consent-handler' }
   | { t: 'consent-result'; id: number; allowed: boolean }
   | { t: 'publish'; kind: 'theme' | 'identity'; envelope: NappletMessage }
@@ -174,7 +175,8 @@ export type HostToWorker =
 /** Messages from the runtime worker to the frame host. */
 export type WorkerToHost =
   | { t: 'ready' }
-  | { t: 'bound'; windowId: string }
+  | { t: 'bound'; windowId: string; flowRegistration?: number }
+  | { t: 'flow-fault'; windowId: string; registrationId: number; flowId: string; reason: FlowCloseReason }
   | { t: 'revoked'; windowId: string }
   | { t: 'revoke-request'; windowId: string; reason: NappletRevocationReason }
   | { t: 'activity'; windowIds: string[] }

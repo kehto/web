@@ -14,7 +14,7 @@
 import type { LegacyFirewallAdapter, PermissionAdapter, ServiceRegistry } from '@kehto/runtime';
 import type { NappletMessage } from '@napplet/core';
 import type { RuntimeWorkerPolicy } from './runtime-link.js';
-import type { NappletMessageDecision } from './types.js';
+import type { NappletMessageDecision, ShellAdapter } from './types.js';
 
 /** What the worker hands the setup module. */
 export interface RuntimeWorkerSetupContext {
@@ -37,6 +37,8 @@ export interface RuntimeWorkerSetupContext {
 
 /** The worker-native parts a setup module returns. Every member is optional. */
 export interface RuntimeWorkerSetup {
+  /** Run after the worker owns a verified port and its immutable environment. */
+  readonly onNappletBound?: ShellAdapter['onNappletBound'];
   /** Services that run in the worker. They win over a host service of the same name. */
   readonly services?: ServiceRegistry;
   /** Required in worker placement when the host's `ShellAdapter` has `permissions`. */

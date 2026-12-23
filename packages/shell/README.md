@@ -88,6 +88,19 @@ Current draft behaviors this package enforces:
 - `keys.forward` is napplet-to-shell only. Active napplets suppress locally-bound keys from `keys.bindings` before forwarding; shell-initiated action triggers use `keys.action`.
 - `buildShellCapabilities()` advertises only live domains. Registered `dm` and `fs` services are injected only when their handlers exist; disabled domains are absent from the delivered `domains` and named services snapshots.
 
+### Optional NAP-FLOW binding
+
+Retain `createFlowService()`, register it as `services.flow` and use
+`onNappletBound(windowId, environment)` to open a processor after its private
+port and grants are ready. The host can grant `flow` independently of
+`shell` and `inc`. The binding stays local and works offline.
+
+This implements [NAP-FLOW #170](https://github.com/napplet/naps/blob/6a8139cd79629c8c0c44ac62d8e10f3d4ffd9de8/naps/NAP-FLOW.md)
+with the [proposed Web transfer rules](https://github.com/napplet/naps/pull/166).
+NIP-5D still specifies JSON wire objects. Its wording needs an update before
+the binary binding can claim conformance. See the
+[host example, worker API and pinned prelude](../../docs/packages/shell.md#flow-integration).
+
 ### NAP-INC binding and channel contract
 
 The injected INC binding follows merged

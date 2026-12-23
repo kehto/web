@@ -1,0 +1,129 @@
+// napplet/naps #170 6a8139c and #166 e52e453. Exercise the exact pinned
+// expression through a real private port and its serialized Web bootstrap.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FLOW_BINDING_SOURCE } from './flow-binding.js';
+import { renderNappletNamespacePrelude } from './napplet-namespace.js';
+
+interface Handle {
+  flowId: string;
+  onSignal(listener: (message: unknown) => void): void;
+  onPull(listener: (work: { id: string; payload: Uint8Array }) => void): void;
+  onCancel(listener: (message: unknown) => void): void;
+  onClosed(listener: (reason: string) => void): void;
+  reply(id: string, value: unknown, options?: { transfer: readonly ArrayBuffer[] }): boolean;
+  signal(value: unknown): boolean;
+  close(): boolean;
+}
+
+interface Guest {
+  flow: { onOpened(listener: (flow: Handle) => void): () => void };
+}
+
+const ports: MessagePort[] = [];
+afterEach(() => {
+  for (const port of ports.splice(0)) port.close();
+});
+
+function load(scheduler?: { postTask(callback: () => void): void }) {
+  const postMessage = vi.fn((_message: object, _origin: string, _ports: MessagePort[]) => undefined);
+  const target = { parent: { postMessage }, MessageChannel, setTimeout, scheduler, napplet: {} as Guest };
+  const script = renderNappletNamespacePrelude({ domains: ['flow', 'flow'] });
+  const body = script.match(/<script[^>]*>([\s\S]*)<\/script>/)?.[1];
+  if (!body) throw new Error('injection missing');
+  new Function('window', body)(target);
+  expect(postMessage).toHaveBeenCalledTimes(1);
+  const [message, origin, transferred] = postMessage.mock.calls[0];
+  expect([message, origin]).toEqual([{ type: 'napplet.hello' }, '*']);
+  expect(transferred).toHaveLength(1);
+  const [port] = transferred;
+  ports.push(port);
+  const received: object[] = [];
+  port.onmessage = event => received.push(event.data);
+  return { target, port, received };
+}
+
+const opened = { type: 'flow.opened', flowId: 'v', format: 'example.thumbnail', ticksPerSecond: 25, capacity: 2 };
+
+describe('authorized prelude', () => {
+  it('only injects the pinned bytes for a granted processor and protects its API', () => {
+    expect(renderNappletNamespacePrelude({ domains: ['inc', 'shell'] })).not.toContain(FLOW_BINDING_SOURCE);
+    expect(renderNappletNamespacePrelude({ domains: ['flow'] })).toContain(FLOW_BINDING_SOURCE);
+    const { target } = load();
+    const api = target.napplet.flow;
+    expect(Object.keys(target.napplet)).toEqual(['flow']);
+    expect(Object.keys(api)).toEqual(['onOpened']);
+    expect(Object.isFrozen(api)).toBe(true);
+    Reflect.deleteProperty(target.napplet, 'flow');
+    Reflect.set(target.napplet, 'flow', {});
+    Reflect.defineProperty(target.napplet, 'flow', { value: {} });
+    Reflect.set(target, 'napplet', { flow: {}, inc: {} });
+    expect(target.napplet.flow).toBe(api);
+    expect(Object.keys(target.napplet)).toEqual(['flow']);
+  });
+
+  it('holds a late opening, suppresses cancelled work and moves replies over the same port', async () => {
+    const { port, target, received } = load();
+    const active: Handle[] = [];
+    port.postMessage(opened);
+    const send = (id: string) => port.postMessage({
+      type: 'flow.pull', flowId: 'v', id, start: 5, length: 1, payload: new Uint8Array([5, 6]),
+    });
+    send('discard');
+    send('deliver');
+    port.postMessage({ type: 'flow.cancel', flowId: 'v', pullId: 'discard', reason: 'expired' });
+    port.postMessage({ type: 'flow.signal', flowId: 'v', payload: { type: 'keys.signEvent' } });
+    target.napplet.flow.onOpened(handle => active.push(handle));
+    await vi.waitFor(() => expect(active).toHaveLength(1));
+    const [handle] = active;
+    const signal = vi.fn();
+    handle.onSignal(signal);
+    await vi.waitFor(() => expect(signal).toHaveBeenCalledWith({ type: 'keys.signEvent' }));
+    const work: string[] = [];
+    handle.onPull(({ id, payload }) => {
+      work.push(id);
+      expect(payload).toEqual(new Uint8Array([5, 6]));
+      expect(handle.reply(id, payload, { transfer: [payload.buffer as ArrayBuffer] })).toBe(true);
+      expect(payload.byteLength).toBe(0);
+      expect(handle.reply(id, null)).toBe(false);
+    });
+    expect(work).toEqual(['deliver']);
+    const cancelled = vi.fn();
+    handle.onCancel(cancelled);
+    send('in-progress');
+    await vi.waitFor(() => expect(work).toContain('in-progress'));
+    expect(cancelled).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(received).toHaveLength(2));
+    expect(received[0]).toEqual({ type: 'flow.pull.result', flowId: 'v', id: 'deliver', payload: new Uint8Array([5, 6]) });
+    expect(handle.close()).toBe(true);
+    expect(handle.close()).toBe(false);
+    await vi.waitFor(() => expect(received[2]).toEqual({ type: 'flow.close', flowId: 'v' }));
+  });
+
+  it('captures task scheduling and revokes pending work on transport loss', async () => {
+    const postTask = vi.fn((callback: () => void) => { setTimeout(callback, 0); });
+    const scheduler = { postTask };
+    const { port, target } = load(scheduler);
+    scheduler.postTask = vi.fn();
+    const active: Handle[] = [];
+    const cancelled = vi.fn();
+    const work = vi.fn();
+    target.napplet.flow.onOpened(handle => {
+      active.push(handle);
+      handle.onCancel(cancelled);
+      handle.onPull(work);
+    });
+    port.postMessage(opened);
+    port.postMessage({ type: 'flow.pull', flowId: 'v', id: 'p', start: 0, length: 1, payload: null });
+    await vi.waitFor(() => expect(work).toHaveBeenCalledTimes(1));
+    port.postMessage({ type: 'flow.cancel', flowId: 'v', pullId: 'p', reason: 'cancelled' });
+    await vi.waitFor(() => expect(cancelled).toHaveBeenCalledWith({ pullId: 'p', reason: 'cancelled' }));
+    expect(active[0].reply('p', 2)).toBe(false);
+    const closed = vi.fn();
+    active[0].onClosed(closed);
+    port.close();
+    await vi.waitFor(() => expect(closed.mock.calls).toEqual([['revoked']]));
+    expect(active[0].signal(null)).toBe(false);
+    expect(postTask).toHaveBeenCalled();
+    expect(scheduler.postTask).not.toHaveBeenCalled();
+  });
+});

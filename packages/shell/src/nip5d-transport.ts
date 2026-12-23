@@ -17,6 +17,7 @@
  */
 
 import { assertNappletFramePolicy } from './frame-policy.js';
+import { watchFlowPort } from './flow-port.js';
 import { hasNappletReferrerPolicy, hasNappletReferrerPolicyMeta, NAPPLET_REFERRER_POLICY } from './napplet-url-privacy.js';
 import type { Runtime } from '@kehto/runtime';
 import type { NappletMessage } from '@napplet/core';
@@ -177,6 +178,13 @@ export function closeTransferredPorts(event: MessageEvent): void {
     } catch {
       // Closing is best effort per port; one failure must not keep the others open.
     }
+  }
+}
+
+/** A FLOW handoff can only move octet buffers. Never retain a port supplied as extra data. */
+export function retireFlowAttachments(event: MessageEvent): void {
+  if (event.ports?.length && typeof event.data?.type === 'string' && event.data.type.startsWith('flow.')) {
+    closeTransferredPorts(event);
   }
 }
 
@@ -422,8 +430,10 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
       deferred: [],
     };
     bindings.set(windowId, binding);
+    watchFlowPort(port, () => runtime.revokeFlows(windowId));
     const isCurrent = (): boolean => currentBinding(windowId) === binding;
     port.onmessage = (portEvent: MessageEvent) => {
+      retireFlowAttachments(portEvent);
       if (!isCurrent()) return;
       if (hasNestedContext(binding.sourceWindow)) revokeNapplet(windowId, 'nested-context');
       else dispatchEnvelope(windowId, binding, portEvent.data);

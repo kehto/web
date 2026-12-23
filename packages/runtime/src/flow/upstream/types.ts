@@ -93,3 +93,6 @@ export interface FlowBinding {
 
 /** Queue a task that runs after the private carrier's event has unwound. */
 export type FlowScheduler = (drain: () => void) => void;
+
+// Kehto declaration export for the documented host transport.
+export type { Signal as FlowSignal };

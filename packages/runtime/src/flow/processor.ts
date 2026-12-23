@@ -7,6 +7,17 @@ import { inspectFlowPayload } from './upstream/payload.js';
 
 const reasons = new Set<FlowCloseReason>(['closed', 'revoked', 'invalid', 'failed', 'overloaded']);
 const MAX_ERROR_LENGTH = 65_536;
+
+/** Snapshot an explicit list once. A host-supplied iterator cannot change it after validation. */
+function transfers(options?: FlowTransferOptions): ArrayBuffer[] | undefined {
+  const list = options?.transfer;
+  if (list === undefined) return undefined;
+  if (!Array.isArray(list) || list.length > 65_536) throw new TypeError('Invalid flow transfer list');
+  const result: ArrayBuffer[] = [];
+  for (let index = 0, length = list.length; index < length; index++) result.push(list[index]);
+  return result;
+}
+
 interface Incoming {
   type: string;
   id?: unknown;
@@ -72,9 +83,9 @@ export class Processor {
     if (!this.live() || this.pending.size >= this.handle.capacity
       || !Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(length)
       || length <= 0 || !Number.isSafeInteger(start + length)) return null;
-    const transfer = options?.transfer;
+    const transfer = transfers(options);
     const bytes = this.charge(payload, transfer);
-    if (bytes < 0 || !this.budget.reserve(bytes)) return null;
+    if (bytes < 0 || this.ended || this.pending.size >= this.handle.capacity || !this.budget.reserve(bytes)) return null;
     const id = (++this.serial).toString(36);
     this.pending.set(id, bytes);
     return this.post({ type: 'flow.pull', flowId: this.handle.flowId, id, start, length, payload }, transfer) ? id : null;
@@ -93,9 +104,9 @@ export class Processor {
 
   private signal(payload: FlowValue, options?: FlowTransferOptions): boolean {
     if (!this.live()) return false;
-    const transfer = options?.transfer;
+    const transfer = transfers(options);
     const bytes = this.charge(payload, transfer);
-    return bytes >= 0 && this.budget.outgoing.take(bytes)
+    return bytes >= 0 && !this.ended && this.budget.outgoing.take(bytes)
       && this.post({ type: 'flow.signal', flowId: this.handle.flowId, payload }, transfer);
   }
 

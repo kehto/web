@@ -5,7 +5,7 @@ import type {
 } from './upstream/types.js';
 
 export type {
-  FlowCancelReason, FlowCloseReason, FlowDescriptor, FlowInboundMessage, FlowResult,
+  FlowCancellation, FlowCancelReason, FlowCloseReason, FlowDescriptor, FlowInboundMessage, FlowPull, FlowResult, FlowSignal,
   FlowTransferOptions, FlowValue,
 } from './upstream/types.js';
 
@@ -74,4 +74,6 @@ export interface FlowTransport {
 export interface FlowTarget extends FlowTransport {
   /** Check that the selected registration still has its grant. */
   isAllowed(): boolean;
+  /** A worker bridge can report failed handoff after local acceptance. */
+  onFault?(flowId: string, close: (reason: FlowCloseReason) => void): () => void;
 }

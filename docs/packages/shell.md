@@ -225,6 +225,114 @@ remain bounded compatibility adapters and warn once per iframe with
 `KEHTO_COMPAT_INTENT_OBJECT_INVOKE`. Their removal conditions are tracked in
 [compatibility](https://github.com/kehto/web/blob/main/docs/compatibility.md).
 
+## FLOW integration
+
+The host can grant a single local processor access to clocked work.
+This optional binding targets [NAP-FLOW #170](https://github.com/napplet/naps/blob/6a8139cd79629c8c0c44ac62d8e10f3d4ffd9de8/naps/NAP-FLOW.md)
+and [Web projection #166](https://github.com/napplet/naps/blob/e52e4538d4b4f20ab644c51eadb8063fc2ff4adb/projections/web.md).
+NIP-5D currently specifies JSON objects. The binary wire format is experimental
+pending an update to that wording. The default shell leaves FLOW unavailable.
+
+Retain a service for one runtime. Only grant it to a verified processor.
+The callback runs once after its authenticated port and environment are
+bound. It requires no `shell.ready` message. This example restricts an
+adapter to FLOW alone.
+
+```ts
+import { createFlowService, createShellBridge } from '@kehto/shell'
+
+const flow = createFlowService({
+  authorize: (_windowId, offer) => offer.format === 'example.luminance'
+})
+const bridge = createShellBridge({
+  ...hooks,
+  services: { flow },
+  capabilities: {
+    resolveEnvironment: () => ({ domains: ['flow'], services: [] })
+  },
+  onNappletBound(windowId, environment) {
+    if (!environment.capabilities.domains.includes('flow')) return
+    const handle = flow.open(windowId, {
+      format: 'example.luminance', ticksPerSecond: 25, capacity: 2
+    }, {
+      onResult(result) {
+        if ('error' in result) return reportFailure(result.id, result.error)
+        acceptValidatedMeasurement(result.id, result.payload)
+      },
+      onClosed: reason => releaseProcessor(windowId, reason)
+    })
+    if (!handle) return
+    const pixels = new Uint8Array(96 * 64)
+    handle.signal({ width: 96 })
+    const id = handle.pull(20, 1, pixels, { transfer: [pixels.buffer] })
+    if (id !== null) rememberPending(handle, id)
+  }
+})
+```
+
+In the verified document, register listeners while handling the opening.
+The guest can retain work asynchronously and answer it in any order.
+
+```js
+window.napplet.flow?.onOpened(handle => {
+  if (handle.format !== 'example.luminance') return handle.close()
+  handle.onSignal(configure)
+  handle.onPull(({ id, payload }) => {
+    if (!(payload instanceof Uint8Array)) return handle.fail(id, 'pixels required')
+    handle.reply(id, { luma: measure(payload) })
+  })
+  handle.onCancel(({ pullId }) => discard(pullId))
+  handle.onClosed(() => releaseBuffers())
+})
+```
+
+The default handoff takes a snapshot. To move selected buffers, supply
+`{ transfer: [buffer] }` on a pull, reply or signal. A refused local operation
+retains ownership. Invalid payloads or transfer lists throw before any move.
+An accepted transfer detaches the listed buffers and every associated view
+at the sender. Views expose the whole backing store to the recipient. Isolate
+the authorized bytes first. The runtime keeps data local, even when it
+resembles a network or signing request. To chain processors, validate the
+result and issue a new pull on the next handle. See
+[runtime budgets and errors](./runtime.md#flow-integration).
+
+### FLOW in a runtime worker
+
+The main-thread service also works in worker placement. The worker transfers
+each intermediate snapshot onward to its sole recipient. For a clock already
+running inside the runtime worker, keep the controller there to avoid the
+extra hop. Keep the main adapter's service declaration for domain discovery.
+The worker's own service takes precedence. Use `setupRuntimeWorker` in the
+worker setup module, or pass its implementation directly to
+`startRuntimeWorker(link, setup)` in a bundled worker. The supplied setup
+function takes precedence over a module URL.
+
+```ts
+import { createFlowService, startRuntimeWorker } from '@kehto/shell'
+
+const flow = createFlowService()
+startRuntimeWorker(self, () => ({
+  services: { flow },
+  onNappletBound(id, environment) {
+    if (environment.capabilities.domains.includes('flow')) startClock(flow, id)
+  }
+}))
+```
+
+### Pinned FLOW binding
+
+The guest implementation and host value inspector come from
+[napplet/web at `a112d0db9d28`](https://github.com/napplet/web/commit/a112d0db9d28f3e999ee0ea6fb38676b8fa67daf).
+The shell embeds the standalone factory only for FLOW recipients. It opens
+no second port and installs no separate global. The captured task scheduler
+keeps private carrier events out of guest callbacks. Both builds and
+`pnpm flow:check` use local checked-in bytes. To regenerate from the pinned
+revision, run `node scripts/sync-flow-prelude.mjs --regenerate`. An optional
+final argument names an existing local Git checkout. The command builds the
+exact detached revision using its lockfile in a temporary directory and
+checks the SHA-256 of every imported file before replacing it. The generated
+types append one host-only export, `Signal as FlowSignal`, for the API reference.
+
 ## Runtime placement (experimental)
 
 `createShellBridge` can run the runtime off the shell's main thread

@@ -534,6 +534,13 @@ export interface ShellAdapter {
    */
   onUnroutedMessage?: (info: UnroutedMessageInfo) => void;
   /**
+   * Called once after a verified port and its frozen environment are ready,
+   * independently of NAP-SHELL. Check the granted domains before opening a flow.
+   * @param windowId - Authenticated host registration.
+   * @param environment - The immutable environment for this registration.
+   */
+  onNappletBound?: (windowId: string, environment: ShellEnvironment) => void;
+  /**
    * Called once when the shell revokes a NIP-5D napplet binding: a second
    * `napplet.hello`, any other window-level message, an invalid hello, a
    * second iframe `load` (see `ShellBridge.observeFrame`), the port closing,

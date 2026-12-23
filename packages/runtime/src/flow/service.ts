@@ -63,13 +63,16 @@ export function createFlowService(options: FlowServiceOptions = {}): FlowService
     const session = sessions.get(windowId) ?? { active: new Map<string, Processor>(), budget: new FlowBudget() };
     if (session.active.size >= MAX_FLOWS) return null;
     const flowId = (++nextFlow).toString(36);
+    let disconnect: (() => void) | undefined;
     const release = () => {
+      disconnect?.();
       session.active.delete(flowId);
-      if (session.active.size === 0 && sessions.get(windowId) === session) sessions.delete(windowId);
+      // The window's signal budget survives closing and reopening a processor.
     };
     const processor = new Processor({ ...spec, flowId }, observer, target, session.budget, release);
     sessions.set(windowId, session);
     session.active.set(flowId, processor);
+    disconnect = target.onFault?.(flowId, reason => processor.close(reason));
     if (processor.open()) return processor.handle;
     release();
     return null;

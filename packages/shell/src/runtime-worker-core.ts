@@ -21,18 +21,21 @@ import { aclStore } from './acl-store.js';
 import { audioManager } from './audio-manager.js';
 import { adaptHooks } from './hooks-adapter.js';
 import { manifestCache } from './manifest-cache.js';
-import { MAX_DEFERRED_MESSAGES } from './nip5d-transport.js';
+import { MAX_DEFERRED_MESSAGES, retireFlowAttachments } from './nip5d-transport.js';
 import { randomUUID } from './random-uuid.js';
 import { DEFAULT_RUNTIME_WORKER_POLICY, type BindRegistration, type HostToWorker, type LinkEndpoint, type RuntimeWorkerPolicy, type WorkerToHost } from './runtime-link.js';
 import { createMirroredStorage, createWorkerShellAdapter, EMPTY_HOST_SNAPSHOT, type HostMirror } from './runtime-worker-adapter.js';
 import { createWorkerRpc, type WorkerRpc } from './runtime-worker-rpc.js';
 import { connectPlacedService, type ForwardedService } from './runtime-service-forward.js';
 import { createServiceProxies, type ServiceSends } from './runtime-worker-services.js';
-import { loadRuntimeWorkerSetup, type RuntimeWorkerSetup } from './runtime-worker-setup.js';
+import { loadRuntimeWorkerSetup, type RuntimeWorkerSetup, type RuntimeWorkerSetupFunction } from './runtime-worker-setup.js';
+import { flowPort, notifyBound } from './flow-port.js';
+import { FlowWorker } from './flow-worker.js';
 import { nappKeyRegistry } from './session-registry.js';
 import type { ShellAdapter, ShellEnvironment } from './types.js';
 
 interface WorkerBinding {
+  flow?: FlowWorker;
   readonly port: MessagePort;
   readonly registration: BindRegistration;
   readonly deferred: NappletMessage[];
@@ -40,7 +43,7 @@ interface WorkerBinding {
 }
 
 interface WorkerState {
-  readonly post: (message: WorkerToHost) => void;
+  readonly post: (message: WorkerToHost, transfer?: Transferable[]) => void;
   readonly bindings: Map<string, WorkerBinding>;
   readonly environments: Map<string, ShellEnvironment>;
   readonly mirror: HostMirror;
@@ -157,6 +160,7 @@ function bind(state: WorkerState, windowId: string, port: MessagePort, registrat
   state.bindings.set(windowId, binding);
   registerSession(state, windowId, registration);
   port.onmessage = (event: MessageEvent) => {
+    retireFlowAttachments(event);
     if (state.bindings.get(windowId) !== binding) return;
     const started = performance.now();
     state.messages += 1;
@@ -170,13 +174,21 @@ function bind(state: WorkerState, windowId: string, port: MessagePort, registrat
   port.addEventListener('close', onFailure);
   port.addEventListener('messageerror', onFailure);
   port.start();
-  state.post({ t: 'bound', windowId });
+  notifyBound(state.setup, windowId, registration.environment);
+  const flow = state.sends.contexts.get('flow')?.bindFlowTarget?.(windowId);
+  if (flow?.isCurrent() && flow.isAllowed()) {
+    binding.flow = new FlowWorker(flow, (flowId, reason) => {
+      state.post({ t: 'flow-fault', windowId, registrationId: registration.registrationId, flowId, reason });
+    });
+  }
+  state.post({ t: 'bound', windowId, ...(binding.flow ? { flowRegistration: registration.registrationId } : {}) });
 }
 
 /** NIP-5D teardown: close the port explicitly, end INC channels, destroy the window, confirm. */
 function revoke(state: WorkerState, windowId: string): void {
   const binding = state.bindings.get(windowId);
   if (binding) {
+    state.runtime?.revokeFlows(windowId);
     state.bindings.delete(windowId);
     binding.port.onmessage = null;
     try {
@@ -252,6 +264,11 @@ function handleControl(state: WorkerState, message: HostToWorker): void {
     case 'post': sendToNapplet(state, message.windowId, message.message); return;
     case 'svc-send': state.sends.reply(message.name, message.windowId, message.message); return;
     case 'svc-push': state.sends.push(message.name, message.windowId, message.message); return;
+    case 'flow': {
+      const binding = state.bindings.get(message.windowId);
+      if (binding?.registration.registrationId === message.registrationId) binding.flow?.toProcessor(message.message);
+      return;
+    }
     case 'consent-handler': registerConsent(state); return;
     case 'consent-result': state.consents.get(message.id)?.(message.allowed); state.consents.delete(message.id); return;
     case 'publish': publish(state, message.envelope, message.kind); return;
@@ -287,10 +304,11 @@ function missingMainOnlyHooks(init: Extract<HostToWorker, { t: 'init' }>, setup:
   return missing;
 }
 
-async function initialize(state: WorkerState, init: Extract<HostToWorker, { t: 'init' }>): Promise<void> {
+async function initialize(state: WorkerState, init: Extract<HostToWorker, { t: 'init' }>, setup?: RuntimeWorkerSetupFunction): Promise<void> {
   state.policy = init.policy;
   state.mirror.snapshot = init.snapshot;
-  state.setup = await loadRuntimeWorkerSetup(init.setupModule, {
+  const configure: RuntimeWorkerSetupFunction = setup ?? (context => loadRuntimeWorkerSetup(init.setupModule, context));
+  state.setup = await configure({
     callHost: (name, ...args) => state.rpc.call(`host:${name}`, args),
     notifyHost: (name, ...args) => state.rpc.notify(`host:${name}`, args),
     releaseDeferred: (windowId) => releaseDeferred(state, windowId),
@@ -318,10 +336,17 @@ async function initialize(state: WorkerState, init: Extract<HostToWorker, { t: '
     return;
   }
   const placedHandlers = Object.fromEntries(Array.from(state.placed, ([name, service]) => [name, service.handler]));
+  const postService = (outgoing: WorkerToHost) => {
+    if (outgoing.t !== 'svc' || outgoing.name !== 'flow' || outgoing.op !== 'message') return state.post(outgoing);
+    const flow = state.bindings.get(outgoing.windowId)?.flow;
+    if (outgoing.message) flow?.toController(outgoing.message, (message, transfer) => {
+      state.post({ ...outgoing, message }, transfer);
+    });
+  };
   const adapter: ShellAdapter = {
     ...createWorkerShellAdapter(state.rpc, state.mirror),
     // A worker-placed service wins over a setup-module service of the same name.
-    services: { ...createServiceProxies(init.services, state.post, state.sends), ...state.setup.services, ...placedHandlers },
+    services: { ...createServiceProxies(init.services, postService, state.sends), ...state.setup.services, ...placedHandlers },
     ...(state.setup.permissions ? { permissions: state.setup.permissions } : {}),
     ...(state.setup.legacyFirewall ? { legacyFirewall: state.setup.legacyFirewall } : {}),
   };
@@ -338,6 +363,10 @@ async function initialize(state: WorkerState, init: Extract<HostToWorker, { t: '
   state.runtime = createRuntime({
     ...runtimeHooks,
     isDomainAllowed: (windowId, domain) => state.environments.get(windowId)?.capabilities.domains.includes(domain) ?? false,
+    captureFlowTransport(windowId) {
+      const current = state.bindings.get(windowId);
+      return current ? flowPort(current.port, () => state.bindings.get(windowId) === current) : null;
+    },
   });
   state.post({ t: 'ready' });
 }
@@ -348,6 +377,7 @@ async function initialize(state: WorkerState, init: Extract<HostToWorker, { t: '
  * they carry: a port queues its messages until it is started.
  *
  * @param link - The worker's global scope, or a `MessagePort` in tests
+ * @param setup - Bundled worker setup. When provided, no setup module is imported.
  * @returns Stops listening on the link
  * @example
  * ```ts
@@ -355,8 +385,8 @@ async function initialize(state: WorkerState, init: Extract<HostToWorker, { t: '
  * startRuntimeWorker(self);
  * ```
  */
-export function startRuntimeWorker(link: LinkEndpoint): () => void {
-  const post = (message: WorkerToHost): void => link.postMessage(message);
+export function startRuntimeWorker(link: LinkEndpoint, setup?: RuntimeWorkerSetupFunction): () => void {
+  const post = (message: WorkerToHost, transfer?: Transferable[]): void => link.postMessage(message, transfer);
   const state: WorkerState = {
     post,
     bindings: new Map(),
@@ -384,7 +414,7 @@ export function startRuntimeWorker(link: LinkEndpoint): () => void {
     if (state.rpc.receive(message)) return;
     queue = queue.then(() => {
       const started = performance.now();
-      if (message.t === 'init') return initialize(state, message);
+      if (message.t === 'init') return initialize(state, message, setup);
       handleControl(state, message);
       state.busyMs += performance.now() - started;
       return undefined;

@@ -1,5 +1,6 @@
 import type { Runtime, SessionEntry } from '@kehto/runtime';
 import { randomUUID } from './random-uuid.js';
+import { notifyBound } from './flow-port.js';
 import { originRegistry, type OriginIdentity } from './origin-registry.js';
 import { resolveShellEnvironment } from './shell-init.js';
 import type { ShellAdapter, ShellEnvironment } from './types.js';
@@ -71,6 +72,7 @@ export function registerSourceSession(options: ShellReadyOptions): ShellEnvironm
   const existing = state.environments.get(windowId);
   const environment = originRegistry.getEnvironment(sourceWindow) ?? existing ?? resolveShellEnvironment(hooks, identity);
   state.environments.set(windowId, environment);
+  if (!existing) notifyBound(hooks, windowId, environment);
   return environment;
 }
 

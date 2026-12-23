@@ -1,5 +1,6 @@
 
 import type { ShellEnvironment } from './types.js';
+import { retireFlowPort } from './flow-port.js';
 import type { PermissionPrincipal } from '@kehto/runtime';
 
 interface OriginEntry {
@@ -63,6 +64,7 @@ function entryFor(windowId: string): OriginEntry | undefined {
 function closePort(entry: OriginEntry): void {
   const port = entry.port;
   if (!port) return;
+  retireFlowPort(port);
   entry.port = undefined;
   port.onmessage = null;
   port.close();

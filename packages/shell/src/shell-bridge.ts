@@ -16,6 +16,7 @@ import type { RuntimePlacement, ServicePlacement } from './runtime-link.js';
 import { workerPlacedServices, type ServiceWorkerOptions, type ServiceWorkerStats } from './runtime-service-host.js';
 import type { RuntimeWorkerOptions } from './runtime-worker-host.js';
 import { createWorkerShellBridge } from './runtime-worker-bridge.js';
+import { flowPort } from './flow-port.js';
 
 export { MAX_DEFERRED_MESSAGES, NAPPLET_HELLO } from './nip5d-transport.js';
 
@@ -364,6 +365,13 @@ export function createShellBridge(hooks: ShellAdapter, options: ShellBridgeOptio
   const runtime: Runtime = createRuntime({
     ...runtimeHooks,
     isDomainAllowed: shellReadyState.isDomainAllowed,
+    captureFlowTransport(windowId) {
+      const source = originRegistry.getIframeWindow(windowId);
+      const port = originRegistry.getPort(windowId);
+      if (!source || !port) return null;
+      const registration = originRegistry.getRegistrationId(source);
+      return flowPort(port, () => originRegistry.getRegistrationId(source) === registration);
+    },
   });
 
   function publishToEligibleNapplets(

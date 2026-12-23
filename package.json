@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "flow:check": "node scripts/sync-flow-prelude.mjs --check",
     "audit:csp": "node scripts/audit-csp.mjs",
     "audit:pages": "pnpm site:audit",
     "build:pages": "pnpm site:build:pages",

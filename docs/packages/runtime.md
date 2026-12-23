@@ -298,7 +298,7 @@ It changes no NIP-5D or NAP wire messages.
 
 ## FLOW integration
 
-The optional [NAP-FLOW draft](https://github.com/napplet/naps/blob/ea82729db0f9c17fbc2cc31bd28399d1ede45f0a/naps/NAP-FLOW.md)
+The optional [NAP-FLOW draft](https://github.com/napplet/naps/blob/6a8139cd79629c8c0c44ac62d8e10f3d4ffd9de8/naps/NAP-FLOW.md)
 binds one host controller to one authenticated processor per flow. Install
 `createFlowService()` as `services.flow` and retain it. The shell adapter
 provides a transfer-capable transport over each verified private port.

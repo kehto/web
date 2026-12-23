@@ -43,7 +43,7 @@ const RUNTIME_NATIVE_DOMAINS = [
 const SERVICE_ONLY_DOMAINS = [
   'outbox', 'config', 'resource', 'cvm', 'upload', 'intent', 'link', 'common',
   'lists', 'serial', 'ble', 'webrtc', 'dm', 'count',
-  'fs', 'gamepad', 'llm',
+  'fs', 'gamepad', 'llm', 'flow',
 ] as const;
 
 /**

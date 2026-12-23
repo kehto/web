@@ -9,6 +9,9 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createFlowService, type HostFlowHandle } from '@kehto/runtime';
+import { buildShellCapabilities } from './shell-init.js';
+import type { RuntimeWorkerSetupFunction } from './runtime-worker-setup.js';
 import type { NappletMessage } from '@napplet/core';
 import { createShellBridge, NAPPLET_HELLO, type ShellBridge } from './shell-bridge.js';
 import { originRegistry } from './origin-registry.js';
@@ -50,9 +53,9 @@ function makeHooks(overrides: Partial<ShellAdapter> = {}): ShellAdapter {
 }
 
 /** A runtime worker on a MessageChannel, with a spy on terminate. */
-function inProcessWorker(): { handle: RuntimeWorkerHandle; terminate: ReturnType<typeof vi.fn> } {
+function inProcessWorker(setup?: RuntimeWorkerSetupFunction): { handle: RuntimeWorkerHandle; terminate: ReturnType<typeof vi.fn> } {
   const link = new MessageChannel();
-  startRuntimeWorker(link.port2 as unknown as LinkEndpoint);
+  startRuntimeWorker(link.port2 as unknown as LinkEndpoint, setup);
   const terminate = vi.fn(() => {
     link.port1.close();
     link.port2.close();
@@ -62,8 +65,8 @@ function inProcessWorker(): { handle: RuntimeWorkerHandle; terminate: ReturnType
 
 const bridges: ShellBridge[] = [];
 
-function workerBridge(hooks: ShellAdapter, options: Partial<RuntimeWorkerOptions> = {}) {
-  const worker = inProcessWorker();
+function workerBridge(hooks: ShellAdapter, options: Partial<RuntimeWorkerOptions> = {}, setup?: RuntimeWorkerSetupFunction) {
+  const worker = inProcessWorker(setup);
   const bridge = createShellBridge(hooks, {
     experimental: {
       runtimePlacement: 'worker',
@@ -121,6 +124,111 @@ const settle = (ms = 30): Promise<void> => new Promise((resolve) => setTimeout(r
 afterEach(() => {
   for (const bridge of bridges.splice(0)) bridge.destroy();
   originRegistry.clear();
+});
+
+describe('NAP-FLOW on authenticated Web ports (napplet/naps #170 6a8139c)', () => {
+  const offer = { format: 'example.luminance', ticksPerSecond: 25, capacity: 2 };
+  it('keeps an invalid transfer on its bound flow without failing a sibling in worker placement', async () => {
+    const flow = createFlowService();
+    const sink = { onResult: vi.fn(), onClosed: vi.fn() };
+    const hooks = makeHooks({
+      services: { flow },
+      capabilities: { resolveEnvironment: () => ({ domains: ['flow'], services: [] }) },
+      onNappletBound: id => { flow.open(id, offer, sink); },
+      onNappletRevoked: vi.fn(),
+    });
+    const { bridge } = workerBridge(hooks);
+    const guest = loadNapplet(bridge, 'processor');
+    const opening = await guest.next('flow.opened');
+    const sibling = flow.open('processor', offer, sink)!;
+    const unrelated = new MessageChannel();
+    const closed = new Promise<void>(resolve => unrelated.port2.addEventListener('close', () => resolve()));
+    guest.port.postMessage({
+      type: 'flow.signal', flowId: Reflect.get(opening, 'flowId'), payload: unrelated.port1,
+    }, [unrelated.port1]);
+    expect(await guest.next('flow.closed')).toMatchObject({ reason: 'invalid' });
+    expect(sink.onClosed.mock.calls).toEqual([['invalid']]);
+    expect(sibling.pull(0, 1, null)).toBeTruthy();
+    expect(await guest.next('flow.pull')).toMatchObject({ flowId: sibling.flowId });
+    await closed;
+  });
+
+  it('advertises only a configured service and never expands the session grant', async () => {
+    expect(buildShellCapabilities(makeHooks()).domains).not.toContain('flow');
+    const flow = createFlowService();
+    const onNappletBound = vi.fn(() => { throw new Error('observer gone'); });
+    const hooks = makeHooks({ services: { flow }, onNappletBound });
+    expect(buildShellCapabilities(hooks).domains).toContain('flow');
+    const bridge = createShellBridge(hooks);
+    bridges.push(bridge);
+    const guest = loadNapplet(bridge, 'excluded');
+    const observer = { onResult: vi.fn(), onClosed: vi.fn() };
+    expect(flow.open('excluded', offer, observer)).toBeNull();
+    guest.send({ type: 'shell.ready' });
+    await guest.next('shell.init');
+    expect(onNappletBound).toHaveBeenCalledTimes(1);
+    expect(guest.inbox).toHaveLength(1);
+    const disabled = makeHooks({ services: { flow }, capabilities: { disabledDomains: ['flow'] } });
+    expect(buildShellCapabilities(disabled).domains).not.toContain('flow');
+  });
+
+  it.each(['main', 'proxy', 'native'])('preserves ownership, order and revocation without NAP-SHELL in %s placement', async placement => {
+    const host = createFlowService();
+    const service = placement === 'native' ? createFlowService() : host;
+    const observer = { onResult: vi.fn(), onSignal: vi.fn(), onClosed: vi.fn() };
+    let active: HostFlowHandle | null = null;
+    const open = vi.fn((id: string) => { active = service.open(id, offer, observer); });
+    const hooks = makeHooks({
+      services: { flow: host },
+      capabilities: { resolveEnvironment: () => ({ domains: ['flow'], services: [] }) },
+      onNappletBound: placement === 'native' ? undefined : open,
+      onNappletRevoked: vi.fn(),
+    });
+    const setup = placement === 'native' ? () => ({ services: { flow: service }, onNappletBound: open }) : undefined;
+    const bridge = placement === 'main' ? createShellBridge(hooks) : workerBridge(hooks, {}, setup).bridge;
+    if (placement === 'main') bridges.push(bridge);
+    expect(service.open('processor', offer, observer)).toBeNull();
+    const guest = loadNapplet(bridge, 'processor', '');
+    const opened = await guest.next('flow.opened');
+    const handle = active as HostFlowHandle | null;
+    if (!handle) throw new Error('missing bound handle');
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith('processor', { capabilities: { domains: ['flow'] }, services: [] });
+    if (placement === 'native') expect(host.open('processor', offer, observer)).toBeNull();
+    expect(opened).toEqual({ type: 'flow.opened', flowId: handle.flowId, ...offer });
+    const raw = new ArrayBuffer(16);
+    const pixels = new Float32Array(raw, 4, 2);
+    pixels[0] = 0.125;
+    expect(handle.signal(pixels)).toBe(true);
+    pixels[0] = 0.75;
+    const id = handle.pull(3, 1, { pixels, raw }, { transfer: [raw] });
+    expect(raw.byteLength).toBe(0);
+    const pull = await guest.next('flow.pull');
+    expect(guest.inbox.map(m => m.type)).toEqual(['flow.opened', 'flow.signal', 'flow.pull']);
+    expect(guest.inbox[1]).toMatchObject({ payload: new Float32Array([0.125, 0]) });
+    expect(pull).not.toHaveProperty('transfer');
+    const received = Reflect.get(pull, 'payload');
+    expect(received.raw).toBe(received.pixels.buffer);
+    expect(received.pixels.byteOffset).toBe(4);
+    const data = { type: 'keys.signEvent', url: 'https://example.invalid' };
+    guest.send({ type: 'flow.signal', flowId: handle.flowId, payload: data });
+    guest.port.postMessage({ type: 'flow.pull.result', flowId: handle.flowId, id, payload: received }, [received.raw]);
+    expect(received.raw.byteLength).toBe(0);
+    await vi.waitFor(() => expect(observer.onResult).toHaveBeenCalledTimes(1));
+    expect(observer.onSignal).toHaveBeenCalledWith(data);
+    const result = observer.onResult.mock.calls[0][0];
+    expect(result.id).toBe(id);
+    expect(result.payload.raw).toBe(result.payload.pixels.buffer);
+    expect(result.payload.pixels[0]).toBe(0.75);
+    expect(handle.outstanding).toBe(0);
+    handle.pull(4, 1, null);
+    bridge.revokeNapplet('processor');
+    await guest.closed;
+    expect(handle.outstanding).toBe(0);
+    expect(handle.signal(null)).toBe(false);
+    expect(observer.onClosed.mock.calls).toEqual([['revoked']]);
+    expect(guest.inbox.at(-1)).toEqual({ type: 'flow.closed', reason: 'revoked', flowId: handle.flowId });
+  });
 });
 
 describe('runtime worker policy', () => {

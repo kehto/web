@@ -1,4 +1,4 @@
-// napplet/naps #170 ea82729 and Web projection prerequisite #166 e52e453.
+// napplet/naps #170 6a8139c and Web projection prerequisite #166 e52e453.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRuntime } from './runtime.js';
 import { createMockRuntimeAdapter, createNip5dSessionEntry } from './test-utils.js';
@@ -113,13 +113,14 @@ describe('NAP-FLOW host clock and lifecycle', () => {
     const b = open('b');
     const id = a.pull(0, 1, true);
     expect(b.pull(0, 1, true)).toBe(id);
-    const result = { type: 'flow.pull.result', flowId: b.flowId, id, payload: 2 };
+    const result = { type: 'flow.pull.result', flowId: b.flowId, id, payload: 2, target: 'a', windowId: 'a' };
     receive(result);
     receive({ type: 'flow.unrecognized', flowId: a.flowId });
     runtime.handleMessage('unknown', result);
     expect(sink.onResult).not.toHaveBeenCalled();
     runtime.handleMessage('b', result);
     expect(sink.onResult).toHaveBeenCalledWith({ id, payload: 2 });
+    expect(wire).toHaveLength(4);
     runtime.sessionRegistry.register('a', entry('a'));
     const replacement = open();
     expect(replacement.flowId).not.toBe(a.flowId);
@@ -302,11 +303,27 @@ describe('NAP-FLOW data and errors', () => {
     expect(handle.signal(raw, { transfer: [raw] })).toBe(false);
     expect(raw.byteLength).toBe(4);
     expect(handle.pull(1, 1, true)).toBeTruthy();
+    handle.close();
+    const another = open();
+    expect(another.signal(null)).toBe(false);
     clock.mockReturnValue(3000);
-    expect(handle.signal(true)).toBe(true);
-    for (let i = 0; i <= 4096; i++) receive(message);
+    expect(another.signal(true)).toBe(true);
+    for (let i = 0; i <= 4096; i++) receive({ ...message, flowId: another.flowId });
     expect(sink.onSignal).toHaveBeenCalledTimes(4096);
     expect(sink.onClosed).toHaveBeenCalledWith('overloaded');
+  });
+
+  it('moves only verified buffers, including when the supplied array has a custom iterator', () => {
+    const { open } = fixture();
+    const handle = open();
+    const input = new ArrayBuffer(16);
+    const other = new ArrayBuffer(1);
+    const transfer = [input];
+    Object.defineProperty(transfer, Symbol.iterator, { value: () => [other].values() });
+    expect(handle.signal(input, { transfer })).toBe(true);
+    expect(input.byteLength).toBe(0);
+    expect(other.byteLength).toBe(1);
+    expect(() => handle.signal(null, { transfer: Array(65_537) })).toThrow(TypeError);
   });
 
   it('distinguishes refusal before opening from failure after handoff', () => {

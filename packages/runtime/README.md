@@ -241,7 +241,7 @@ support snapshot and single-recipient transfer, and report when that registratio
 expires. Without a transfer-capable transport or an explicit domain grant,
 `open` returns `null`.
 
-The [NAP-FLOW draft](https://github.com/napplet/naps/blob/ea82729db0f9c17fbc2cc31bd28399d1ede45f0a/naps/NAP-FLOW.md)
+The [NAP-FLOW draft](https://github.com/napplet/naps/blob/6a8139cd79629c8c0c44ac62d8e10f3d4ffd9de8/naps/NAP-FLOW.md)
 depends on [Web payload and transfer support](https://github.com/napplet/naps/pull/166).
 The validator and types are pinned to
 [napplet/web](https://github.com/napplet/web/commit/a112d0db9d28f3e999ee0ea6fb38676b8fa67daf).
