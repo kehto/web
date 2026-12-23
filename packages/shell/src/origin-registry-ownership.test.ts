@@ -61,6 +61,16 @@ describe('origin registry ownership', () => {
     }
   });
 
+  it('snapshots a development permission principal without its verified-only key', () => {
+    const frame = makeWindow();
+    const principal = { kind: 'development' as const, target: 'http://localhost:5173', artifactHash: 'c'.repeat(64) };
+    originRegistry.register(frame, 'development', { ...identity, permissionPrincipal: principal });
+    principal.target = 'http://localhost:5174';
+    expect(originRegistry.getIdentity(frame)?.permissionPrincipal).toEqual({
+      kind: 'development', target: 'http://localhost:5173', artifactHash: 'c'.repeat(64),
+    });
+  });
+
   it.each(['source', 'window id', 'generation', 'port'] as const)('rejects a mismatched %s in an exact port binding', (mismatch) => {
     const frame = makeWindow();
     const foreign = new MessageChannel();

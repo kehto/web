@@ -87,6 +87,46 @@ describe('authorized prelude', () => {
     if (mode === 'scheduler') expect(postTask).toHaveBeenCalledWith(expect.any(Function), { priority: 'user-blocking' });
   });
 
+  it.each([
+    { event: 'messageerror', reason: 'failed' },
+    { event: 'close', reason: 'revoked' },
+  ] as const)('closes direct installFlow work before $event disposal', ({ event, reason }) => {
+    const tasks: Array<() => void> = [];
+    const { port1, port2 } = new MessageChannel();
+    ports.push(port1, port2);
+    const post = vi.spyOn(port1, 'postMessage');
+    const receive = vi.fn();
+    const dispose = vi.fn();
+    let send: (message: object, transfer?: ArrayBuffer[]) => boolean = () => false;
+    let schedule: (callback: () => void) => void = () => undefined;
+    const install = installFlow((capturedSend, capturedSchedule) => {
+      send = capturedSend;
+      schedule = capturedSchedule;
+      return { api: Object.freeze({}), receive, dispose };
+    });
+    const target = { setTimeout(callback: () => void) { tasks.push(callback); return 0; } } as Window;
+    install(target, port1);
+    const before = new ArrayBuffer(4);
+    expect(send({ before: true }, [before])).toBe(true);
+    expect(before.byteLength).toBe(0);
+    const skipped = vi.fn();
+    schedule(skipped);
+    port1.dispatchEvent(new MessageEvent('message', { data: { before: true } }));
+    expect(receive).toHaveBeenCalledOnce();
+    port1.dispatchEvent(new Event(event));
+    port1.dispatchEvent(new Event(event));
+    const after = new ArrayBuffer(4);
+    expect(send({ after: true }, [after])).toBe(false);
+    expect(after.byteLength).toBe(4);
+    port1.dispatchEvent(new MessageEvent('message', { data: { after: true } }));
+    expect(receive).toHaveBeenCalledOnce();
+    while (tasks.length) tasks.shift()?.();
+    expect(skipped).not.toHaveBeenCalled();
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(dispose).toHaveBeenCalledWith(reason);
+    expect(post).toHaveBeenCalledOnce();
+  });
+
   it('only injects the pinned bytes for a granted processor and protects its API', () => {
     expect(renderNappletNamespacePrelude({ domains: ['inc', 'shell'] })).not.toContain(FLOW_BINDING_SOURCE);
     expect(renderNappletNamespacePrelude({ domains: ['flow'] })).toContain(FLOW_BINDING_SOURCE);
