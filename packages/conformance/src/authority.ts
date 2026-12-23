@@ -32,6 +32,8 @@ export const CORE_PACKAGE_VERSION = '0.46.0';
 export const AUTHORITY: Readonly<Record<string, AuthorityRef>> = Object.freeze({
   nip5d: { id: 'nip5d', title: 'NIP-5D', repo: 'dskvr/nips', ref: NIP5D_REF, path: '5D.md', status: 'draft', pr: 2303 },
   'web-projection': { id: 'web-projection', title: 'Web projection', repo: 'napplet/naps', ref: NAPS_MASTER, path: 'projections/web.md', status: 'merged' },
+  'web-transfer': { id: 'web-transfer', title: 'Proposed Web payloads and transfer', repo: 'napplet/naps', ref: 'e52e4538d4b4f20ab644c51eadb8063fc2ff4adb', path: 'projections/web.md', status: 'draft', pr: 166 },
+  'nap-flow': { id: 'nap-flow', title: 'NAP-FLOW', repo: 'napplet/naps', ref: '6a8139cd79629c8c0c44ac62d8e10f3d4ffd9de8', path: 'naps/NAP-FLOW.md', status: 'draft', pr: 170 },
   'nap-package': { id: 'nap-package', title: `@napplet/nap@${NAP_PACKAGE_VERSION} types`, repo: 'napplet/web', ref: `@napplet/nap@${NAP_PACKAGE_VERSION}`, path: 'packages/nap', status: 'merged' },
   'nap-shell': { id: 'nap-shell', title: 'NAP-SHELL', repo: 'napplet/naps', ref: NAPS_MASTER, path: 'naps/NAP-SHELL.md', status: 'merged' },
   'nap-identity': { id: 'nap-identity', title: 'NAP-IDENTITY', repo: 'napplet/naps', ref: NAPS_MASTER, path: 'naps/NAP-IDENTITY.md', status: 'merged' },

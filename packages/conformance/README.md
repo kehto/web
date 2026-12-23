@@ -36,5 +36,10 @@ const run = await runConformance(createKehtoTarget(), { profile: 'full' });
 console.log(run.statement);
 ```
 
+The standard profiles use packaged domains. An opt-in target advertising
+[NAP-FLOW #170](https://github.com/napplet/naps/blob/6a8139cd79629c8c0c44ac62d8e10f3d4ffd9de8/naps/NAP-FLOW.md)
+reports a binary wire gap and the missing published declarations. Its Web
+binding has separate offline tests while NIP-5D still specifies JSON objects.
+
 See [docs/packages/conformance.md](../../docs/packages/conformance.md) for the
 check catalog, profiles, authority refs and the spec-gap policy.

@@ -105,6 +105,16 @@ A static build of the same UI (no live re-runs) is published at
 All probe endpoints get explicit host grants. Manifest `R`/`O` declarations
 are checked, never used as grants.
 
+The standard profiles cover the packaged inventory. The optional
+[NAP-FLOW #170](https://github.com/napplet/naps/blob/6a8139cd79629c8c0c44ac62d8e10f3d4ffd9de8/naps/NAP-FLOW.md)
+binding requires [Web transfer proposal #166](https://github.com/napplet/naps/blob/e52e4538d4b4f20ab644c51eadb8063fc2ff4adb/projections/web.md).
+An external target that advertises FLOW receives a `spec-gap` on wire coverage
+and capability truthfulness. NIP-5D still specifies JSON objects. The package
+drift checks fail because the installed `@napplet/nap` release has no FLOW
+declarations. Each operation remains untested in the JSON report. Separate
+tests compare all seven envelopes to the pinned standalone types and run
+binary handoffs offline in Chromium.
+
 ## Check Catalog
 
 | Id | Scope | Proves |

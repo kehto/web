@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { NAP_PACKAGE_VERSION } from '../authority.js';
 import { FIXTURES } from '../fixtures/index.js';
 import { SUPPORTED_DOMAINS, UNROUTED_PACKAGE_DOMAINS } from './domains.js';
+import { FLOW_DRAFT_DOMAIN } from './flow-draft.js';
 import { INVENTORY, outboundOperations } from './inventory.js';
 import { readPackageFields } from './nap-type-fields.js';
 import { parseNapTypes, parseNapWireTable } from './nap-types-parser.js';
@@ -34,10 +35,10 @@ describe('operation inventory drift guard', () => {
     expect(packagedDomains()).toEqual(classified);
   });
 
-  it('supports exactly the domains the shell can advertise', () => {
+  it('classifies exactly the domains the shell can advertise, including the binary wire proposal', () => {
     const shell = [...shellDomainList('RUNTIME_NATIVE_DOMAINS'), ...shellDomainList('SERVICE_ONLY_DOMAINS')].sort();
     expect(shell.length).toBeGreaterThan(20);
-    expect([...SUPPORTED_DOMAINS].sort()).toEqual(shell);
+    expect([...SUPPORTED_DOMAINS, FLOW_DRAFT_DOMAIN].sort()).toEqual(shell);
   });
 
   it('matches every supported domain against its packaged types (regenerate with scripts/generate-inventory.ts)', () => {
