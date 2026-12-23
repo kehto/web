@@ -341,7 +341,8 @@ types append one host-only export, `Signal as FlowSignal`, for the API reference
 An ordinary capability withdrawal or private-port close ends a FLOW processor
 as `revoked`; a private-port `messageerror` ends it as `failed`. If an explicit
 `flow.closed` was already queued, that terminal reason remains authoritative,
-and the installer drops later work without exposing carrier events to guest code.
+and the installer closes its gate before deferring disposal: later receives,
+queued work, and posts are dropped without exposing carrier events to guest code.
 
 ## Runtime placement (experimental)
 

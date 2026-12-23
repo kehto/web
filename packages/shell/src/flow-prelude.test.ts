@@ -12,7 +12,7 @@ interface Handle {
   onCancel(listener: (message: unknown) => void): void;
   onClosed(listener: (reason: string) => void): void;
   reply(id: string, value: unknown, options?: { transfer: readonly ArrayBuffer[] }): boolean;
-  signal(value: unknown): boolean;
+  signal(value: unknown, options?: { transfer: readonly ArrayBuffer[] }): boolean;
   close(): boolean;
 }
 
@@ -216,10 +216,15 @@ describe('authorized prelude', () => {
     await vi.waitFor(() => expect(received).toContainEqual({ type: 'flow.signal', flowId: 'fresh', payload: 'ready' }));
   });
 
-  it('keeps an explicit terminal ahead of private delivery failure', () => {
+  it.each([
+    { event: 'messageerror', reason: 'failed' },
+    { event: 'close', reason: 'revoked' },
+  ] as const)('closes the serialized FLOW gate before private $event disposal', ({ event, reason }) => {
     const tasks: Array<() => void> = [];
     const { port1, port2 } = new MessageChannel();
     ports.push(port1, port2);
+    const received: object[] = [];
+    port2.onmessage = message => received.push(message.data);
     const install = new Function(`return ${renderFlowInstaller()}`)() as FlowInstaller;
     const target = { setTimeout(callback: () => void) { tasks.push(callback); return 0; } } as Window;
     const active: Handle[] = [];
@@ -227,17 +232,31 @@ describe('authorized prelude', () => {
     flow.onOpened(handle => active.push(handle));
     const deliver = (message: object) => port1.dispatchEvent(new MessageEvent('message', { data: message }));
     deliver({ ...opened, flowId: 'explicit' });
-    deliver({ ...opened, flowId: 'delivery-failed' });
+    deliver({ ...opened, flowId: 'waiting' });
     tasks.shift()?.();
     const terminals = active.map(() => vi.fn());
     active.forEach((handle, index) => handle.onClosed(terminals[index]));
-    deliver({ type: 'flow.closed', flowId: 'explicit', reason: 'closed' });
-    port1.dispatchEvent(new MessageEvent('messageerror'));
+    const signals = vi.fn();
+    active[1].onSignal(signals);
+    deliver({ type: 'flow.closed', flowId: 'explicit', reason: 'overloaded' });
+    deliver({ type: 'flow.signal', flowId: 'waiting', payload: 1 });
+    deliver({ ...opened, flowId: 'third' });
+    port1.dispatchEvent(new Event(event));
+    const bytes = new Uint8Array(4);
+    expect(active[1].signal(bytes, { transfer: [bytes.buffer] })).toBe(false);
+    expect(bytes.byteLength).toBe(4);
+    deliver({ type: 'flow.signal', flowId: 'waiting', payload: 2 });
+    expect(terminals[0]).not.toHaveBeenCalled();
+    expect(terminals[1]).not.toHaveBeenCalled();
+    expect(signals).not.toHaveBeenCalled();
     while (tasks.length) tasks.shift()?.();
-    expect(terminals[0].mock.calls).toEqual([['closed']]);
-    expect(terminals[1].mock.calls).toEqual([['failed']]);
+    expect(terminals[0].mock.calls).toEqual([['overloaded']]);
+    expect(terminals[1].mock.calls).toEqual([[reason]]);
+    expect(signals).not.toHaveBeenCalled();
+    expect(active).toHaveLength(2);
+    expect(received).toEqual([]);
     const late = vi.fn();
     active[0].onClosed(late);
-    expect(late.mock.calls).toEqual([['closed']]);
+    expect(late.mock.calls).toEqual([['overloaded']]);
   });
 });
