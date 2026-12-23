@@ -45,6 +45,12 @@ const registry = new Map<Window, OriginEntry>();
 let spentWindows = new WeakSet<Window>();
 // A transferred port can identify one document only, even after its frame is gone.
 const claimedPorts = new WeakSet<MessagePort>();
+const retirements = new WeakMap<MessagePort, () => void>();
+
+/** @internal The owner of a transferred port must close its live endpoint. */
+export function watchPortRetirement(port: MessagePort, retire: () => void): void {
+  retirements.set(port, retire);
+}
 
 /** @internal Whether any napplet already claimed this port. */
 export function isClaimedPort(port: MessagePort): boolean {
@@ -63,6 +69,12 @@ function entryFor(windowId: string): OriginEntry | undefined {
 function closePort(entry: OriginEntry): void {
   const port = entry.port;
   if (!port) return;
+  const retire = retirements.get(port);
+  retirements.delete(port);
+  try { retire?.(); }
+  catch {
+    // Withdrawal still closes the local endpoint if its owner has failed.
+  }
   entry.port = undefined;
   port.onmessage = null;
   port.close();

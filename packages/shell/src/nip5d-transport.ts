@@ -227,7 +227,9 @@ export function createFrameObserver(
     }
     const win = originRegistry.getIframeWindow(windowId);
     if (win) observed.set(win, frame);
-    return observeNappletFrame(frame, windowId, observation, (reason) => revokeNapplet(windowId, reason));
+    return observeNappletFrame(frame, windowId, observation, (reason) => {
+      if (!win || originRegistry.getIframeWindow(windowId) === win) revokeNapplet(windowId, reason);
+    });
   };
 }
 
