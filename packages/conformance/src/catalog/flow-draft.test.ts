@@ -53,5 +53,9 @@ it('records the optional processor in a real coverage result without running any
   };
   const facts = await DOMAINS_SCENARIO.collect(context);
   expect(DOMAINS_SCENARIO.coverage?.(facts, context)).toEqual([flowDraftCoverage()]);
+  const mixed = await DOMAINS_SCENARIO.collect({ ...context, advertised: { domains: ['flow', 'unsupported'], services: [] } });
+  expect(DOMAINS_SCENARIO.coverage?.(mixed, context)).toEqual([
+    flowDraftCoverage(), expect.objectContaining({ domain: 'unsupported', tested: false }),
+  ]);
   expect(unexpected).not.toHaveBeenCalled();
 });

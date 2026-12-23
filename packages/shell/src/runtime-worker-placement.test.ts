@@ -9,7 +9,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createFlowService, type HostFlowHandle } from '@kehto/runtime';
+import { createFlowService, type HostFlowHandle, type ServiceRuntimeContext } from '@kehto/runtime';
 import { buildShellCapabilities } from './shell-init.js';
 import type { RuntimeWorkerSetupFunction } from './runtime-worker-setup.js';
 import type { NappletMessage } from '@napplet/core';
@@ -210,6 +210,42 @@ describe('FLOW rejects unauthenticated frame bootstrap', () => {
     bridge.revokeNapplet('processor');
     await guest.closed;
     expect(sink.onClosed).toHaveBeenCalledOnce();
+  });
+
+  it('ignores stale worker traffic in both directions and retires a captured target on revoke', async () => {
+    const flow = createFlowService();
+    const register = vi.fn((context: ServiceRuntimeContext) => flow.onRegistered?.(context));
+    const onNappletBound = vi.fn();
+    const { bridge, handle } = workerBridge(makeHooks({
+      services: { flow: { ...flow, onRegistered: register } }, onNappletBound, onNappletRevoked: vi.fn(),
+      capabilities: { resolveEnvironment: () => ({ domains: ['flow'], services: [] }) },
+    }));
+    const context = register.mock.calls[0][0];
+    const windowId = 'processor';
+    const guest = loadNapplet(bridge, windowId, 'sample');
+    await vi.waitFor(() => expect(onNappletBound).toHaveBeenCalledOnce());
+    expect(context.resolveDTag(windowId)).toBe('sample');
+    const target = context.bindFlowTarget?.(windowId)!;
+    const sink = { onResult: vi.fn(), onClosed: vi.fn() };
+    const active = flow.open(windowId, offer, sink)!;
+    await guest.next('flow.opened');
+    const { flowId } = active;
+    const registrationId = originRegistry.getRegistrationId(guest.win)! - 1;
+    expect(handle).toBeInstanceOf(MessagePort);
+    if (!(handle instanceof MessagePort)) throw new Error('test worker port unavailable');
+    const stale: WorkerToHost = { t: 'flow-fault', windowId, registrationId, flowId, reason: 'failed' };
+    handle.dispatchEvent(new MessageEvent('message', { data: stale }));
+    handle.dispatchEvent(new MessageEvent('message', { data: { t: 'bound', windowId } }));
+    expect(onNappletBound).toHaveBeenCalledOnce();
+    handle.postMessage({ t: 'flow', windowId, registrationId, message: { type: 'flow.signal', flowId, payload: 'stale' } });
+    expect(active.signal('current')).toBe(true);
+    expect(await guest.next('flow.signal')).toMatchObject({ payload: 'current' });
+    expect(sink.onClosed).not.toHaveBeenCalled();
+    bridge.revokeNapplet(windowId);
+    expect(context.resolveDTag(windowId)).toBeUndefined();
+    expect(target.post({ type: 'flow.signal', flowId, payload: null })).toBe(false);
+    await guest.closed;
+    expect(sink.onClosed.mock.calls).toEqual([['revoked']]);
   });
 });
 
@@ -494,6 +530,9 @@ describe('worker placement: teardown', () => {
     await settle(80);
     expect(terminate).toHaveBeenCalled();
     expect(revocations.map((r) => r.reason)).toEqual(['runtime-worker-failed']);
+    const late = loadNapplet(bridge, 'late');
+    await late.closed;
+    expect(revocations.at(-1)).toMatchObject({ windowId: 'late', reason: 'runtime-worker-failed' });
     expect(warn.mock.calls.some(([text]) => String(text).includes('KEHTO_RUNTIME_WORKER_FAILED'))).toBe(true);
     warn.mockRestore();
   });
