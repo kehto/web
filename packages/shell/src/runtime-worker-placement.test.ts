@@ -126,6 +126,93 @@ afterEach(() => {
   originRegistry.clear();
 });
 
+describe('FLOW rejects unauthenticated frame bootstrap', () => {
+  const offer = { format: 'example.luminance', ticksPerSecond: 25, capacity: 2 };
+  const frame = (length = 0): Window => ({ length } as Window);
+
+  function hello(bridge: ShellBridge, source: Window | null, ports: MessagePort[]) {
+    const event: Pick<MessageEvent, 'source' | 'ports' | 'origin' | 'data'> = {
+      source, ports, origin: 'null', data: { type: NAPPLET_HELLO },
+    };
+    bridge.handleMessage(event as MessageEvent);
+  }
+
+  it('requires both a registered source and verified identity before giving a worker the port', () => {
+    const flow = createFlowService();
+    const onUnroutedMessage = vi.fn();
+    const onNappletBound = vi.fn();
+    const { bridge } = workerBridge(makeHooks({
+      services: { flow }, onUnroutedMessage, onNappletBound, onNappletRevoked: vi.fn(),
+      capabilities: { resolveEnvironment: () => ({ domains: ['flow'], services: [] }) },
+    }));
+    hello(bridge, null, []);
+    const source = frame();
+    hello(bridge, source, []);
+    expect(onUnroutedMessage.mock.calls.map(([row]) => row.reason)).toEqual(['no-source-window', 'unregistered-window']);
+    const channel = new MessageChannel();
+    originRegistry.register(source, 'unverified');
+    hello(bridge, source, [channel.port2]);
+    expect(onNappletBound).not.toHaveBeenCalled();
+    expect(flow.open('unverified', offer, { onResult: vi.fn(), onClosed: vi.fn() })).toBeNull();
+    expect(originRegistry.getPort('unverified')).toBe(channel.port2);
+    bridge.revokeNapplet('unverified');
+    channel.port1.close();
+  });
+
+  it('retires unclaimed ports for rejected and nested sources without disturbing a previously claimed port', async () => {
+    const onNappletRevoked = vi.fn();
+    const onNappletBound = vi.fn();
+    const { bridge } = workerBridge(makeHooks({ services: { flow: createFlowService() }, onNappletRevoked, onNappletBound }));
+    const identity = { dTag: '', aggregateHash: HASH };
+    const channel = new MessageChannel();
+    const closed = new Promise<void>(resolve => channel.port1.addEventListener('close', () => resolve()));
+    const nested = frame(1);
+    originRegistry.register(nested, 'nested', identity);
+    hello(bridge, nested, [channel.port2]);
+    await closed;
+    const invalid = frame();
+    originRegistry.register(invalid, 'invalid', identity);
+    hello(bridge, invalid, []);
+    const claimed = new MessageChannel();
+    originRegistry.register(frame(), 'owner', identity);
+    expect(originRegistry.bindPort('owner', claimed.port2)).toBe(true);
+    const reuse = frame();
+    originRegistry.register(reuse, 'reuse', identity);
+    hello(bridge, reuse, [claimed.port2]);
+    expect(onNappletRevoked.mock.calls.map(([registration]) => registration.reason))
+      .toEqual(['nested-context', 'invalid-hello', 'second-hello']);
+    expect(onNappletBound).not.toHaveBeenCalled();
+    const received = new Promise(resolve => { claimed.port1.onmessage = event => resolve(event.data); });
+    originRegistry.getPort('owner')!.postMessage('owned');
+    await expect(received).resolves.toBe('owned');
+    claimed.port1.close();
+  });
+
+  it.each(['main', 'worker'])('prevents a retained service reopening after port withdrawal in %s placement', async placement => {
+    const flow = createFlowService();
+    const onNappletBound = vi.fn();
+    const hooks = makeHooks({
+      services: { flow }, onNappletBound, onNappletRevoked: vi.fn(),
+      capabilities: { resolveEnvironment: () => ({ domains: ['flow'], services: [] }) },
+    });
+    const bridge = placement === 'worker' ? workerBridge(hooks).bridge : createShellBridge(hooks);
+    if (placement === 'main') bridges.push(bridge);
+    const guest = loadNapplet(bridge, 'processor', '');
+    await vi.waitFor(() => expect(onNappletBound).toHaveBeenCalledOnce());
+    const sink = { onResult: vi.fn(), onClosed: vi.fn() };
+    const active = flow.open('processor', offer, sink)!;
+    await guest.next('flow.opened');
+    expect(active.pull(1, 1, null)).toBeTruthy();
+    originRegistry.unregister('processor');
+    expect(active.outstanding).toBe(0);
+    expect(sink.onClosed.mock.calls).toEqual([['revoked']]);
+    expect(flow.open('processor', offer, sink)).toBeNull();
+    bridge.revokeNapplet('processor');
+    await guest.closed;
+    expect(sink.onClosed).toHaveBeenCalledOnce();
+  });
+});
+
 describe('NAP-FLOW on authenticated Web ports (napplet/naps #170 6a8139c)', () => {
   const offer = { format: 'example.luminance', ticksPerSecond: 25, capacity: 2 };
   it('lets cancellation beat a malformed worker reply already in transit', async () => {

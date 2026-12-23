@@ -1,5 +1,6 @@
 // napplet/naps #170 6a8139c and Web projection prerequisite #166 e52e453.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { NappletMessage } from '@napplet/core';
 import { createRuntime } from './runtime.js';
 import { createMockRuntimeAdapter, createNip5dSessionEntry } from './test-utils.js';
 import { createFlowService } from './flow/service.js';
@@ -186,6 +187,25 @@ describe('NAP-FLOW host clock and lifecycle', () => {
     expect(sink.onClosed).not.toHaveBeenCalled();
     receive({ type: 'flow.close', flowId });
     expect(sink.onClosed).toHaveBeenCalledWith('closed');
+  });
+
+  it('only dispatches a host service response on an explicitly granted source', () => {
+    const closed = { type: 'flow.closed', flowId: 'v', reason: 'closed' } as NappletMessage;
+    const handleMessage = vi.fn((_id: string, _message: NappletMessage, send: (msg: NappletMessage) => void) => send(closed));
+    const { hooks, sent } = createMockRuntimeAdapter({
+      services: { flow: { descriptor: { name: 'flow', version: '0.1.0' }, handleMessage } },
+    });
+    const runtime = createRuntime(hooks);
+    runtimes.push(runtime);
+    runtime.sessionRegistry.register('a', entry('a'));
+    runtime.sessionRegistry.register('b', entry('b'));
+    const close = { type: 'flow.close', flowId: 'v', target: 'b' };
+    runtime.handleMessage('a', close);
+    expect(handleMessage).not.toHaveBeenCalled();
+    hooks.isDomainAllowed = (id, domain) => id === 'a' && domain === 'flow';
+    runtime.handleMessage('a', close);
+    expect(handleMessage).toHaveBeenCalledOnce();
+    expect(sent).toEqual([{ windowId: 'a', message: closed }]);
   });
 
   it('applies ACL blocks and service teardown synchronously, including reentrant observers', () => {

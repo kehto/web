@@ -1,5 +1,6 @@
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import type { CollectContext } from '../scenario.js';
 import { AUTHORITY } from '../authority.js';
 import { DOMAINS_SCENARIO } from '../scenarios/domains.js';
 import { flowDraftCoverage } from './flow-draft.js';
@@ -33,4 +34,24 @@ it('reports the wire gap and missing declarations without obscuring unrelated fa
   expect(evaluate('package-drift', ['flow'])?.status).toBe('fail');
   expect(evaluate('package-field-drift', ['flow'])?.status).toBe('fail');
   expect(evaluate('advertised-domain-covered', ['flow', 'unsupported'])?.status).toBe('fail');
+  for (const id of ['advertised-domain-covered', 'capability-truthfulness', 'package-drift']) {
+    expect(evaluate(id, [])?.status).toBe('pass');
+  }
+});
+
+it('records the optional processor in a real coverage result without running any JSON fixture', async () => {
+  const variant = { profile: 'minimal', shell: 'shell-absent' } as const;
+  const advertised = { domains: ['flow'], services: [] };
+  const unexpected = vi.fn(async () => { throw new Error('FLOW has no JSON probe'); });
+  const session = {
+    variant, advertised: () => advertised, loadProbe: unexpected, loadRogue: unexpected, destroyEndpoint: unexpected,
+    revocations: () => [], transcript: () => [], control: unexpected, controls: [], dispose: unexpected,
+  };
+  const context: CollectContext = {
+    target: { name: 'processor', packages: {}, requiredDomainPolicy: 'strict', boot: async () => session },
+    variant, variantId: 'minimal/shell-absent', advertised, session, anchor: null, domains: [], timeoutMs: 200, settleMs: 5,
+  };
+  const facts = await DOMAINS_SCENARIO.collect(context);
+  expect(DOMAINS_SCENARIO.coverage?.(facts, context)).toEqual([flowDraftCoverage()]);
+  expect(unexpected).not.toHaveBeenCalled();
 });
