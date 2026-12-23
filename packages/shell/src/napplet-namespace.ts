@@ -8,6 +8,7 @@
  */
 
 import { createIntentUriNormalizer } from './intent-uri.js';
+import { renderFlowInstaller, type FlowInstaller } from './flow-installer.js';
 import type { NappletCompatOptions } from './napplet-compat.js';
 import type { NappletExperimentalOptions } from './napplet-experimental.js';
 import { renderNappletRealmLock } from './napplet-realm-lock.js';
@@ -78,7 +79,8 @@ export function renderNappletNamespacePrelude(options: NappletNamespacePreludeOp
   // points (prepareNappletSrcdoc, admitBrowserDocument) resolve the on-by-default
   // rule first. With none on, a no-op is injected.
   const frameLock = renderNappletRealmLock(options.experimental);
-  return `<script data-kehto-nip5d-injection>(${nappletNamespacePrelude.toString()})(${scriptJson(domains)}, (${createIntentUriNormalizer.toString()})(), ${frameLock}, ${scriptJson({ intentOverInc: options.compat?.intentOverInc !== false })});</script>`;
+  const flow = domains.includes('flow') ? `, ${renderFlowInstaller()}` : '';
+  return `<script data-kehto-nip5d-injection>(${nappletNamespacePrelude.toString()})(${scriptJson(domains)}, (${createIntentUriNormalizer.toString()})(), ${frameLock}, ${scriptJson({ intentOverInc: options.compat?.intentOverInc !== false })}${flow});</script>`;
 }
 
 /**
@@ -118,6 +120,7 @@ function nappletNamespacePrelude(
   normalizeIntentUri: (uri: unknown, options?: unknown) => Record<string, unknown>,
   frameLock: (win: Window) => void,
   compat: { intentOverInc: boolean },
+  installFlow?: FlowInstaller,
 ): void {
   const target = window as Window & { napplet?: Record<string, unknown>; MessageChannel: typeof MessageChannel };
   const allowed = new Set(domains);
@@ -1917,6 +1920,7 @@ function nappletNamespacePrelude(
   }
 
   const intentDelivery = allowed.has('intent') ? makeIntentDelivery() : undefined;
+  const flow = installFlow?.(target, port);
   const shell = allowed.has('shell') ? makeShell() : undefined;
   let gamepad: Record<string, unknown> | undefined;
   let inc: Record<string, unknown> | undefined;
@@ -1952,6 +1956,7 @@ function nappletNamespacePrelude(
   function isProtectedDomain(domain: string): boolean {
     return domain === 'media' || domain === 'gamepad' || domain === 'shell'
       || domain === 'inc'
+      || domain === 'flow'
       || domain === 'identity'
       || domain === 'theme'
       || domain === 'intent';
@@ -1962,6 +1967,7 @@ function nappletNamespacePrelude(
     if (domain === 'gamepad') return gamepad ??= makeGamepad();
     if (domain === 'shell') return shell;
     if (domain === 'inc') return makeProtectedInc(existing);
+    if (domain === 'flow') return flow;
     if (domain === 'identity') return makeProtectedIdentity();
     if (domain === 'theme') return makeProtectedTheme();
     if (domain === 'intent') return makeProtectedIntent();

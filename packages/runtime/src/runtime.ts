@@ -1,5 +1,5 @@
 
-import { createDispatch, type NappletMessage, type NostrEvent, type NapHandler, type NapDomain } from '@napplet/core';
+import type { NappletMessage, NostrEvent } from '@napplet/core';
 import { ALL_CAPABILITIES, type Capability } from '@kehto/acl/capabilities';
 import { permissionLimits } from '@kehto/firewall';
 import type { PermissionRequirement } from '@kehto/firewall';
@@ -9,7 +9,7 @@ import type {
   ServiceHandler, ServiceRegistry, ServiceInfo, ServiceRuntimeContext,
 } from './types.js';
 import { createServiceExtensionRouter } from './service-extensions.js';
-import { createWindowDestroyTracker, notifyServicePermissionRevoked, type WindowDestroyTracker } from './service-dispatch.js';
+import { createRegisteredServices, createWindowDestroyTracker, notifyServicePermissionRevoked, type WindowDestroyTracker } from './service-dispatch.js';
 import { createSessionRegistry, type SessionRegistry } from './session-registry.js';
 import { createAclState, type AclStateContainer } from './acl-state.js';
 import type { LegacyFirewallAdapter } from './legacy-firewall-adapter.js';
@@ -20,11 +20,10 @@ import { createManifestCache, type ManifestCache } from './manifest-cache.js';
 import { createReplayDetector, type ReplayDetector } from './replay.js';
 import { createEventBuffer, RING_BUFFER_SIZE, type EventBuffer, type SubscriptionEntry } from './event-buffer.js';
 import { createEnforceGate, createNapEnforceGate, resolveCapabilitiesNap, formatDenialReason } from './enforce.js';
-import { createRelayHandler, revokeRelaySubscriptions } from './relay-handler.js';
-import { createIdentityHandler } from './identity-handler.js';
-import { createCountHandler } from './count-handler.js';
+import { revokeRelaySubscriptions } from './relay-handler.js';
 import { createIncRuntime, type IncRuntime } from './inc-handler.js';
-import { createRuntimeDomainHandlers, type RuntimeDomainHandlers } from './domain-handlers.js';
+import { createRuntimeDomains } from './runtime-domains.js';
+import { bindFlowTarget } from './flow/target.js';
 import {
   createCanonicalDomainResult,
   createIntentPolicyDenial,
@@ -119,6 +118,8 @@ export interface Runtime {
    * @param windowId - The window to clean up
    */
   destroyWindow(windowId: string): void;
+  /** End active flows while their current port is still reachable, before teardown. */
+  revokeFlows(windowId: string): void;
 
   /**
    * Return the NAP-INC endpoint identifier of a live registered window.
@@ -152,13 +153,6 @@ export interface Runtime {
   readonly manifestCache: ManifestCache;
 }
 
-type RuntimeNapHandlers = RuntimeDomainHandlers & {
-  relay: (windowId: string, msg: NappletMessage) => void;
-  identity: (windowId: string, msg: NappletMessage) => void;
-  count: (windowId: string, msg: NappletMessage) => void;
-  inc: (windowId: string, msg: NappletMessage) => void;
-};
-
 type RuntimeInstanceContext = {
   permissions?: ReturnType<typeof createPermissionRuntime>;
   hooks: RuntimeAdapter;
@@ -178,63 +172,6 @@ type RuntimeInstanceContext = {
   extensions: ReturnType<typeof createServiceExtensionRouter>;
   builtInDomains: ReadonlySet<string>;
 };
-
-function createRegisteredServices(serviceRegistry: ServiceRegistry): Map<string, ServiceInfo> {
-  const registeredServices = new Map<string, ServiceInfo>();
-  for (const [name, handler] of Object.entries(serviceRegistry)) {
-    registeredServices.set(name, {
-      name: handler.descriptor.name,
-      version: handler.descriptor.version,
-      description: handler.descriptor.description,
-    });
-  }
-  return registeredServices;
-}
-
-function createNapEnvelopeDispatcher(handlers: RuntimeNapHandlers): (windowId: string, envelope: NappletMessage) => void {
-  let currentWindowId: string | null = null;
-  const napDispatch = createDispatch();
-  const adapt = (handler: (windowId: string, msg: NappletMessage) => void): NapHandler => (msg) => {
-    if (currentWindowId !== null) handler(currentWindowId, msg);
-  };
-
-  // NAP-GAMEPAD proposal #108 defines this domain; older core type unions predate it.
-  napDispatch.registerNap('gamepad' as NapDomain, adapt(handlers.gamepad));
-  napDispatch.registerNap('relay', adapt(handlers.relay));
-  napDispatch.registerNap('identity', adapt(handlers.identity));
-  napDispatch.registerNap('count', adapt(handlers.count));
-  napDispatch.registerNap('keys', adapt(handlers.keys));
-  napDispatch.registerNap('media', adapt(handlers.media));
-  napDispatch.registerNap('notify', adapt(handlers.notify));
-  napDispatch.registerNap('storage', adapt(handlers.storage));
-  napDispatch.registerNap('inc', adapt(handlers.inc));
-  napDispatch.registerNap('theme', adapt(handlers.theme));
-  napDispatch.registerNap('config', adapt(handlers.config));
-  napDispatch.registerNap('resource', adapt(handlers.resource));
-  napDispatch.registerNap('cvm', adapt(handlers.cvm));
-  napDispatch.registerNap('outbox', adapt(handlers.outbox));
-  napDispatch.registerNap('upload', adapt(handlers.upload));
-  napDispatch.registerNap('intent', adapt(handlers.intent));
-  napDispatch.registerNap('link', adapt(handlers.link));
-  napDispatch.registerNap('common', adapt(handlers.common));
-  napDispatch.registerNap('lists', adapt(handlers.lists));
-  napDispatch.registerNap('serial', adapt(handlers.serial));
-  napDispatch.registerNap('ble', adapt(handlers.ble));
-  napDispatch.registerNap('webrtc', adapt(handlers.webrtc));
-  napDispatch.registerNap('dm', adapt(handlers.dm));
-  napDispatch.registerNap('fs', adapt(handlers.fs));
-  // NAP-LLM proposal #134 defines this domain; the installed core union predates it.
-  napDispatch.registerNap('llm' as NapDomain, adapt(handlers.llm));
-
-  return (windowId, envelope) => {
-    currentWindowId = windowId;
-    try {
-      napDispatch.dispatch(envelope);
-    } finally {
-      currentWindowId = null;
-    }
-  };
-}
 
 function createMessageHandler(
   hooks: RuntimeAdapter,
@@ -263,6 +200,13 @@ function createMessageHandler(
       return;
     }
     if (hooks.isDomainAllowed && !hooks.isDomainAllowed(windowId, domain)) return;
+    // FLOW accepts only traffic for an existing host-opened processor.
+    // Its credit/byte budgets and current registration replace per-packet
+    // extension approval, which would snapshot the input as JSON.
+    if (domain === 'flow') {
+      if (hooks.isDomainAllowed) dispatchNapEnvelope(windowId, envelope);
+      return;
+    }
     // The migrated LINK service validates its exact destination before invoking
     // shared approval/rate coordination. Unknown methods cannot trigger prompts.
     if (hooks.permissions && domain === 'link') {
@@ -459,9 +403,19 @@ function createRuntimeInstance(context: RuntimeInstanceContext): Runtime {
       },
     }) : serviceContext;
     try {
-      handler.onRegistered?.(boundContext);
+      handler.onRegistered?.(name === 'flow' ? Object.freeze({
+        ...boundContext,
+        bindFlowTarget: (windowId: string) => bindFlowTarget(context, windowId, () => serviceLifetimes.get(name) === lifetime),
+      }) : boundContext);
     } catch {
-      // A failed optional attachment leaves the service safely context-free.
+      // A shared FLOW instance might still hold handles from another runtime.
+      // Do not dispatch into that instance or detach its original registration.
+      if (name === 'flow') {
+        attachedServices.delete(name);
+        serviceLifetimes.delete(name);
+        registeredServices.delete(name);
+        delete serviceRegistry[name];
+      }
     }
   }
 
@@ -522,6 +476,9 @@ function createRuntimeInstance(context: RuntimeInstanceContext): Runtime {
       delete serviceRegistry[name];
     },
     hasService: (name: string): boolean => registeredServices.has(name) && Object.hasOwn(serviceRegistry, name),
+    revokeFlows(windowId: string): void {
+      serviceRegistry.flow?.onWindowDestroyed?.(windowId);
+    },
     destroyWindow(windowId: string): void {
       context.permissions?.close(windowId);
       extensions.destroyWindow(windowId);
@@ -615,6 +572,7 @@ export function createRuntime(hooks: RuntimeAdapter): Runtime {
     incRuntime?.retireEndpoint(windowId);
     permissions?.retire(windowId);
     if (hooks.permissions) windowDestroys.destroyed(windowId);
+    else serviceRegistry.flow?.onWindowDestroyed?.(windowId);
   });
   const aclState = createAclState(hooks.aclPersistence, hooks.aclDefaultPolicy ?? 'permissive', (mutation) => {
     for (const entry of sessionRegistry.getAllEntries()) {
@@ -709,27 +667,9 @@ export function createRuntime(hooks: RuntimeAdapter): Runtime {
   firewallState?.load();
   manifestCache.load();
 
-  const domainHandlers = createRuntimeDomainHandlers({ hooks, serviceRegistry, sessionRegistry, aclState });
-  const napHandlers: RuntimeNapHandlers = {
-    relay: createRelayHandler({ hooks, serviceRegistry, subscriptions, eventBuffer, replayDetector,
-      getSource: (windowId) => permissions && !permissions.isSourceActive(windowId) ? undefined : sessionRegistry.getEntryByWindowId(windowId),
-      canReadRelay(windowId) {
-        const entry = sessionRegistry.getEntryByWindowId(windowId);
-        return !!entry && aclState.check('', entry.dTag, entry.aggregateHash, 'relay:read');
-      },
-      ...(permissions ? { maxPermissionRequirements: permissionLimits(hooks.permissions).maxRequirements } : {}),
-      authorizeOperation: permissions ? (windowId, operation, requirements, execute, signal) =>
-        permissions.run(windowId, operation, requirements,
-          () => !!sessionRegistry.getEntryByWindowId(windowId), execute, 'operation', signal) : undefined,
-    }),
-    identity: createIdentityHandler({ hooks, serviceRegistry }),
-    count: createCountHandler({ hooks, serviceRegistry }),
-    inc: incRuntime.handleMessage,
-    ...domainHandlers,
-  };
-  const dispatchNapEnvelope = createNapEnvelopeDispatcher(napHandlers);
-  // Shell is adapter-owned; signer is intentionally retired by NIP-5D.
-  const builtInDomains = new Set([...Object.keys(napHandlers), 'shell', 'signer']);
+  const { dispatchNapEnvelope, builtInDomains } = createRuntimeDomains({
+    hooks, serviceRegistry, subscriptions, eventBuffer, replayDetector, permissions, sessionRegistry, aclState, incRuntime,
+  });
   extensions = createServiceExtensionRouter({
     hooks, services: serviceRegistry, registrations: registeredServices,
     sessions: sessionRegistry, acl: aclState, enforce: enforceNap, firewall: firewallGate, permissions,

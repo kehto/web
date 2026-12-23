@@ -24,6 +24,7 @@ const INVENTORY: ReadonlyArray<[domain: string, nap: string, pr: number | 'maste
   ['cvm', 'NAP-CVM', 31],
   ['display', 'NAP-DISPLAY', 97],
   ['dm', 'NAP-DM', 74],
+  ['flow', 'NAP-FLOW', 170],
   ['fs', 'NAP-FS', 88],
   ['gamepad', 'NAP-GAMEPAD', 130],
   ['git', 'NAP-GIT', 137],

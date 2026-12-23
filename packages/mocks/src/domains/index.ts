@@ -19,6 +19,7 @@ import { COUNT_MOCK_ENTRY } from './count.js';
 import { CVM_MOCK_ENTRY } from './cvm.js';
 import { DISPLAY_MOCK_ENTRY } from './display.js';
 import { DM_MOCK_ENTRY } from './dm.js';
+import { FLOW_MOCK_ENTRY } from './flow.js';
 import { FS_MOCK_ENTRY } from './fs.js';
 import { GAMEPAD_MOCK_ENTRY } from './gamepad.js';
 import { GIT_MOCK_ENTRY } from './git.js';
@@ -64,6 +65,7 @@ export * from './count.js';
 export * from './cvm.js';
 export * from './display.js';
 export * from './dm.js';
+export * from './flow.js';
 export * from './fs.js';
 export * from './gamepad.js';
 export * from './git.js';
@@ -115,6 +117,7 @@ export const DOMAIN_ENTRIES: readonly MockDomainEntry[] = Object.freeze([
   CVM_MOCK_ENTRY,
   DISPLAY_MOCK_ENTRY,
   DM_MOCK_ENTRY,
+  FLOW_MOCK_ENTRY,
   FS_MOCK_ENTRY,
   GAMEPAD_MOCK_ENTRY,
   GIT_MOCK_ENTRY,

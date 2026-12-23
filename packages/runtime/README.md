@@ -29,6 +29,7 @@ The runtime is built around the current draft dispatch contract from `@napplet/c
 
 - **identity** — `identity.getProfile`, `identity.getFollows`, `identity.getPublicKey`, …
 - **inc** — `inc.channel.*`, `inc.emit`, cross-napplet pub/sub
+- **flow** — optional host-clocked pulls, control signals and cancellation on a single authenticated session
 - **keys** — `keys.forward`, `keys.action`, `keys.bind`
 - **media** — `media.*` playback & transport control
 - **notify** — `notify.send`, `notify.channel.register`, badge/permission flows
@@ -229,6 +230,24 @@ re-exports; see the
 
 Phase 105 completed released package adoption and persistent installed-manifest
 controllers for the live Paja host.
+
+## NAP-FLOW host controller
+
+Retain `createFlowService({ authorize })` and install the returned service as
+`services.flow`. Open a handle only after the runtime has bound the verified
+processor and its interface grant. The browser adapter supplies the required
+`captureFlowTransport` hook. A custom adapter must capture the exact registration,
+support snapshot and single-recipient transfer, and report when that registration
+expires. Without a transfer-capable transport or an explicit domain grant,
+`open` returns `null`.
+
+The [NAP-FLOW draft](https://github.com/napplet/naps/blob/6a8139cd79629c8c0c44ac62d8e10f3d4ffd9de8/naps/NAP-FLOW.md)
+depends on [Web payload and transfer support](https://github.com/napplet/naps/pull/166).
+The validator and types are pinned to
+[napplet/web](https://github.com/napplet/web/commit/08cd0ade620126edac8a1ea089c4583a261d2100).
+Keep this service per runtime. A second runtime cannot attach it while it owns a
+live registration. [Host policy and limits](../../docs/packages/runtime.md#flow-integration)
+apply independently of the processor's clock.
 
 ## NAP-INC Contract
 

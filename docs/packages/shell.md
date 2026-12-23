@@ -111,8 +111,8 @@ pnpm add @kehto/shell @kehto/runtime @kehto/acl @napplet/core @napplet/nap nostr
 
 ## Scope Boundaries
 
-- Implements NIP-5D port-bound identity ([nips#2303 at `51ef0cd`](https://github.com/nostr-protocol/nips/blob/51ef0cd33a5694784306f3260d90b1872545fdee/5D.md)): the prelude sends one window-level `napplet.hello` with a private `MessagePort`; the bridge binds the registered identity to that port, sends NAP only over it (`originRegistry.postToNapplet`), and revokes on a second hello, any other window-level message, an invalid hello, a second load (`ShellBridge.observeFrame`) or the port closing. Hosts remove revoked frames in `ShellAdapter.onNappletRevoked`, observe port traffic with `onNappletMessage`, and create a fresh iframe per navigation; `originRegistry.register()` refuses a spent `Window`. See `NIP5D_WINDOW_TRANSPORT_RETIRED` in the [compatibility register](https://github.com/kehto/web/blob/main/docs/compatibility.md).
-- Lets a host decide what happens to port traffic with `ShellAdapter.filterNappletMessage` (`'dispatch' | 'drop' | 'defer'`) and `ShellBridge.releaseDeferred`. `shell.ready` skips the filter, deferred envelopes keep their order and meet approvals and budgets at release rather than arrival, and a window holding more than `MAX_DEFERRED_MESSAGES` is revoked with `deferred-overflow`. NAP docs don't define a request a host holds or drops, so a dropped request gets no reply. Checked against NAP-SHELL at `napplet/naps@43cb3a4`.
+- Implements NIP-5D port-bound identity ([nips#2303 at `51ef0cd`](https://github.com/nostr-protocol/nips/blob/51ef0cd33a5694784306f3260d90b1872545fdee/5D.md)): the prelude sends one window-level `napplet.hello` with a private `MessagePort`; the bridge binds the registered identity to that port, sends NAP only over it (`originRegistry.postToNapplet`), and revokes on a second hello, any other window-level message, an invalid hello, a second load (`ShellBridge.observeFrame`) or the port closing. Hosts remove revoked frames in `ShellAdapter.onNappletRevoked`, observe port traffic with `onNappletMessage`, and create a fresh iframe per navigation; `originRegistry.register()` refuses a spent `Window`. Registration snapshots host-provided identity metadata before changing ownership, so a logical ID has one source owner under accessor re-entry. An internal predicate authenticates port traffic against its exact source Window, generation, and port across host callbacks; stale traffic cannot create a session, emit `shell.init`, defer, or reach runtime dispatch. Public APIs, NAP envelopes, deferred behavior, and optional `shell.ready` stay unchanged. See `NIP5D_WINDOW_TRANSPORT_RETIRED` in the [compatibility register](https://github.com/kehto/web/blob/main/docs/compatibility.md).
+- Lets a host decide what happens to port traffic with `ShellAdapter.filterNappletMessage` (`'dispatch' | 'drop' | 'defer'`) and `ShellBridge.releaseDeferred`. `shell.ready` skips the filter, deferred envelopes keep their order and meet approvals and budgets at release rather than arrival, and a window holding more than `MAX_DEFERRED_MESSAGES` is revoked with `deferred-overflow`. NAP docs don't define a request a host holds or drops, so a dropped request gets no reply. Checked against [NAP-SHELL at `napplet/naps` commit `005a70fd3e3f80f8221219c298c3a74170735b82`](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-SHELL.md): a verified endpoint is bound before domain service, and `shell.ready` does not establish or replace it.
 - Owns browser integration: `window`, `postMessage`, iframe session identity, verified document preparation, shell capabilities, origin/session registries, and browser-specific adapters.
 - Forwards an asynchronous `RelayPoolLike.publish()` promise through its
   runtime adapter so `relay.publish.result` reflects transport settlement.
@@ -225,6 +225,125 @@ remain bounded compatibility adapters and warn once per iframe with
 `KEHTO_COMPAT_INTENT_OBJECT_INVOKE`. Their removal conditions are tracked in
 [compatibility](https://github.com/kehto/web/blob/main/docs/compatibility.md).
 
+## FLOW integration
+
+The host can grant a single local processor access to clocked work.
+This optional binding targets [NAP-FLOW #170](https://github.com/napplet/naps/blob/6a8139cd79629c8c0c44ac62d8e10f3d4ffd9de8/naps/NAP-FLOW.md)
+and [Web projection #166](https://github.com/napplet/naps/blob/e52e4538d4b4f20ab644c51eadb8063fc2ff4adb/projections/web.md).
+NIP-5D currently specifies JSON objects. The binary wire format is experimental
+pending an update to that wording. The default shell leaves FLOW unavailable.
+
+Retain a service for one runtime. Only grant it to a verified processor.
+The callback runs once after its authenticated port and environment are
+bound. It requires no `shell.ready` message. This example restricts an
+adapter to FLOW alone.
+
+```ts
+import { createFlowService, createShellBridge } from '@kehto/shell'
+
+const flow = createFlowService({
+  authorize: (_windowId, offer) => offer.format === 'example.luminance'
+})
+const bridge = createShellBridge({
+  ...hooks,
+  services: { flow },
+  capabilities: {
+    resolveEnvironment: () => ({ domains: ['flow'], services: [] })
+  },
+  onNappletBound(windowId, environment) {
+    if (!environment.capabilities.domains.includes('flow')) return
+    const handle = flow.open(windowId, {
+      format: 'example.luminance', ticksPerSecond: 25, capacity: 2
+    }, {
+      onResult(result) {
+        if ('error' in result) return reportFailure(result.id, result.error)
+        acceptValidatedMeasurement(result.id, result.payload)
+      },
+      onClosed: reason => releaseProcessor(windowId, reason)
+    })
+    if (!handle) return
+    const pixels = new Uint8Array(96 * 64)
+    handle.signal({ width: 96 })
+    const id = handle.pull(20, 1, pixels, { transfer: [pixels.buffer] })
+    if (id !== null) rememberPending(handle, id)
+  }
+})
+```
+
+In the verified document, register listeners while handling the opening.
+The guest can retain work asynchronously and answer it in any order.
+
+```js
+window.napplet.flow?.onOpened(handle => {
+  if (handle.format !== 'example.luminance') return handle.close()
+  handle.onSignal(configure)
+  handle.onPull(({ id, payload }) => {
+    if (!(payload instanceof Uint8Array)) return handle.fail(id, 'pixels required')
+    handle.reply(id, { luma: measure(payload) })
+  })
+  handle.onCancel(({ pullId }) => discard(pullId))
+  handle.onClosed(() => releaseBuffers())
+})
+```
+
+The default handoff takes a snapshot. To move selected buffers, supply
+`{ transfer: [buffer] }` on a pull, reply or signal. A refused local operation
+retains ownership. Invalid payloads or transfer lists throw before any move.
+An accepted transfer detaches the listed buffers and every associated view
+at the sender. Views expose the whole backing store to the recipient. Isolate
+the authorized bytes first. The runtime keeps data local, even when it
+resembles a network or signing request. To chain processors, validate the
+result and issue a new pull on the next handle. See
+[runtime budgets and errors](./runtime.md#flow-integration).
+
+### FLOW in a runtime worker
+
+The main-thread service also works in worker placement. The worker transfers
+each intermediate snapshot onward to its sole recipient. For a clock already
+running inside the runtime worker, keep the controller there to avoid the
+extra hop. Keep the main adapter's service declaration for domain discovery.
+The worker's own service takes precedence. Use `setupRuntimeWorker` in the
+worker setup module, or pass its implementation directly to
+`startRuntimeWorker(link, setup)` in a bundled worker. The supplied setup
+function takes precedence over a module URL.
+
+The frame host confirms the registration once before a worker-native
+`onNappletBound` callback can start work. A withdrawn or replaced hello
+cannot open a flow. Steady-state processing stays inside the worker.
+Destroying the bridge detaches its main-thread controller synchronously.
+A new bridge can reuse that controller while the previous worker shuts down.
+
+```ts
+import { createFlowService, startRuntimeWorker } from '@kehto/shell'
+
+const flow = createFlowService()
+startRuntimeWorker(self, () => ({
+  services: { flow },
+  onNappletBound(id, environment) {
+    if (environment.capabilities.domains.includes('flow')) startClock(flow, id)
+  }
+}))
+```
+
+### Pinned FLOW binding
+
+The guest implementation and host value inspector come from
+[napplet/web at `08cd0ade6201`](https://github.com/napplet/web/commit/08cd0ade620126edac8a1ea089c4583a261d2100).
+The shell embeds the standalone factory only for FLOW recipients. It opens
+no second port and installs no separate global. The captured task scheduler
+keeps private carrier events out of guest callbacks. Both builds and
+`pnpm flow:check` use local checked-in bytes. To regenerate from the pinned
+revision, run `node scripts/sync-flow-prelude.mjs --regenerate`. An optional
+final argument names an existing local Git checkout. The command builds the
+exact detached revision using its lockfile in a temporary directory and
+checks the SHA-256 of every imported file before replacing it. The generated
+types append one host-only export, `Signal as FlowSignal`, for the API reference.
+An ordinary capability withdrawal or private-port close ends a FLOW processor
+as `revoked`; a private-port `messageerror` ends it as `failed`. If an explicit
+`flow.closed` was already queued, that terminal reason remains authoritative,
+and the installer closes its gate before deferring disposal: later receives,
+queued work, and posts are dropped without exposing carrier events to guest code.
+
 ## Runtime placement (experimental)
 
 `createShellBridge` can run the runtime off the shell's main thread
@@ -288,6 +407,10 @@ const bridge = createShellBridge(adapter, {
   ACL lives in the worker.
 - **Teardown.** `revoke` → the worker closes the port, ends INC channels,
   destroys the window → `revoked` → `onNappletRevoked` and frame removal. A
+  direct `originRegistry.unregister()` or replacement registration also retires
+  the worker's port. A fresh iframe can send its hello immediately. The host
+  holds that port until the worker confirms teardown of the old session.
+  An old frame's events and revocation callback cannot target the replacement. A
   missed `revokeDeadlineMs`, a worker `error`, or a fatal setup failure
   terminates the worker and revokes every bound napplet with
   `runtime-worker-failed`. See [NIP-5D conformance](https://github.com/kehto/web/blob/main/docs/policies/NIP-5D-CONFORMANCE.md).

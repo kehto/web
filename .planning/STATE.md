@@ -48,7 +48,7 @@ See: .planning/PROJECT.md (updated 2026-07-28)
 Phase: 115 — Firewall final audit complete
 Plan: PR review follow-up
 Status: PR #336 review fixes verified; CONFIG denial/backpressure spec gap explicitly retained.
-Last activity: 2026-12-13 - Completed quick task 261213-hg5 for NIP-5D browser isolation.
+Last activity: 2026-12-23 - Completed quick task 261223-76p to integrate exact port registration checks and refresh the deferred FLOW binding.
 
 ## Performance Metrics
 
@@ -165,6 +165,8 @@ Authoritative: `nostr-protocol/nips` PR #2303 (`5D.md`) + `napplet/naps` registr
 
 | # | Description | Date | Commit | Status | Directory |
 |---|-------------|------|--------|--------|-----------|
+| 261223-76p | Integrate exact port registration checks and refresh the deferred FLOW binding | 2026-12-23 | f277163e | Verified | [261223-76p-integrate-exact-port-registration-checks](./quick/261223-76p-integrate-exact-port-registration-checks/) |
+| 261223-1eb | Add optional NAP-FLOW to authenticated Web sessions | 2026-12-23 | feat/nap-flow | 4,795 unit tests passed. Chromium passed 216, skipped one opt-in suite and needed a local response for one external-link check. | [261223-1eb](./quick/261223-1eb-support-the-proposed-optional-nap-flow-h/) |
 | 261213-hg5 | Enforce the NIP-5D host policy and WebRTC isolation at c56ab13d | 2026-12-13 | fix/nip5d-host-policy | 4,678 unit and 201 browser tests passed, 1 opt-in skip. Build, types, docs, maps and quality passed. | [261213-hg5](./quick/261213-hg5-enforce-nip5d-host-policy-and-realm-isol/) |
 | 261209-fra | Realm locks (iframe security policy) on by default in shell + Paja; warned opt-out; NIP-5D tripwire always on | 2026-12-09 | feat/realm-locks-default-on | passed; 4667 unit tests; docs:check; aislop 100; e2e 195 passed, 1 skipped | [261209-fra](./quick/261209-fra-realm-locks-default-on-with-opt-out-warn/) |
 | 261207-kq0 | Realm locks tolerate napplet-registered Trusted Types policies (pinned createPolicy stand-in; Svelte 5 mounts) | 2026-12-07 | fix/nested-lock-napplet-tt-policies | passed; 4651 unit tests; docs:check; aislop 100; e2e 190 passed (2 Paja WebRTC fail on main too) | [261207-kq0](./quick/261207-kq0-nested-lock-napplet-trusted-types-polici/) |

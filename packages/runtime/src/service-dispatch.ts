@@ -1,6 +1,19 @@
 
 import type { NappletMessage } from '@napplet/core';
-import type { ServiceRegistry, SendToNapplet } from './types.js';
+import type { ServiceInfo, ServiceRegistry, SendToNapplet } from './types.js';
+
+/** Record the service metadata advertised by a new runtime. */
+export function createRegisteredServices(serviceRegistry: ServiceRegistry): Map<string, ServiceInfo> {
+  const registeredServices = new Map<string, ServiceInfo>();
+  for (const [name, handler] of Object.entries(serviceRegistry)) {
+    registeredServices.set(name, {
+      name: handler.descriptor.name,
+      version: handler.descriptor.version,
+      description: handler.descriptor.description,
+    });
+  }
+  return registeredServices;
+}
 
 /**
  * Route a NappletMessage envelope to the matching service handler.
@@ -122,6 +135,8 @@ export function createWindowDestroyTracker(services: ServiceRegistry, retireRepl
     registered(windowId: string): void {
       spent.delete(windowId);
       if (live.has(windowId) && retireReplaced) notifyServiceWindowDestroyed(windowId, services);
+      // FLOW belongs to a single registration even on hosts without approval adapters.
+      if (live.has(windowId) && !retireReplaced) services.flow?.onWindowDestroyed?.(windowId);
       live.add(windowId);
     },
     destroyed(windowId: string): void {

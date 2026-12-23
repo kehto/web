@@ -76,6 +76,10 @@ documentation site.
 Package roots link to package-local READMEs and source. Markdown docs are the
 same pages used by the VitePress site.
 
+For local clocked processing, see the [optional NAP-FLOW host API](./docs/packages/shell.md#flow-integration).
+It targets a proposed binary Web binding. NIP-5D still specifies JSON wire
+objects, so this binding remains experimental and requires explicit opt-in.
+
 ## Documentation Map
 
 | Need | Local markdown | Published docs |

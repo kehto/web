@@ -488,6 +488,25 @@ The released `@napplet/nap@0.32.0` SDK accepts `EventTemplate`, but the package'
 `RelayPublishMessage.event` declaration still names `NostrEvent`. That is
 recorded upstream drift, not authority to let a napplet bypass shell signing.
 
+### Proposed NAP-FLOW boundary
+
+The optional [NAP-FLOW draft #170](https://github.com/napplet/naps/blob/6a8139cd79629c8c0c44ac62d8e10f3d4ffd9de8/naps/NAP-FLOW.md)
+uses the [Web payload and transfer proposal #166](https://github.com/napplet/naps/blob/e52e4538d4b4f20ab644c51eadb8063fc2ff4adb/projections/web.md).
+The NIP-5D draft still specifies JSON objects. Binary FLOW support remains
+outside a NIP-5D conformance claim pending a wire format update.
+
+The binding is injected outside the signed bytes only for a granted domain.
+It uses the original authenticated port and delivers callbacks after the
+private message event has ended. The host checks a live registration and
+its grants before opening. Each reply consumes one pending id on that flow.
+Processor-controlled values are opaque, including records that look like
+signing or network operations. A separate grant cannot turn a FLOW message
+into a call to another domain. Each transfer has a single recipient.
+
+The default Paja adapter and mock environment leave the domain absent.
+The [shell integration](../packages/shell.md#flow-integration) gives the
+exact prelude pin, regeneration command and worker placement options.
+
 ### Active NAP-INC boundary
 
 NAP-INC is governed by merged

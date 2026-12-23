@@ -13,6 +13,12 @@ interface OriginEntry {
   port?: MessagePort;
 }
 
+interface IdentitySnapshot {
+  dTag?: string;
+  aggregateHash?: string;
+  permissionPrincipal?: PermissionPrincipal;
+}
+
 /**
  * Minimal outbound target for one napplet. NIP-5D carries every NAP message
  * over the port bound by `napplet.hello`, so this never wraps the iframe
@@ -45,6 +51,12 @@ const registry = new Map<Window, OriginEntry>();
 let spentWindows = new WeakSet<Window>();
 // A transferred port can identify one document only, even after its frame is gone.
 const claimedPorts = new WeakSet<MessagePort>();
+const retirements = new WeakMap<MessagePort, () => void>();
+
+/** @internal The owner of a transferred port must close its live endpoint. */
+export function watchPortRetirement(port: MessagePort, retire: () => void): void {
+  retirements.set(port, retire);
+}
 
 /** @internal Whether any napplet already claimed this port. */
 export function isClaimedPort(port: MessagePort): boolean {
@@ -52,6 +64,20 @@ export function isClaimedPort(port: MessagePort): boolean {
 }
 
 let nextRegistrationId = 0;
+
+/** @internal Match one currently registered source Window to its bound endpoint. */
+export function matchesPortBinding(
+  win: Window,
+  windowId: string,
+  registrationId: number,
+  port: MessagePort,
+): boolean {
+  const entry = registry.get(win);
+  return entry !== undefined
+    && entry.windowId === windowId
+    && entry.registrationId === registrationId
+    && entry.port === port;
+}
 
 function entryFor(windowId: string): OriginEntry | undefined {
   for (const entry of registry.values()) {
@@ -63,9 +89,37 @@ function entryFor(windowId: string): OriginEntry | undefined {
 function closePort(entry: OriginEntry): void {
   const port = entry.port;
   if (!port) return;
+  const retire = retirements.get(port);
+  retirements.delete(port);
+  try { retire?.(); }
+  catch {
+    // Withdrawal still closes the local endpoint if its owner has failed.
+  }
   entry.port = undefined;
   port.onmessage = null;
   port.close();
+}
+
+function assertFreshWindow(win: Window): void {
+  if (spentWindows.has(win)) {
+    throw new Error('NIP-5D: cannot re-bind a napplet identity to an existing iframe; create a fresh iframe');
+  }
+}
+
+function snapshotPermissionPrincipal(principal: PermissionPrincipal | undefined): PermissionPrincipal | undefined {
+  if (!principal) return undefined;
+  const kind = principal.kind;
+  const artifactHash = principal.artifactHash;
+  return kind === 'verified'
+    ? Object.freeze({ kind, manifestKey: principal.manifestKey, artifactHash })
+    : Object.freeze({ kind, target: principal.target, artifactHash });
+}
+
+function snapshotIdentity(identity: OriginIdentity | undefined): IdentitySnapshot {
+  const dTag = identity?.dTag;
+  const aggregateHash = identity?.aggregateHash;
+  const permissionPrincipal = snapshotPermissionPrincipal(identity?.permissionPrincipal);
+  return { dTag, aggregateHash, ...(permissionPrincipal ? { permissionPrincipal } : {}) };
 }
 
 /**
@@ -112,9 +166,11 @@ export const originRegistry: OriginRegistry = {
    *   bound to one document; hosts must create a fresh iframe instead.
    */
   register(win: Window, windowId: string, identity?: OriginIdentity): void {
-    if (spentWindows.has(win)) {
-      throw new Error('NIP-5D: cannot re-bind a napplet identity to an existing iframe; create a fresh iframe');
-    }
+    assertFreshWindow(win);
+    // Host accessors may re-enter registration. Snapshot all identity data before
+    // changing registry ownership, then reject a source claimed during the read.
+    const snapshot = snapshotIdentity(identity);
+    assertFreshWindow(win);
     for (const [registeredWin, entry] of registry.entries()) {
       if (registeredWin === win || entry.windowId === windowId) {
         closePort(entry);
@@ -123,11 +179,13 @@ export const originRegistry: OriginRegistry = {
       }
     }
 
+    // Closing a displaced port is observable to its host, so recheck before install.
+    assertFreshWindow(win);
     registry.set(win, {
       windowId,
-      dTag: identity?.dTag,
-      aggregateHash: identity?.aggregateHash,
-      ...(identity?.permissionPrincipal ? { permissionPrincipal: Object.freeze({ ...identity.permissionPrincipal }) } : {}),
+      dTag: snapshot.dTag,
+      aggregateHash: snapshot.aggregateHash,
+      ...(snapshot.permissionPrincipal ? { permissionPrincipal: snapshot.permissionPrincipal } : {}),
       registrationId: ++nextRegistrationId,
     });
   },
@@ -143,6 +201,8 @@ export const originRegistry: OriginRegistry = {
         closePort(entry);
         spentWindows.add(win);
         registry.delete(win);
+        // A terminal callback may already have registered a fresh frame.
+        return;
       }
     }
   },

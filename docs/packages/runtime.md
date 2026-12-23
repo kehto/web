@@ -296,6 +296,39 @@ It changes no NIP-5D or NAP wire messages.
 
 - Generated module: <a href="../api/modules/_kehto_runtime.html" target="_self"><code>docs/api/modules/_kehto_runtime.html</code></a>
 
+## FLOW integration
+
+The optional [NAP-FLOW draft](https://github.com/napplet/naps/blob/6a8139cd79629c8c0c44ac62d8e10f3d4ffd9de8/naps/NAP-FLOW.md)
+binds one host controller to one authenticated processor per flow. Install
+`createFlowService()` as `services.flow` and retain it. The shell adapter
+provides a transfer-capable transport over each verified private port.
+Hosts using `createRuntime` directly supply `captureFlowTransport(windowId)` and
+`isDomainAllowed(windowId, domain)`. With scoped permissions enabled, startup
+admission must grant the `flow` interface too. The optional synchronous
+`authorize(windowId, offer)` policy can restrict formats and clocks further.
+The service never contacts a relay, dispatches a nested request or invokes a
+signer. Format, payload and errors are opaque to those services.
+
+The host sets the following local limits.
+
+| Resource | Limit |
+| --- | --- |
+| Live flows per registration | 256 |
+| Capacity per flow | 1–1,024 pending intervals |
+| In-flight input per registration | 256 MiB across all pending pulls |
+| Value traversal | 32 levels, 65,536 visits, 256 MiB including each whole backing store once |
+| Control signals | 4,096 and 256 MiB per second per direction per registration |
+| Format name and error text | 4,096 and 65,536 UTF-16 code units respectively |
+
+Call `pull(start, length, payload)` with safe integer ticks. The return is a
+fresh ID or `null` on refusal. An accepted result frees its place before
+`onResult` runs. Cancellation wins against later replies and releases its
+place immediately. Repeated intervals remain independent. Signals consume
+no pull credits. Install `onSignal` when the selected format can send one.
+Failure to handle a received signal ends the flow with `failed`. Exceeding
+a receiver limit ends it with `overloaded`. A malformed live reply ends it
+with `invalid`. Revocation and replacement retire all pending work.
+
 ## GAMEPAD integration
 
 This non-normative guidance defers to the living [NAP-GAMEPAD](https://github.com/napplet/naps/pull/108). Services export `createGamepadService` and `browserGamepadOptions`; shell exports `denyNappletControllerAccess`. Paja registers one host reader and denies native gamepad/HID/USB paths before frame execution. Source-bound subscriptions receive immediate full snapshots; only the visible host's input owner gets live controls. Focus loss supplies neutral controls and timestamp zero; unsubscribe, window destruction, and service removal release polling. Non-browser or denied native readers report the proposal's unavailable reasons. See [Controller input](https://github.com/kehto/web/blob/main/docs/gamepad.md).

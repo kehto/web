@@ -21,7 +21,7 @@ import { hasNappletReferrerPolicy, hasNappletReferrerPolicyMeta, NAPPLET_REFERRE
 import type { Runtime } from '@kehto/runtime';
 import type { NappletMessage } from '@napplet/core';
 import { hasNestedContext } from './nested-context-tripwire.js';
-import { isClaimedPort, originRegistry } from './origin-registry.js';
+import { isClaimedPort, matchesPortBinding, originRegistry, watchPortRetirement } from './origin-registry.js';
 import { handleShellReady, registerSourceSession, type ShellReadyState } from './shell-ready.js';
 import type { NappletMessageDecision, NappletRevocationReason, ShellAdapter, UnroutedMessageInfo } from './types.js';
 
@@ -180,6 +180,13 @@ export function closeTransferredPorts(event: MessageEvent): void {
   }
 }
 
+/** A FLOW handoff can only move octet buffers. Never retain a port supplied as extra data. */
+export function retireFlowAttachments(event: MessageEvent): void {
+  if (event.ports?.length && typeof event.data?.type === 'string' && event.data.type.startsWith('flow.')) {
+    closeTransferredPorts(event);
+  }
+}
+
 /**
  * Classify a window-level message and, when it must be rejected, close every port it transferred.
  * A rejected message revokes at once: dropping it and waiting would let a later hello from napplet code bind.
@@ -227,7 +234,9 @@ export function createFrameObserver(
     }
     const win = originRegistry.getIframeWindow(windowId);
     if (win) observed.set(win, frame);
-    return observeNappletFrame(frame, windowId, observation, (reason) => revokeNapplet(windowId, reason));
+    return observeNappletFrame(frame, windowId, observation, (reason) => {
+      if (!win || originRegistry.getIframeWindow(windowId) === win) revokeNapplet(windowId, reason);
+    });
   };
 }
 
@@ -264,6 +273,7 @@ function sessionContext(
     sourceRegistrationId: binding.registrationId,
     sourceWindow: binding.sourceWindow,
     windowId,
+    isCurrent: () => matchesPortBinding(binding.sourceWindow, windowId, binding.registrationId, binding.port),
   };
 }
 
@@ -314,7 +324,7 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
   /** The live binding for a window; drops bindings whose port the host already unregistered. */
   function currentBinding(windowId: string): PortBinding | undefined {
     const binding = bindings.get(windowId);
-    if (binding && originRegistry.getPort(windowId) !== binding.port) {
+    if (binding && !matchesPortBinding(binding.sourceWindow, windowId, binding.registrationId, binding.port)) {
       binding.port.onmessage = null;
       bindings.delete(windowId);
       return undefined;
@@ -356,6 +366,7 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
     } catch {
       // Observability must never break routing — swallow host hook errors.
     }
+    if (currentBinding(windowId) !== binding) return;
     const context = sessionContext(options, windowId, binding);
 
     // Bind a known iframe to its verified creation identity before domain dispatch.
@@ -422,8 +433,10 @@ export function createNip5dTransport(options: Nip5dTransportOptions): Nip5dTrans
       deferred: [],
     };
     bindings.set(windowId, binding);
+    watchPortRetirement(port, () => runtime.revokeFlows(windowId));
     const isCurrent = (): boolean => currentBinding(windowId) === binding;
     port.onmessage = (portEvent: MessageEvent) => {
+      retireFlowAttachments(portEvent);
       if (!isCurrent()) return;
       if (hasNestedContext(binding.sourceWindow)) revokeNapplet(windowId, 'nested-context');
       else dispatchEnvelope(windowId, binding, portEvent.data);

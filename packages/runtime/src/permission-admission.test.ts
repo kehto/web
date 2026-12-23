@@ -1,6 +1,7 @@
 import { createRateLimiter } from '@kehto/rate-limit';
 import { describe, expect, it, vi } from 'vitest';
 import { createRuntime } from './runtime.js';
+import { createFlowService } from './flow/service.js';
 import { createMockRuntimeAdapter, createNip5dSessionEntry } from './test-utils.js';
 import type { ApprovalAnswer, ApprovalCancellation, ApprovalPrompt } from './approval-coordinator.js';
 import type { PermissionAdapter } from './permission-runtime.js';
@@ -29,6 +30,28 @@ function fixture(overrides: Partial<PermissionAdapter> = {}) {
 }
 
 describe('pre-execution interface admission', () => {
+  it('requires FLOW interface admission, releases work on revocation and never prompts for individual pulls', async () => {
+    const f = fixture();
+    const flow = createFlowService();
+    const post = vi.fn();
+    f.runtime.registerService('flow', flow);
+    f.hooks.isDomainAllowed = () => true;
+    f.hooks.captureFlowTransport = () => ({ supportsTransfer: true, isCurrent: () => true, post });
+    const offer = { format: 'example.thumbnail', ticksPerSecond: 50, capacity: 1 };
+    const observer = { onResult: vi.fn(), onClosed: vi.fn() };
+    expect(flow.open('window', offer, observer)).toBeNull();
+    expect((await f.admit(['flow'], [], ['flow'])).status).toBe('admitted');
+    const handle = flow.open('window', offer, observer)!;
+    expect(handle.pull(0, 1, null)).toBeTruthy();
+    expect(f.prompt).toHaveBeenCalledTimes(1);
+    f.runtime.permissions!.revoke(f.runtime.permissions!.grants[0].id);
+    expect(observer.onClosed.mock.calls).toEqual([['revoked']]);
+    expect(handle.outstanding).toBe(0);
+    expect(flow.open('window', offer, observer)).toBeNull();
+    expect(post).toHaveBeenCalledTimes(3);
+    f.runtime.destroy();
+  });
+
   it('binds exact launch authority and interfaces into one current admission', async () => {
     const f = fixture();
     const launchRequirement = {

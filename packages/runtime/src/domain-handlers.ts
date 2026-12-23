@@ -23,6 +23,7 @@ type RuntimeDomainContext = {
 };
 
 export type RuntimeDomainHandlers = {
+  flow: DomainHandler;
   gamepad: DomainHandler;
   storage: DomainHandler;
   media: DomainHandler;
@@ -50,6 +51,9 @@ export function createRuntimeDomainHandlers(context: RuntimeDomainContext): Runt
   const warnedUnrouted = new Set<string>();
   const ignoreUnrecognized = createUnrecognizedTypeDiagnostic();
   return {
+    flow: (windowId, msg) => context.serviceRegistry.flow?.handleMessage(windowId, msg, response => {
+      context.hooks.sendToNapplet(windowId, response);
+    }),
     gamepad: (windowId, msg) => handleServiceOnlyMessage(context, 'gamepad', windowId, msg, warnedUnrouted),
     storage: (windowId, msg) => {
       if (isStorageRequestType(msg.type)) handleStorageMessage(context, windowId, msg);

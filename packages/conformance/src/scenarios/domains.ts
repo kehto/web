@@ -9,6 +9,7 @@
  */
 import { inventoryDrift, missingPackageOperations, outboundOperations } from '../catalog/inventory.js';
 import { SUPPORTED_DOMAINS } from '../catalog/domains.js';
+import { FLOW_DRAFT_DOMAIN, FLOW_WIRE_GAP, flowDraftCoverage } from '../catalog/flow-draft.js';
 import { fieldDriftReport } from '../catalog/field-drift.js';
 import { FIXTURES } from '../fixtures/index.js';
 import type { DomainFixture, OperationCase, PushCase } from '../fixtures/types.js';
@@ -236,6 +237,7 @@ function operationRows(run: DomainRun | undefined, domain: string): OperationRes
 
 function coverage(facts: DomainFacts): readonly DomainCoverage[] {
   return facts.selected.map((domain) => {
+    if (domain === FLOW_DRAFT_DOMAIN) return flowDraftCoverage();
     const run = facts.runs[domain];
     const operations = operationRows(run, domain);
     const uncovered = operations.filter((row) => row.coverage === 'uncovered').map((row) => `${row.type} has no runnable case`);
@@ -250,6 +252,7 @@ function coverage(facts: DomainFacts): readonly DomainCoverage[] {
 function advertisedCovered(facts: DomainFacts): CheckOutcome {
   const problems: { domain: string; problem: string }[] = [];
   for (const domain of facts.selected) {
+    if (domain === FLOW_DRAFT_DOMAIN) continue;
     const run = facts.runs[domain];
     if (!SUPPORTED_DOMAINS.includes(domain)) problems.push({ domain, problem: 'advertised but not a supported catalog domain' });
     if (!run) { problems.push({ domain, problem: 'advertised without a fixture' }); continue; }
@@ -260,6 +263,7 @@ function advertisedCovered(facts: DomainFacts): CheckOutcome {
     if (!rows.some((row) => row.status === 'pass')) problems.push({ domain, problem: 'no runnable case passed' });
   }
   if (problems.length) return fail(`${problems.length} coverage gaps in the advertised catalog`, problems);
+  if (facts.selected.includes(FLOW_DRAFT_DOMAIN)) return specGap(FLOW_WIRE_GAP);
   return pass(`Every advertised domain has a fixture and every inventoried operation a passing case or a semantic gap row (${facts.selected.length} domains)`);
 }
 
@@ -273,11 +277,13 @@ function capabilityTruthfulness(facts: DomainFacts): CheckOutcome {
     return failed.length ? [{ domain, failed }] : [];
   });
   if (broken.length) return fail(`Advertised and injected, but not serviced: ${broken.map((row) => row.domain).join(', ')}`, broken);
+  if (facts.selected.includes(FLOW_DRAFT_DOMAIN)) return specGap(FLOW_WIRE_GAP);
   return pass('Every advertised domain with a fixture serviced every request it was sent');
 }
 
 function packageDrift(facts: DomainFacts): CheckOutcome {
   const rows = facts.selected.map((domain) => ({ domain, missing: missingPackageOperations(domain) })).filter((row) => row.missing.length);
+  if (facts.selected.includes(FLOW_DRAFT_DOMAIN)) rows.push({ domain: FLOW_DRAFT_DOMAIN, missing: [...flowDraftCoverage().drift] });
   if (rows.length) return fail(`The installed @napplet/nap types lack operations their pinned NAP specifies in ${rows.map((row) => row.domain).join(', ')}`, rows);
   return pass(`The installed @napplet/nap types cover every operation the pinned NAPs specify for ${facts.selected.length} advertised domains`);
 }
@@ -294,6 +300,7 @@ export function packageFieldDrift(facts: { readonly selected: readonly string[] 
     const types = [...new Set(report.findings.map((row) => row.type))];
     return fail(`The installed @napplet/nap fields differ from the pinned NAP wire tables in ${types.join(', ')}`, evidence);
   }
+  if (facts.selected.includes(FLOW_DRAFT_DOMAIN)) return fail('The installed @napplet/nap package has no FLOW field declarations', evidence);
   if (report.contradictions.length) {
     return specGap(`The pinned NAP table and prose disagree on ${report.contradictions.map((row) => `${row.type} ${row.field}`).join(', ')}; the packaged shape is accepted until the NAP settles it`, evidence);
   }

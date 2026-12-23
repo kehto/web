@@ -7,7 +7,7 @@
  * @module
  */
 
-import type { ConsentRequest, ServiceRuntimeContext } from '@kehto/runtime';
+import type { ConsentRequest, FlowTarget, ServiceRuntimeContext } from '@kehto/runtime';
 import type { NappletMessage } from '@napplet/core';
 import {
   PERSISTED_KEY_PREFIXES,
@@ -218,6 +218,7 @@ export interface RuntimeWorkerHostEvents {
   onWorkerFailed(detail: string): void;
   /** Windows the bridge has bound, with their dTags, for main-thread service contexts. */
   boundWindows(): ReadonlyMap<string, string>;
+  captureFlow?(windowId: string): FlowTarget | null;
 }
 
 /** The main-thread end of the link. */
@@ -328,9 +329,10 @@ export function createRuntimeWorkerHost(
     }
   }
 
-  const services = hooks.services ?? {};
+  const services = { ...hooks.services };
   function serviceContext(name: string): ServiceRuntimeContext {
     return {
+      ...(name === 'flow' ? { bindFlowTarget: events.captureFlow } : {}),
       resolveDTag: (windowId) => events.boundWindows().get(windowId),
       listWindowIds: () => Object.freeze(Array.from(events.boundWindows().keys())),
       // The worker holds the ACL. Deliveries are checked there, on `send` and `sendToEligibleNapplet`.
@@ -447,6 +449,15 @@ export function createRuntimeWorkerHost(
       statsWaiters.clear();
     },
     destroy() {
+      if (!alive) return;
+      // Relinquish this runtime's controller before returning. Queued service
+      // events and the later terminate fallback must leave its next owner alone.
+      const flow = services.flow;
+      delete services.flow;
+      try { flow?.onUnregistered?.(); }
+      catch {
+        // A service hook cannot prevent worker and port teardown.
+      }
       // The worker closes every port it owns; terminating it is the backstop.
       post({ t: 'destroy' });
       setTimeout(() => this.terminate(), policy.revokeDeadlineMs);

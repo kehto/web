@@ -88,6 +88,19 @@ Current draft behaviors this package enforces:
 - `keys.forward` is napplet-to-shell only. Active napplets suppress locally-bound keys from `keys.bindings` before forwarding; shell-initiated action triggers use `keys.action`.
 - `buildShellCapabilities()` advertises only live domains. Registered `dm` and `fs` services are injected only when their handlers exist; disabled domains are absent from the delivered `domains` and named services snapshots.
 
+### Optional NAP-FLOW binding
+
+Retain `createFlowService()`, register it as `services.flow` and use
+`onNappletBound(windowId, environment)` to open a processor after its private
+port and grants are ready. The host can grant `flow` independently of
+`shell` and `inc`. The binding stays local and works offline.
+
+This implements [NAP-FLOW #170](https://github.com/napplet/naps/blob/6a8139cd79629c8c0c44ac62d8e10f3d4ffd9de8/naps/NAP-FLOW.md)
+with the [proposed Web transfer rules](https://github.com/napplet/naps/pull/166).
+NIP-5D still specifies JSON wire objects. Its wording needs an update before
+the binary binding can claim conformance. See the
+[host example, worker API and pinned prelude](../../docs/packages/shell.md#flow-integration).
+
 ### NAP-INC binding and channel contract
 
 The injected INC binding follows merged
@@ -197,8 +210,18 @@ survives same-frame navigation, but the port lives only in the verified document
   The shell can still offer the mediated `webrtc` domain.
 - `originRegistry.register()` throws for a `Window` that already handed over (or
   lost) its port. Create a fresh iframe for every reload or navigation.
+- Registration snapshots host-provided identity metadata before changing registry
+  ownership, so one logical window ID has one source owner even when host accessors
+  re-enter registration. Port traffic is authenticated internally against that exact
+  source `Window`, registration generation, and `MessagePort` before and after host
+  callbacks; stale traffic cannot establish a session, send `shell.init`, defer, or
+  dispatch. This internal predicate adds no public API or wire message and leaves
+  deferred ordering and optional `shell.ready` behavior unchanged.
 - `ShellAdapter.onNappletMessage(windowId, message)` observes each port envelope
   before dispatch, for logging or readiness tracking.
+
+This source-lifetime rule follows [NAP-SHELL at `napplet/naps` commit
+`005a70fd3e3f80f8221219c298c3a74170735b82`](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-SHELL.md): an endpoint is bound to verified identity before any domain is serviced, while `shell.ready` neither establishes nor replaces that identity.
 
 Napplets hosted with this prelude must not also import `@napplet/shim`, because
 the shim sends a second hello. The retired window-level transport is recorded as

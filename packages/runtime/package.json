@@ -13,7 +13,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "src/flow/upstream/LICENSE"
   ],
   "sideEffects": false,
   "publishConfig": {

@@ -26,6 +26,20 @@ Local stubs (redirect to upstream): [`specs/NIP-5D.md`](specs/NIP-5D.md),
 
 Current-state delta inventory: `.planning/NIP-5D-2303-DELTA-AUDIT.md`
 
+## Proposed NAP-FLOW boundary
+
+[NAP-FLOW #170](https://github.com/napplet/naps/blob/6a8139cd79629c8c0c44ac62d8e10f3d4ffd9de8/naps/NAP-FLOW.md)
+depends on the [Web projection proposal #166](https://github.com/napplet/naps/blob/e52e4538d4b4f20ab644c51eadb8063fc2ff4adb/projections/web.md).
+The Web binding is experimental. The current NIP-5D wire wording specifies
+JSON objects, so binary FLOW messages cannot yet claim NIP-5D conformance.
+
+The host opens one flow under the verified document's grant. Its descriptor,
+pulls, signals, results, cancellation and close use the bound private port.
+The host consumes results locally. Chaining requires a fresh pull on the
+next flow. There is no endpoint selection in processor data. See the
+[runtime limits](docs/packages/runtime.md#flow-integration) and
+[Web host example](docs/packages/shell.md#flow-integration).
+
 ## NAP-INC Boundary
 
 NAP-INC remains marked draft, not a Kehto-local normative copy. Active INC
